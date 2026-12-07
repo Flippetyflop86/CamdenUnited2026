@@ -2310,6 +2310,7 @@ export default function LandingPage() {
     const [copiedWhatsapp, setCopiedWhatsapp] = useState(false);
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
     const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
+    const [heroClubName, setHeroClubName] = useState("");
 
     useEffect(() => {
         if (autoCyclePaused || isHoveringShowcase) return;
@@ -2501,15 +2502,34 @@ export default function LandingPage() {
                         </p>
 
                         <div className="mt-8 flex flex-col items-center justify-center gap-3">
-                            <Link
-                                href="/signup"
-                                className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-8 py-4 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-base shadow-xl shadow-red-600/25 transition-all hover:-translate-y-0.5"
+                            <form
+                                onSubmit={(e) => {
+                                    e.preventDefault();
+                                    const trimmed = heroClubName.trim();
+                                    window.location.href = trimmed
+                                        ? `/signup?club=${encodeURIComponent(trimmed)}`
+                                        : "/signup";
+                                }}
+                                className="w-full max-w-lg flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 bg-white/[0.04] border border-white/15 p-2 rounded-2xl shadow-2xl"
                             >
-                                <span>Start Your Club</span>
-                                <ArrowRight className="w-4 h-4" />
-                            </Link>
+                                <input
+                                    type="text"
+                                    value={heroClubName}
+                                    onChange={(e) => setHeroClubName(e.target.value)}
+                                    placeholder="Enter your club name (e.g. Northbrook FC)"
+                                    aria-label="Enter your club name"
+                                    className="flex-1 h-12 px-4 rounded-xl bg-transparent text-white placeholder:text-neutral-500 text-sm font-semibold focus:outline-none"
+                                />
+                                <button
+                                    type="submit"
+                                    className="inline-flex items-center justify-center gap-2 h-12 px-6 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-sm shadow-lg shadow-red-600/25 transition-all shrink-0 cursor-pointer"
+                                >
+                                    <span>Build Your Club</span>
+                                    <ArrowRight className="w-4 h-4" />
+                                </button>
+                            </form>
                             <p className="text-xs text-neutral-500">
-                                Set up in 2 minutes • Auto-syncs league tables &amp; fixtures • Works on laptop &amp; phone
+                                30-day free full access • No card needed • Paste squad straight from WhatsApp
                             </p>
                         </div>
                     </div>

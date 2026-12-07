@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/context/auth-context";
 import { useClub } from "@/context/club-context";
-import { trackWeeklyActiveClub } from "@/lib/analytics";
+import { trackWeeklyActiveClub, captureAttributionFromUrl } from "@/lib/analytics";
 
 export function trackTelemetryEvent(
     name: string,
@@ -66,6 +66,7 @@ export function AppTelemetry() {
     const lastTrackedPathRef = useRef<string | null>(null);
 
     useEffect(() => {
+        captureAttributionFromUrl();
         if (!pathname || lastTrackedPathRef.current === pathname) return;
         lastTrackedPathRef.current = pathname;
         trackTelemetryEvent("page_view", {

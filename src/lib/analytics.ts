@@ -28,7 +28,10 @@ export type ClubFlowAnalyticsEvent =
     | "onboarding_step_skipped"
     | "onboarding_completed"
     | "onboarding_step_viewed"
-    | "club_weekly_active";
+    | "club_weekly_active"
+    | "full_time_whistle_logged"
+    | "weekly_training_one_tap_confirmed"
+    | "social_graphic_exported";
 
 const FORBIDDEN_PII_KEY_PATTERN =
     /^(email|e_mail|password|pass|first_?name|last_?name|full_?name|player_?name|manager_?name|display_?name|phone|mobile|mobile_?number|dob|date_?of_?birth|birth_?date|address|postcode|emergency_?contact)$/i;
@@ -37,6 +40,66 @@ const inMemoryOnceKeys = new Set<string>();
 const stepStartTimestamps = new Map<string, number>();
 
 const ANON_ID_STORAGE_KEY = "clubflow_analytics_anon_id";
+const FIRST_TOUCH_ATTRIBUTION_KEY = "clubflow_first_touch_attribution";
+const LAST_TOUCH_ATTRIBUTION_KEY = "clubflow_last_touch_attribution";
+
+export interface AttributionParams {
+    utm_source?: string;
+    utm_medium?: string;
+    utm_campaign?: string;
+    utm_content?: string;
+    utm_term?: string;
+    creator_ref?: string;
+    landing_path?: string;
+}
+
+/**
+ * Captures UTM & Creator referral tags (`?utm_source=tiktok&utm_campaign=...&ref=...`)
+ * on landing and stores both first-touch and latest-touch attribution for Mixpanel cohorts.
+ */
+export function captureAttributionFromUrl(): AttributionParams {
+    if (typeof window === "undefined") return {};
+    try {
+        const params = new URLSearchParams(window.location.search);
+        const found: AttributionParams = {};
+        const utmSource = params.get("utm_source")?.trim();
+        const utmMedium = params.get("utm_medium")?.trim();
+        const utmCampaign = params.get("utm_campaign")?.trim();
+        const utmContent = params.get("utm_content")?.trim();
+        const utmTerm = params.get("utm_term")?.trim();
+        const creatorRef = (params.get("ref") || params.get("creator") || params.get("via"))?.trim();
+
+        if (utmSource) found.utm_source = utmSource.slice(0, 80);
+        if (utmMedium) found.utm_medium = utmMedium.slice(0, 80);
+        if (utmCampaign) found.utm_campaign = utmCampaign.slice(0, 120);
+        if (utmContent) found.utm_content = utmContent.slice(0, 120);
+        if (utmTerm) found.utm_term = utmTerm.slice(0, 80);
+        if (creatorRef) found.creator_ref = creatorRef.slice(0, 80);
+
+        if (Object.keys(found).length > 0) {
+            found.landing_path = window.location.pathname.slice(0, 120);
+            localStorage.setItem(LAST_TOUCH_ATTRIBUTION_KEY, JSON.stringify(found));
+            if (!localStorage.getItem(FIRST_TOUCH_ATTRIBUTION_KEY)) {
+                localStorage.setItem(FIRST_TOUCH_ATTRIBUTION_KEY, JSON.stringify(found));
+            }
+            return found;
+        }
+    } catch {}
+    return getStoredAttribution();
+}
+
+export function getStoredAttribution(): AttributionParams {
+    if (typeof window === "undefined") return {};
+    try {
+        const firstRaw = localStorage.getItem(FIRST_TOUCH_ATTRIBUTION_KEY);
+        const lastRaw = localStorage.getItem(LAST_TOUCH_ATTRIBUTION_KEY);
+        const first = firstRaw ? (JSON.parse(firstRaw) as AttributionParams) : {};
+        const last = lastRaw ? (JSON.parse(lastRaw) as AttributionParams) : {};
+        return { ...first, ...last };
+    } catch {
+        return {};
+    }
+}
 
 function generateRandomId(): string {
     if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -157,12 +220,14 @@ export function trackAnalyticsEvent(event: ClubFlowAnalyticsEvent, options?: Tra
     }
 
     const anonId = getAnonymousDistinctId();
+    const attributionProps = sanitizeAnalyticsProperties(getStoredAttribution() as Record<string, unknown>);
     const safeProps = sanitizeAnalyticsProperties(options?.properties);
     const isoWeek = getIsoYearWeek();
     const insertId = generateRandomId();
     const pathname = window.location.pathname;
 
     const enrichedProps = {
+        ...attributionProps,
         ...safeProps,
         iso_year_week: isoWeek,
         viewport_type: window.innerWidth < 768 ? "mobile" : "desktop",

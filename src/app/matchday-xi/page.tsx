@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { MatchdayXI, MatchdayPlayerEventStats, MatchFormat, Player, Match, Position } from "@/types";
 import {
     FORMATIONS,
@@ -46,7 +46,9 @@ import {
     UserPlus,
     Users,
     Shirt,
-    Star
+    Star,
+    Share2,
+    Printer
 } from "lucide-react";
 import { useClub } from "@/context/club-context";
 import { useAuth } from "@/context/auth-context";
@@ -57,6 +59,12 @@ import { assessMatchdayKitClash } from "@/lib/kit-clash";
 import { syncMatchGoalsAndAssistsEverywhere, ensureStatsHydratedFromMatchText, parseMatchScoreline, buildMatchScoreline, computeMatchOutcome, formatClubScoreline, extractLineupFromRawNotes, computeLineupParticipation } from "@/lib/match-stats-sync";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { WeeklyFootballCalendar } from "@/components/calendar/WeeklyFootballCalendar";
+import { getSubscription } from "@/lib/subscription-utils";
+import {
+    SocialGraphicModal,
+    SocialGraphicVariant,
+    SocialPitchToken,
+} from "@/components/social/social-graphic-modal";
 
 const POSITION_ORDER: { [key: string]: number } = {
     'GK': 1,
@@ -155,6 +163,15 @@ export default function MatchdayXIPage() {
     const [panelSearchQuery, setPanelSearchQuery] = useState<string>("");
     const currentSquads = settings.squads || ["First Team"];
     const [activeSquadTab, setActiveSquadTab] = useState<string>(currentSquads[0] || "First Team");
+
+    useEffect(() => {
+        const handleSquadSwitch = (e: Event) => {
+            const nextSq = (e as CustomEvent<string>).detail;
+            if (nextSq) setActiveSquadTab(nextSq);
+        };
+        window.addEventListener("clubflow-squad-switched", handleSquadSwitch);
+        return () => window.removeEventListener("clubflow-squad-switched", handleSquadSwitch);
+    }, []);
     const [activeSlot, setActiveSlot] = useState<{type: 'pitch' | 'sub', index: number, label: string} | null>(null);
     const [searchQuery, setSearchQuery] = useState("");
     const [showUnavailableSection, setShowUnavailableSection] = useState<boolean>(false);
@@ -178,6 +195,10 @@ export default function MatchdayXIPage() {
     const tacticalPointerRef = useRef<{ index: number; startClientX: number; startClientY: number; moved: boolean } | null>(null);
     const [openActionDropdown, setOpenActionDropdown] = useState<"autofill" | "share" | null>(null);
     const [showSubPlanBuilder, setShowSubPlanBuilder] = useState<boolean>(false);
+    const [trainingStreakMap, setTrainingStreakMap] = useState<Record<string, number>>({});
+    const [oppositionScoutList, setOppositionScoutList] = useState<any[]>([]);
+    const [socialModalOpen, setSocialModalOpen] = useState<boolean>(false);
+    const [socialModalVariant, setSocialModalVariant] = useState<SocialGraphicVariant>("starting_xi");
     const [toast, setToast] = useState<{ message: string; type: "success" | "error" | "info" } | null>(null);
     const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const notesDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -275,6 +296,7 @@ export default function MatchdayXIPage() {
         fetchPlayers();
         fetchMatches();
         fetchSeasonStats();
+        fetchTrainingStreaksAndOpposition();
 
         // Subscription for realtime updates (scoped to active club)
         const clubFilter = clubId ? `club_id=eq.${clubId}` : undefined;
@@ -301,6 +323,59 @@ export default function MatchdayXIPage() {
             fetchLineupOnly();
         }
     }, [activeSquadTab]);
+
+    const fetchTrainingStreaksAndOpposition = async () => {
+        try {
+            let trainQuery = supabase
+                .from("training_sessions")
+                .select("date, squad, attendance")
+                .order("date", { ascending: false })
+                .limit(60);
+            let oppQuery = supabase.from("opposition_teams").select("name, formation, notes");
+            if (clubId) {
+                trainQuery = trainQuery.eq("club_id", clubId);
+                oppQuery = oppQuery.eq("club_id", clubId);
+            }
+            const [{ data: trainData }, { data: oppData }] = await Promise.all([
+                trainQuery,
+                oppQuery,
+            ]);
+
+            if (oppData) {
+                setOppositionScoutList(oppData);
+            }
+
+            if (trainData && trainData.length > 0) {
+                const todayIso = new Date().toISOString().split("T")[0];
+                const completedSessions = trainData
+                    .filter(
+                        (s: any) =>
+                            s.date <= todayIso &&
+                            Array.isArray(s.attendance) &&
+                            s.attendance.length > 0
+                    )
+                    .sort((a: any, b: any) => String(b.date).localeCompare(String(a.date)));
+
+                const streaks: Record<string, number> = {};
+                const broken = new Set<string>();
+
+                for (const sess of completedSessions) {
+                    for (const rec of sess.attendance) {
+                        const pid = rec?.playerId || rec?.player_id;
+                        if (!pid || typeof pid !== "string" || broken.has(pid)) continue;
+                        if (rec.status === "Present" || rec.status === "Late") {
+                            streaks[pid] = (streaks[pid] || 0) + 1;
+                        } else if (rec.status === "Absent") {
+                            broken.add(pid);
+                        }
+                    }
+                }
+                setTrainingStreakMap(streaks);
+            }
+        } catch (err) {
+            console.warn("Error fetching training streaks / opposition notes:", err);
+        }
+    };
 
     const fetchSeasonStats = async () => {
         try {
@@ -3153,11 +3228,46 @@ export default function MatchdayXIPage() {
         }
     };
 
+    const matchedOpponentScout = useMemo(() => {
+        if (!nextMatch?.opponent || oppositionScoutList.length === 0) return null;
+        const norm = (s: string) =>
+            (s || "")
+                .toLowerCase()
+                .replace(/\b(fc|afc|1st|first|xi)\b/g, "")
+                .replace(/[^a-z0-9]/g, "")
+                .trim();
+        const target = norm(nextMatch.opponent);
+        if (!target) return null;
+        const found = oppositionScoutList.find((t: any) => {
+            const c = norm(t.name || "");
+            return c && (c === target || c.includes(target) || target.includes(c));
+        });
+        if (!found) return null;
+        const raw = found.notes && typeof found.notes === "object" ? found.notes : {};
+        const dangerMen = String(raw.dangerMen || "").trim();
+        const weaknesses = String(raw.weaknesses || "").trim();
+        const strengths = String(raw.strengths || "").trim();
+        if (!dangerMen && !weaknesses && !strengths && !found.formation) return null;
+        return {
+            formation: found.formation || "",
+            dangerMen,
+            weaknesses,
+            strengths,
+        };
+    }, [nextMatch?.opponent, oppositionScoutList]);
+
     const handleExportPDF = () => {
         if (!lineup) return;
 
         const printWindow = window.open('', '_blank');
         if (!printWindow) return;
+
+        const escapeHtml = (val?: string | null) =>
+            String(val || "")
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;");
 
         const exportFileBaseName = getMatchSheetFileBaseName();
         const activeFmt: MatchFormat = lineup.matchFormat || getFormatFromFormation(lineup.formation);
@@ -3167,6 +3277,38 @@ export default function MatchdayXIPage() {
         const matchDur = lineup.matchDurationMinutes || FORMAT_DEFAULT_DURATION[activeFmt];
         const kitColor = getEffectiveOutfieldKitColor();
         const gkColor = getEffectiveGkKitColor();
+        const accentColor =
+            settings.primaryColor && /^#[0-9A-Fa-f]{6}$/.test(settings.primaryColor)
+                ? settings.primaryColor
+                : "#dc2626";
+        const isPaidPlan = getSubscription().isPaymentConfigured;
+
+        const clubDisplayName = settings.name || "ClubFlow FC";
+        const clubWords = clubDisplayName
+            .replace(/\b(fc|afc|sc|cf|1st|first|xi)\b/gi, "")
+            .trim()
+            .split(/\s+/)
+            .filter(Boolean);
+        const clubInitials =
+            clubWords.length === 0
+                ? clubDisplayName.slice(0, 2).toUpperCase()
+                : clubWords.length === 1
+                  ? clubWords[0].slice(0, 2).toUpperCase()
+                  : (clubWords[0][0] + clubWords[1][0]).toUpperCase();
+
+        const resolvedBadgeUrl = (() => {
+            const rawLogo = (settings.logo || "").trim();
+            if (!rawLogo) return "";
+            if (rawLogo.startsWith("data:") || rawLogo.startsWith("http://") || rawLogo.startsWith("https://")) {
+                return rawLogo;
+            }
+            if (typeof window !== "undefined") {
+                return rawLogo.startsWith("/")
+                    ? `${window.location.origin}${rawLogo}`
+                    : `${window.location.origin}/${rawLogo}`;
+            }
+            return rawLogo;
+        })();
 
         const getPlayerName = (playerId?: string) => {
             if (!playerId) return 'TBD';
@@ -3189,48 +3331,112 @@ export default function MatchdayXIPage() {
             <!DOCTYPE html>
             <html>
             <head>
-                <title>${exportFileBaseName}</title>
+                <title>${escapeHtml(exportFileBaseName)}</title>
                 <style>
-                    * { box-sizing: border-box; }
+                    @page { size: A4 portrait; margin: 10mm; }
+                    * {
+                        box-sizing: border-box;
+                        -webkit-print-color-adjust: exact !important;
+                        print-color-adjust: exact !important;
+                    }
                     body {
                         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
-                        padding: 28px 36px;
+                        padding: 18px 24px;
                         max-width: 860px;
                         margin: 0 auto;
                         color: #0f172a;
+                        background: #ffffff;
                     }
                     .header {
                         display: flex;
                         justify-content: space-between;
                         align-items: center;
-                        margin-bottom: 16px;
-                        border-bottom: 3px solid #dc2626;
+                        gap: 16px;
+                        margin-bottom: 14px;
+                        border-bottom: 4px solid ${accentColor};
                         padding-bottom: 12px;
+                    }
+                    .header-identity {
+                        display: flex;
+                        align-items: center;
+                        gap: 14px;
+                        min-width: 0;
+                    }
+                    .club-badge-wrap {
+                        width: 68px;
+                        height: 68px;
+                        border-radius: 14px;
+                        border: 2px solid ${accentColor}33;
+                        background: #f8fafc;
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        padding: 6px;
+                        flex-shrink: 0;
+                        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+                    }
+                    .club-badge-img {
+                        max-width: 100%;
+                        max-height: 100%;
+                        width: auto;
+                        height: auto;
+                        object-fit: contain;
+                        display: block;
+                    }
+                    .club-badge-fallback {
+                        width: 54px;
+                        height: 54px;
+                        border-radius: 12px;
+                        background: ${accentColor};
+                        color: #ffffff;
+                        font-weight: 900;
+                        font-size: 20px;
+                        letter-spacing: 0.04em;
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                    }
+                    .header-kicker {
+                        font-size: 10px;
+                        font-weight: 800;
+                        text-transform: uppercase;
+                        letter-spacing: 0.12em;
+                        color: ${accentColor};
+                        margin-bottom: 2px;
                     }
                     .header h1 {
                         color: #0f172a;
                         font-size: 22px;
-                        margin: 0 0 4px 0;
+                        font-weight: 900;
+                        margin: 0 0 3px 0;
+                        line-height: 1.15;
                     }
                     .header .subtitle {
                         font-size: 13px;
                         color: #475569;
-                        font-weight: 600;
+                        font-weight: 700;
                     }
-                    .logo {
-                        height: 56px;
-                        width: auto;
-                        object-fit: contain;
+                    .sheet-tag {
+                        background: #0f172a;
+                        color: #ffffff;
+                        padding: 6px 12px;
+                        border-radius: 8px;
+                        font-size: 11px;
+                        font-weight: 800;
+                        text-transform: uppercase;
+                        letter-spacing: 0.08em;
+                        text-align: right;
+                        flex-shrink: 0;
                     }
                     .meta-grid {
                         display: grid;
                         grid-template-columns: repeat(4, 1fr);
                         gap: 10px;
                         background: #f8fafc;
-                        padding: 12px 16px;
+                        padding: 10px 14px;
                         border-radius: 10px;
-                        border: 1px solid #e2e8f0;
-                        margin-bottom: 18px;
+                        border: 1px solid #cbd5e1;
+                        margin-bottom: 16px;
                         font-size: 12px;
                     }
                     .meta-item span {
@@ -3238,31 +3444,31 @@ export default function MatchdayXIPage() {
                         font-size: 10px;
                         text-transform: uppercase;
                         color: #64748b;
-                        font-weight: 700;
+                        font-weight: 800;
                         margin-bottom: 2px;
                     }
                     .meta-item strong {
-                        font-size: 13px;
+                        font-size: 12.5px;
                         color: #0f172a;
                     }
                     .main-grid {
                         display: grid;
-                        grid-template-columns: 1.35fr 1fr;
-                        gap: 20px;
+                        grid-template-columns: 1.32fr 1fr;
+                        gap: 18px;
                         align-items: start;
                     }
                     .formation {
-                        background: #2b7c3d;
+                        background: linear-gradient(180deg, #277337 0%, #2f8543 50%, #277337 100%);
                         border-radius: 12px;
                         position: relative;
-                        height: 440px;
-                        border: 2px solid #1e293b;
+                        height: 455px;
+                        border: 2px solid #0f172a;
                         overflow: hidden;
                     }
                     .pitch-outline {
                         position: absolute;
                         inset: 10px;
-                        border: 2px solid rgba(255,255,255,0.45);
+                        border: 2px solid rgba(255,255,255,0.5);
                         pointer-events: none;
                     }
                     .pitch-half {
@@ -3270,7 +3476,7 @@ export default function MatchdayXIPage() {
                         left: 10px;
                         right: 10px;
                         top: 50%;
-                        border-top: 2px solid rgba(255,255,255,0.45);
+                        border-top: 2px solid rgba(255,255,255,0.5);
                     }
                     .pitch-circle {
                         position: absolute;
@@ -3278,7 +3484,7 @@ export default function MatchdayXIPage() {
                         top: 50%;
                         width: 64px;
                         height: 64px;
-                        border: 2px solid rgba(255,255,255,0.45);
+                        border: 2px solid rgba(255,255,255,0.5);
                         border-radius: 50%;
                         transform: translate(-50%, -50%);
                     }
@@ -3288,7 +3494,7 @@ export default function MatchdayXIPage() {
                         top: 10px;
                         width: 110px;
                         height: 48px;
-                        border: 2px solid rgba(255,255,255,0.45);
+                        border: 2px solid rgba(255,255,255,0.5);
                         border-top: none;
                         transform: translateX(-50%);
                     }
@@ -3298,7 +3504,7 @@ export default function MatchdayXIPage() {
                         bottom: 10px;
                         width: 110px;
                         height: 48px;
-                        border: 2px solid rgba(255,255,255,0.45);
+                        border: 2px solid rgba(255,255,255,0.5);
                         border-bottom: none;
                         transform: translateX(-50%);
                     }
@@ -3341,9 +3547,9 @@ export default function MatchdayXIPage() {
                     .player-name {
                         position: absolute;
                         font-size: 10px;
-                        font-weight: 700;
+                        font-weight: 800;
                         color: #0f172a;
-                        background: rgba(255,255,255,0.95);
+                        background: rgba(255,255,255,0.96);
                         padding: 2px 7px;
                         border-radius: 10px;
                         transform: translate(-50%, 18px);
@@ -3352,19 +3558,21 @@ export default function MatchdayXIPage() {
                     }
                     .panel {
                         background: #f8fafc;
-                        border: 1px solid #e2e8f0;
+                        border: 1px solid #cbd5e1;
                         border-radius: 10px;
-                        padding: 12px 14px;
-                        margin-bottom: 12px;
+                        padding: 10px 13px;
+                        margin-bottom: 10px;
+                        break-inside: avoid;
                     }
                     .panel h3 {
-                        margin: 0 0 8px 0;
-                        font-size: 12px;
+                        margin: 0 0 7px 0;
+                        font-size: 11.5px;
+                        font-weight: 900;
                         text-transform: uppercase;
-                        letter-spacing: 0.05em;
-                        color: #dc2626;
+                        letter-spacing: 0.06em;
+                        color: ${accentColor};
                         border-bottom: 1px solid #e2e8f0;
-                        padding-bottom: 5px;
+                        padding-bottom: 4px;
                     }
                     .list {
                         list-style: none;
@@ -3373,76 +3581,115 @@ export default function MatchdayXIPage() {
                         font-size: 12px;
                     }
                     .list li {
-                        padding: 4px 0;
+                        padding: 3.5px 0;
                         border-bottom: 1px dashed #e2e8f0;
                         display: flex;
                         justify-content: space-between;
+                        gap: 8px;
                     }
                     .list li:last-child { border-bottom: none; }
                     .notes-box {
-                        font-size: 12px;
+                        font-size: 11.5px;
                         white-space: pre-wrap;
-                        line-height: 1.45;
-                        color: #334155;
+                        line-height: 1.42;
+                        color: #1e293b;
+                    }
+                    .scout-line {
+                        font-size: 11.5px;
+                        line-height: 1.4;
+                        color: #1e293b;
+                        margin: 3px 0;
+                    }
+                    .sheet-footer {
+                        margin-top: 14px;
+                        padding-top: 8px;
+                        border-top: 1px solid #e2e8f0;
+                        display: flex;
+                        justify-content: space-between;
+                        align-items: center;
+                        font-size: 10px;
+                        color: #64748b;
+                        font-weight: 700;
                     }
                     @media print {
-                        body { padding: 12px; }
-                        .formation, .player, .captain-badge { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+                        body { padding: 4px; }
                     }
                 </style>
             </head>
             <body>
                 <div class="header">
-                    <div>
-                        <h1>${settings.name} — Matchday Team Sheet (${activeFmt})</h1>
-                        <div class="subtitle">${nextMatch ? `${nextMatch.isHome ? 'Home' : 'Away'} vs ${nextMatch.opponent} • ${nextMatch.competition || 'Match'}${activeFmt !== '11v11' ? ` (${matchDur} mins)` : ''}` : `${activeSquadTab} • ${activeFmt}`}</div>
+                    <div class="header-identity">
+                        <div class="club-badge-wrap">
+                            ${
+                                resolvedBadgeUrl
+                                    ? `<img src="${escapeHtml(resolvedBadgeUrl)}" alt="${escapeHtml(clubDisplayName)} Badge" class="club-badge-img" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" /><div class="club-badge-fallback" style="display:none;">${escapeHtml(clubInitials)}</div>`
+                                    : `<div class="club-badge-fallback">${escapeHtml(clubInitials)}</div>`
+                            }
+                        </div>
+                        <div>
+                            <div class="header-kicker">Dressing Room Matchday Briefing • ${escapeHtml(activeSquadTab)}</div>
+                            <h1>${escapeHtml(clubDisplayName)}</h1>
+                            <div class="subtitle">${nextMatch ? `${nextMatch.isHome ? 'Home vs' : 'Away at'} ${escapeHtml(nextMatch.opponent)} • ${escapeHtml(nextMatch.competition || 'Match')}${activeFmt !== '11v11' ? ` (${matchDur} mins)` : ''}` : `${escapeHtml(activeSquadTab)} • ${activeFmt}`}</div>
+                        </div>
                     </div>
-                    ${settings.logo ? `<img src="${settings.logo}" class="logo" />` : ''}
+                    <div class="sheet-tag">
+                        Starting ${romanLbl}<br/>
+                        <span style="font-size:10px;opacity:0.8;">${escapeHtml(lineup.formation)}</span>
+                    </div>
                 </div>
                 
                 <div class="meta-grid">
                     <div class="meta-item">
                         <span>Date & Kick-Off</span>
-                        <strong>${nextMatch ? `${new Date(nextMatch.date).toLocaleDateString('en-GB')} @ ${nextMatch.time}` : new Date().toLocaleDateString('en-GB')}</strong>
+                        <strong>${nextMatch ? `${new Date(nextMatch.date).toLocaleDateString('en-GB')} @ ${escapeHtml(nextMatch.time)}` : new Date().toLocaleDateString('en-GB')}</strong>
                     </div>
                     <div class="meta-item">
                         <span>Meet Time & Venue</span>
-                        <strong>${meetTime} (${venueDisplay})${lineup.footwearNotes?.trim() ? ` • ${lineup.footwearNotes.trim()}` : ''}</strong>
+                        <strong>${escapeHtml(meetTime)} (${escapeHtml(venueDisplay)})${lineup.footwearNotes?.trim() ? ` • ${escapeHtml(lineup.footwearNotes.trim())}` : ''}</strong>
                     </div>
                     <div class="meta-item">
-                        <span>Format & Formation</span>
-                        <strong>${activeFmt} • ${lineup.formation}${activeFmt !== '11v11' ? ` (${matchDur}m)` : ''}</strong>
+                        <span>Format & Shape</span>
+                        <strong>${activeFmt} • ${escapeHtml(lineup.formation)}${activeFmt !== '11v11' ? ` (${matchDur}m)` : ''}</strong>
                     </div>
                     <div class="meta-item">
                         <span>Captain</span>
-                        <strong>${captainName || 'TBD'}${viceCaptainName ? ` (VC: ${viceCaptainName})` : ''}</strong>
+                        <strong>${escapeHtml(captainName || 'TBD')}${viceCaptainName ? ` (VC: ${escapeHtml(viceCaptainName)})` : ''}</strong>
                     </div>
                 </div>
                 
                 <div class="main-grid">
-                    <div class="formation">
-                        <div class="pitch-outline"></div>
-                        <div class="pitch-half"></div>
-                        <div class="pitch-circle"></div>
-                        <div class="pitch-box-top"></div>
-                        <div class="pitch-box-bottom"></div>
-                        ${formation.map((pos, idx) => {
-                            const playerId = lineup.starters[idx];
-                            const playerObj = resolvePlayerOrTrialist(playerId);
-                            const playerName = playerObj ? getPitchPlayerDisplayName(playerObj) : pos.label;
-                            const shirtNum = getSlotDisplayNumber("pitch", idx, pos.number, playerObj);
-                            const isCapt = Boolean(playerId && lineup.captainId === playerId);
-                            const isGK = pos.label.toUpperCase() === "GK" || idx === 0;
-                            return `
-                                <div class="player ${isGK ? 'gk' : ''}" style="left: ${pos.x}%; top: ${pos.y}%;">
-                                    ${shirtNum}
-                                    ${isCapt ? `<span class="captain-badge">C</span>` : ''}
-                                </div>
-                                <div class="player-name" style="left: ${pos.x}%; top: ${pos.y}%;">
-                                    ${playerName}
-                                </div>
-                            `;
-                        }).join('')}
+                    <div>
+                        <div class="formation">
+                            <div class="pitch-outline"></div>
+                            <div class="pitch-half"></div>
+                            <div class="pitch-circle"></div>
+                            <div class="pitch-box-top"></div>
+                            <div class="pitch-box-bottom"></div>
+                            ${formation.map((pos, idx) => {
+                                const playerId = lineup.starters[idx];
+                                const playerObj = resolvePlayerOrTrialist(playerId);
+                                const playerName = playerObj ? getPitchPlayerDisplayName(playerObj) : pos.label;
+                                const shirtNum = getSlotDisplayNumber("pitch", idx, pos.number, playerObj);
+                                const isCapt = Boolean(playerId && lineup.captainId === playerId);
+                                const isGK = pos.label.toUpperCase() === "GK" || idx === 0;
+                                return `
+                                    <div class="player ${isGK ? 'gk' : ''}" style="left: ${pos.x}%; top: ${pos.y}%;">
+                                        ${shirtNum}
+                                        ${isCapt ? `<span class="captain-badge">C</span>` : ''}
+                                    </div>
+                                    <div class="player-name" style="left: ${pos.x}%; top: ${pos.y}%;">
+                                        ${escapeHtml(playerName)}
+                                    </div>
+                                `;
+                            }).join('')}
+                        </div>
+
+                        ${lineup.tacticalNotes?.trim() ? `
+                        <div class="panel" style="margin-top: 12px; margin-bottom: 0;">
+                            <h3>Tactical Instructions &amp; Key Reminders</h3>
+                            <div class="notes-box">${escapeHtml(lineup.tacticalNotes.trim())}</div>
+                        </div>
+                        ` : ''}
                     </div>
 
                     <div>
@@ -3463,13 +3710,13 @@ export default function MatchdayXIPage() {
                                         const num = getSlotDisplayNumber("pitch", idx, pos.number, pObj);
                                         const isCapt = Boolean(pid && lineup.captainId === pid);
                                         const isVC = Boolean(pid && lineup.viceCaptainId === pid);
-                                        return `<li><span><strong>#${num}</strong> ${pObj ? getMatchdayDisplayName(pObj) : 'TBD'} ${isCapt ? '<strong>(C)</strong>' : isVC ? '(VC)' : ''}</span><span style="color:#64748b;font-weight:600">${pos.label}</span></li>`;
+                                        return `<li><span><strong>#${num}</strong> ${escapeHtml(pObj ? getMatchdayDisplayName(pObj) : 'TBD')} ${isCapt ? '<strong>(C)</strong>' : isVC ? '(VC)' : ''}</span><span style="color:#64748b;font-weight:700">${escapeHtml(pos.label)}</span></li>`;
                                     }).join('')}
                             </ul>
                         </div>
 
                         <div class="panel">
-                            <h3>Substitutes</h3>
+                            <h3>Finishers / Bench</h3>
                             <ul class="list">
                                 ${lineup.substitutes.filter(Boolean).length > 0 ? lineup.substitutes.map((subId, subSlotIdx) => ({ subId, subSlotIdx })).filter(item => Boolean(item.subId)).map(({ subId, subSlotIdx }) => {
                                     const pObj = resolvePlayerOrTrialist(subId);
@@ -3477,37 +3724,68 @@ export default function MatchdayXIPage() {
                                     const subDetail = lineup.substitutions?.find(s => s.subId === subId);
                                     const replacedPlayer = subDetail?.replacedId ? resolvePlayerOrTrialist(subDetail.replacedId) : null;
                                     const subNote = lineup.usedSubstitutes?.includes(subId)
-                                        ? (replacedPlayer ? `On ${subDetail?.minute || Math.round((matchDur * 2) / 3)}' for ${getMatchdayDisplayName(replacedPlayer)}` : `Played`)
+                                        ? (replacedPlayer ? `On ${subDetail?.minute || Math.round((matchDur * 2) / 3)}' for ${getMatchdayDisplayName(replacedPlayer)}` : `Planned`)
                                         : (pObj?.position || '');
-                                    return `<li><span><strong>#${subNum}</strong> ${pObj ? getMatchdayDisplayName(pObj) : 'TBD'}</span><span style="color:#64748b;font-size:11px">${subNote}</span></li>`;
+                                    return `<li><span><strong>#${subNum}</strong> ${escapeHtml(pObj ? getMatchdayDisplayName(pObj) : 'TBD')}</span><span style="color:#64748b;font-size:11px;font-weight:600">${escapeHtml(subNote)}</span></li>`;
                                 }).join('') : '<li><span>No substitutes assigned</span></li>'}
                             </ul>
                         </div>
 
                         ${(penName || cornerName || fkName) ? `
                         <div class="panel">
-                            <h3>Set-Piece Takers</h3>
+                            <h3>Set-Piece Duties</h3>
                             <ul class="list">
-                                ${penName ? `<li><span>Penalties</span><strong>${penName}</strong></li>` : ''}
-                                ${cornerName ? `<li><span>Corners</span><strong>${cornerName}</strong></li>` : ''}
-                                ${fkName ? `<li><span>Free Kicks</span><strong>${fkName}</strong></li>` : ''}
+                                ${penName ? `<li><span>Penalties</span><strong>${escapeHtml(penName)}</strong></li>` : ''}
+                                ${cornerName ? `<li><span>Corners</span><strong>${escapeHtml(cornerName)}</strong></li>` : ''}
+                                ${fkName ? `<li><span>Free Kicks</span><strong>${escapeHtml(fkName)}</strong></li>` : ''}
                             </ul>
                         </div>
                         ` : ''}
 
-                        ${lineup.tacticalNotes?.trim() ? `
+                        ${matchedOpponentScout ? `
                         <div class="panel">
-                            <h3>Tactical Instructions & Notes</h3>
-                            <div class="notes-box">${lineup.tacticalNotes.trim()}</div>
+                            <h3>Opposition Brief${matchedOpponentScout.formation ? ` (${escapeHtml(matchedOpponentScout.formation)})` : ''}</h3>
+                            ${matchedOpponentScout.dangerMen ? `<div class="scout-line"><strong style="color:#d97706;">Watch / Threats:</strong> ${escapeHtml(matchedOpponentScout.dangerMen)}</div>` : ''}
+                            ${matchedOpponentScout.weaknesses ? `<div class="scout-line"><strong style="color:#059669;">Exploit:</strong> ${escapeHtml(matchedOpponentScout.weaknesses)}</div>` : ''}
+                            ${!matchedOpponentScout.weaknesses && matchedOpponentScout.strengths ? `<div class="scout-line"><strong>Strengths:</strong> ${escapeHtml(matchedOpponentScout.strengths)}</div>` : ''}
                         </div>
                         ` : ''}
                     </div>
                 </div>
 
+                <div class="sheet-footer">
+                    <span>${escapeHtml(clubDisplayName)} • ${escapeHtml(activeSquadTab)}</span>
+                    <span>${isPaidPlan ? "Official Matchday Dressing-Room Sheet" : "Built with ClubFlow.org.uk"}</span>
+                </div>
+
                 <script>
-                    window.onload = function() {
-                        window.print();
-                    }
+                    (function() {
+                        var printed = false;
+                        function triggerPrint() {
+                            if (printed) return;
+                            printed = true;
+                            window.focus();
+                            window.print();
+                        }
+                        window.addEventListener("load", function() {
+                            var imgs = Array.prototype.slice.call(document.images || []);
+                            var pending = imgs.filter(function(img) { return !img.complete; });
+                            if (pending.length === 0) {
+                                setTimeout(triggerPrint, 80);
+                                return;
+                            }
+                            var left = pending.length;
+                            function done() {
+                                left -= 1;
+                                if (left <= 0) setTimeout(triggerPrint, 80);
+                            }
+                            pending.forEach(function(img) {
+                                img.addEventListener("load", done);
+                                img.addEventListener("error", done);
+                            });
+                            setTimeout(triggerPrint, 900);
+                        });
+                    })();
                 </script>
             </body>
             </html>
@@ -3830,6 +4108,74 @@ export default function MatchdayXIPage() {
         : null;
 
     const activePlayer = activePlayerId ? resolvePlayerOrTrialist(activePlayerId) : null;
+
+    const socialModalData = (() => {
+        const pitchTokens: SocialPitchToken[] = formation.map((pos, idx) => {
+            const pid = lineup.starters[idx];
+            const pObj = resolvePlayerOrTrialist(pid);
+            return {
+                x: pos.x,
+                y: pos.y,
+                number: getSlotDisplayNumber("pitch", idx, pos.number, pObj),
+                name: pObj ? getPitchPlayerDisplayName(pObj) : pos.label,
+                role: pos.label,
+                isGK: pos.label.toUpperCase() === "GK" || idx === 0,
+                isCaptain: Boolean(pid && lineup.captainId === pid),
+            };
+        });
+
+        const substitutesList = lineup.substitutes
+            .map((subId, subIdx) => {
+                if (!subId) return "";
+                const pObj = resolvePlayerOrTrialist(subId);
+                if (!pObj) return "";
+                const num = getSlotDisplayNumber("sub", subIdx, benchStartNumber + subIdx, pObj);
+                return `#${num} ${getPitchPlayerDisplayName(pObj)}`;
+            })
+            .filter(Boolean);
+
+        const captObj = lineup.captainId ? resolvePlayerOrTrialist(lineup.captainId) : null;
+        const motmObj = lineup.motmPlayerId ? resolvePlayerOrTrialist(lineup.motmPlayerId) : null;
+        const parsedScore = nextMatch
+            ? parseMatchScoreline(nextMatch.scoreline, Boolean(nextMatch.isHome))
+            : null;
+
+        return {
+            clubName: settings.name || "ClubFlow FC",
+            clubLogo: settings.logo || null,
+            squadName: activeSquadTab || "First Team",
+            primaryColor: settings.primaryColor || "#e11d48",
+            homeKitShirt: getEffectiveOutfieldKitColor(),
+            gkKitColor: getEffectiveGkKitColor(),
+            opponent: nextMatch?.opponent || "Opposition",
+            isHome: nextMatch ? Boolean(nextMatch.isHome) : true,
+            competition: nextMatch?.competition || settings.defaultCompetition || "League",
+            dateLabel: nextMatch?.date
+                ? new Date(nextMatch.date).toLocaleDateString("en-GB", {
+                      weekday: "short",
+                      day: "numeric",
+                      month: "short",
+                  })
+                : "",
+            kickOffTime: (koInputValue || nextMatch?.time || "").slice(0, 5),
+            venue:
+                lineup.venueNotes?.trim() ||
+                (nextMatch?.isHome ? settings.homeGround || "Home" : "Away"),
+            formationLabel: lineup.formation,
+            pitchTokens,
+            substitutes: substitutesList,
+            captainName: captObj ? getMatchdayDisplayName(captObj) : "",
+            clubGoals: parsedScore?.clubGoals ?? 0,
+            opponentGoals: parsedScore?.opponentGoals ?? 0,
+            resultOutcome: (nextMatch?.result as any) || "Pending",
+            goalscorers: nextMatch?.goalscorers || "",
+            assists: nextMatch?.assists || "",
+            motmName: motmObj ? getMatchdayDisplayName(motmObj) : "",
+            motmPosition: motmObj?.position || "",
+            motmNumber: motmObj?.squadNumber || null,
+            motmImageUrl: motmObj?.imageUrl || null,
+        };
+    })();
 
     const getTodayString = () => {
         const d = new Date();
@@ -4308,6 +4654,18 @@ export default function MatchdayXIPage() {
                                         </button>
                                         <button
                                             type="button"
+                                            onClick={() => {
+                                                setOpenActionDropdown(null);
+                                                setSocialModalVariant("starting_xi");
+                                                setSocialModalOpen(true);
+                                            }}
+                                            className="w-full px-3 py-2 text-left text-xs font-bold text-foreground hover:bg-surface-2 flex items-center gap-2.5"
+                                        >
+                                            <Share2 className="h-3.5 w-3.5 text-rose-500 shrink-0" />
+                                            <span>9:16 Story Graphic (IG / WhatsApp)</span>
+                                        </button>
+                                        <button
+                                            type="button"
                                             onClick={() => { setOpenActionDropdown(null); handleDownloadPitchGraphic(); }}
                                             className="w-full px-3 py-2 text-left text-xs font-semibold text-foreground hover:bg-surface-2 flex items-center gap-2.5"
                                         >
@@ -4319,8 +4677,8 @@ export default function MatchdayXIPage() {
                                             onClick={() => { setOpenActionDropdown(null); handleExportPDF(); }}
                                             className="w-full px-3 py-2 text-left text-xs font-semibold text-foreground hover:bg-surface-2 flex items-center gap-2.5"
                                         >
-                                            <FileDown className="h-3.5 w-3.5 text-amber-500 shrink-0" />
-                                            <span>Export Team Sheet (PDF)</span>
+                                            <Printer className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                                            <span>Print Dressing Room Sheet (A4)</span>
                                         </button>
                                         <div className="my-1 border-t border-border" />
                                         <button
@@ -4533,6 +4891,18 @@ export default function MatchdayXIPage() {
                                         </button>
                                         <button
                                             type="button"
+                                            onClick={() => {
+                                                setOpenActionDropdown(null);
+                                                setSocialModalVariant("starting_xi");
+                                                setSocialModalOpen(true);
+                                            }}
+                                            className="w-full px-3 py-2 text-left text-xs font-bold text-foreground hover:bg-surface-2 flex items-center gap-2.5"
+                                        >
+                                            <Share2 className="h-3.5 w-3.5 text-rose-500 shrink-0" />
+                                            <span>9:16 Story Graphic (IG / WhatsApp)</span>
+                                        </button>
+                                        <button
+                                            type="button"
                                             onClick={() => { setOpenActionDropdown(null); handleDownloadPitchGraphic(); }}
                                             className="w-full px-3 py-2 text-left text-xs font-semibold text-foreground hover:bg-surface-2 flex items-center gap-2.5"
                                         >
@@ -4544,8 +4914,8 @@ export default function MatchdayXIPage() {
                                             onClick={() => { setOpenActionDropdown(null); handleExportPDF(); }}
                                             className="w-full px-3 py-2 text-left text-xs font-semibold text-foreground hover:bg-surface-2 flex items-center gap-2.5"
                                         >
-                                            <FileDown className="h-3.5 w-3.5 text-amber-500 shrink-0" />
-                                            <span>Export Team Sheet (PDF)</span>
+                                            <Printer className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                                            <span>Print Dressing Room Sheet (A4)</span>
                                         </button>
                                         <div className="my-1 border-t border-border" />
                                         <button
@@ -4972,6 +5342,14 @@ export default function MatchdayXIPage() {
                                             <div className="flex items-center justify-between gap-1.5">
                                                 <span className="text-xs font-bold text-foreground truncate" title={displayName}>{displayName}</span>
                                                 <div className="flex items-center gap-1 shrink-0">
+                                                    {(trainingStreakMap[player.id] || 0) >= 3 && (
+                                                        <span
+                                                            className="text-[9px] font-extrabold px-1.5 py-0.2 rounded-full bg-amber-500/15 text-amber-500 border border-amber-500/30"
+                                                            title={`${trainingStreakMap[player.id]} consecutive training sessions attended`}
+                                                        >
+                                                            🔥 {trainingStreakMap[player.id]}
+                                                        </span>
+                                                    )}
                                                     {startedLast && (
                                                         <span className="text-[9px] font-extrabold px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-500 border border-emerald-500/30" title="Started Previous Match">
                                                             Last XI
@@ -7150,6 +7528,14 @@ export default function MatchdayXIPage() {
                                                                 <span className="text-sm font-bold text-foreground group-hover:text-primary transition-colors truncate">
                                                                     {formatPlayerName(player)}
                                                                 </span>
+                                                                {(trainingStreakMap[player.id] || 0) >= 3 && (
+                                                                    <span
+                                                                        className="text-[9px] font-extrabold px-1.5 py-0.2 rounded-full bg-amber-500/15 text-amber-500 border border-amber-500/30 shrink-0"
+                                                                        title={`${trainingStreakMap[player.id]} consecutive training sessions attended`}
+                                                                    >
+                                                                        🔥 {trainingStreakMap[player.id]}
+                                                                    </span>
+                                                                )}
                                                                 {startedLast && (
                                                                     <span className="text-[9px] font-extrabold px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-500 border border-emerald-500/30 shrink-0">
                                                                         Last XI
@@ -7244,6 +7630,14 @@ export default function MatchdayXIPage() {
                     </div>
                 </div>
             )}
+
+            <SocialGraphicModal
+                open={socialModalOpen}
+                onOpenChange={setSocialModalOpen}
+                initialVariant={socialModalVariant}
+                allowedVariants={["starting_xi", "full_time", "motm"]}
+                data={socialModalData}
+            />
         </div>
     );
 }

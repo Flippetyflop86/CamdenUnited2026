@@ -492,6 +492,15 @@ export default function SquadPage() {
     }, [searchParams, currentSquads]);
 
     const [activeTab, setActiveTab] = useState("First Team");
+
+    useEffect(() => {
+        const handleSquadSwitch = (e: Event) => {
+            const nextSq = (e as CustomEvent<string>).detail;
+            if (nextSq) setActiveTab(nextSq);
+        };
+        window.addEventListener("clubflow-squad-switched", handleSquadSwitch);
+        return () => window.removeEventListener("clubflow-squad-switched", handleSquadSwitch);
+    }, []);
     const [isManageSquadsOpen, setIsManageSquadsOpen] = useState(false);
     const [editingSquads, setEditingSquads] = useState<string[]>(currentSquads);
     const [isUploadingImage, setIsUploadingImage] = useState(false);

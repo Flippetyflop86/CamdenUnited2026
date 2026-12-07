@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import Image from "next/image";
 import { supabase } from "@/lib/supabase";
 import { useRouter } from "next/navigation";
@@ -23,6 +23,17 @@ export default function SignupPage() {
     const [error, setError] = useState("");
     const [hasTrackedStart, setHasTrackedStart] = useState(false);
     const router = useRouter();
+
+    useEffect(() => {
+        if (typeof window === "undefined") return;
+        try {
+            const params = new URLSearchParams(window.location.search);
+            const prefillClub = params.get("club")?.trim();
+            if (prefillClub) {
+                setClubName(prefillClub);
+            }
+        } catch {}
+    }, []);
 
     const handleFormEngagement = () => {
         if (hasTrackedStart) return;
@@ -223,7 +234,7 @@ export default function SignupPage() {
                         </div>
                     </Link>
                     <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
-                        Set up your club on ClubFlow
+                        {clubName.trim() ? `Set up ${clubName.trim()}` : "Set up your club on ClubFlow"}
                     </h1>
                     <p className="text-slate-400 mt-1.5 text-sm max-w-sm leading-relaxed">
                         Spend less time on football admin and more time coaching your team.

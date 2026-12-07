@@ -32,6 +32,11 @@ import {
     Plane,
     HeartPulse,
     ShieldHalf,
+    Link2,
+    Share2,
+    Plus,
+    Minus,
+    Loader2,
     X
 } from "lucide-react";
 import { useClub } from "@/context/club-context";
@@ -41,6 +46,7 @@ import { supabase, fetchScopedMatchPlayerStats } from "@/lib/supabase";
 import { formatPlayerName, isFormerPlayer } from "@/lib/utils";
 import {
     parseStatTextString,
+    buildMatchScoreline,
     formatClubScoreline,
     parseMatchScoreline,
     extractLineupFromRawNotes
@@ -48,6 +54,24 @@ import {
 import { resolveFixtureKickoffTime, resolveFullMatchAddress } from "@/lib/whatsapp-utils";
 import { WeeklyFootballCalendar } from "@/components/calendar/WeeklyFootballCalendar";
 import { trackAnalyticsEvent } from "@/lib/analytics";
+import {
+    SocialGraphicModal,
+    SocialGraphicVariant,
+} from "@/components/social/social-graphic-modal";
+
+type MatchRsvpCounts = {
+    available: number;
+    maybe: number;
+    unavailable: number;
+    total: number;
+};
+
+type DashboardMatch = Match & {
+    rawNotes?: string;
+    motm?: string;
+    eventToken?: string;
+    rsvpCounts?: MatchRsvpCounts;
+};
 
 type StandingsRow = {
     position: number;
@@ -66,14 +90,14 @@ type StandingsRow = {
 
 export default function DashboardPage() {
     const router = useRouter();
-    const { settings, updateSettings } = useClub();
+    const { settings, updateSettings, activeSquad } = useClub();
     const { clubId, user } = useAuth();
     const hasPrivatePaymentsAccess = canAccessSubsPayments(user?.email);
 
-    const [matches, setMatches] = useState<(Match & { rawNotes?: string; motm?: string })[]>([]);
+    const [matches, setMatches] = useState<DashboardMatch[]>([]);
     const [players, setPlayers] = useState<Player[]>([]);
     const [matchPlayerStats, setMatchPlayerStats] = useState<any[]>([]);
-    const [nextMatch, setNextMatch] = useState<(Match & { rawNotes?: string }) | null>(null);
+    const [nextMatch, setNextMatch] = useState<DashboardMatch | null>(null);
     const [isSyncing, setIsSyncing] = useState(false);
     const [timeLeft, setTimeLeft] = useState<{ days: number; hours: number; minutes: number } | null>(null);
 
@@ -84,12 +108,32 @@ export default function DashboardPage() {
     const [hasLeagueTeamsInDb, setHasLeagueTeamsInDb] = useState<boolean>(false);
     const [isInitialLoaded, setIsInitialLoaded] = useState<boolean>(false);
     const [copiedWhatsApp, setCopiedWhatsApp] = useState<"match" | "training" | null>(null);
+    const [copiedRsvpLink, setCopiedRsvpLink] = useState<"match" | "training" | null>(null);
     const [hideSetupChecklist, setHideSetupChecklist] = useState<boolean>(false);
     const [oppositionTeams, setOppositionTeams] = useState<any[]>([]);
     const [leagueTeams, setLeagueTeams] = useState<any[]>([]);
     const [savedXis, setSavedXis] = useState<any[]>([]);
     const [isWelcomeArrival, setIsWelcomeArrival] = useState<boolean>(false);
     const [celebrationBanner, setCelebrationBanner] = useState<{ title: string; subtitle: string } | null>(null);
+
+    // #6 Full-Time Whistle quick post-match logger state
+    const [ftMatchId, setFtMatchId] = useState<string | null>(null);
+    const [ftOurGoals, setFtOurGoals] = useState<number>(0);
+    const [ftOppGoals, setFtOppGoals] = useState<number>(0);
+    const [ftGoalscorers, setFtGoalscorers] = useState<string>("");
+    const [ftAssists, setFtAssists] = useState<string>("");
+    const [ftMotm, setFtMotm] = useState<string>("");
+    const [isSavingFtResult, setIsSavingFtResult] = useState<boolean>(false);
+    const [dismissedFtMatchIds, setDismissedFtMatchIds] = useState<string[]>([]);
+    const [justLoggedMatchId, setJustLoggedMatchId] = useState<string | null>(null);
+
+    // #9 1-Tap Confirm This Week's Training state
+    const [isConfirmingWeeklyTraining, setIsConfirmingWeeklyTraining] = useState<boolean>(false);
+
+    // #16 & #17 9:16 Social Graphic Modal state
+    const [socialModalOpen, setSocialModalOpen] = useState<boolean>(false);
+    const [socialModalVariant, setSocialModalVariant] = useState<SocialGraphicVariant>("full_time");
+    const [socialTargetMatchId, setSocialTargetMatchId] = useState<string | null>(null);
 
     useEffect(() => {
         if (typeof window === "undefined") return;
@@ -358,6 +402,29 @@ export default function DashboardPage() {
                 const motmMatch = rawNotes.match(/\[MOTM:\s*(.*?)\]/i);
                 const motm = motmMatch ? motmMatch[1].trim() : undefined;
 
+                // Parse public 1-tap RSVP responses stored in [AVAILABILITY: [...]]
+                const rsvpCounts: MatchRsvpCounts = {
+                    available: 0,
+                    maybe: 0,
+                    unavailable: 0,
+                    total: 0,
+                };
+                const availabilityMatch = rawNotes.match(/\[AVAILABILITY:\s*(\[[\s\S]*?\])\s*\]/);
+                if (availabilityMatch?.[1]) {
+                    try {
+                        const parsedRsvps = JSON.parse(availabilityMatch[1]);
+                        if (Array.isArray(parsedRsvps)) {
+                            parsedRsvps.forEach((entry: any) => {
+                                if (entry?.status === "Available") rsvpCounts.available += 1;
+                                else if (entry?.status === "Maybe") rsvpCounts.maybe += 1;
+                                else if (entry?.status === "Unavailable") rsvpCounts.unavailable += 1;
+                            });
+                            rsvpCounts.total =
+                                rsvpCounts.available + rsvpCounts.maybe + rsvpCounts.unavailable;
+                        }
+                    } catch {}
+                }
+
                 let cleanNotes = rawNotes;
                 if (cleanNotes.includes("[Lineup: ")) {
                     const endIdx = cleanNotes.indexOf("}]");
@@ -366,6 +433,7 @@ export default function DashboardPage() {
                     }
                 }
                 cleanNotes = cleanNotes
+                    .replace(/\[AVAILABILITY:\s*\[[\s\S]*?\]\s*\]\n?/g, "")
                     .replace(/\[Location: .*?\]\n?/g, "")
                     .replace(/\[Surface: .*?\]\n?/g, "")
                     .replace(/\[MOTM:.*?\]\n?/gi, "")
@@ -378,6 +446,7 @@ export default function DashboardPage() {
 
                 return {
                     id: m.id,
+                    eventToken: m.event_token || m.id,
                     date: m.date,
                     time: normalizedTime,
                     opponent: m.opponent,
@@ -390,6 +459,7 @@ export default function DashboardPage() {
                     notes: cleanNotes,
                     rawNotes,
                     motm,
+                    rsvpCounts,
                     surface,
                     location
                 };
@@ -847,7 +917,10 @@ export default function DashboardPage() {
         return items.filter(item => !dismissedPriorities.includes(item.id));
     }, [overduePendingMatches, nextMatch, unavailablePlayers.length, injuredPlayers.length, suspendedPlayers.length, holidayPlayers.length, hasPrivatePaymentsAccess, totalOutstandingAmount, outstandingInvoices.length, isInitialLoaded, isLeagueConnected, dismissedPriorities]);
 
-    // 1-Tap WhatsApp Copy Helpers (Addition #6)
+    // 1-Tap WhatsApp Copy & Passwordless RSVP Link Helpers (#7)
+    const getOrigin = () =>
+        typeof window !== "undefined" ? window.location.origin : "https://www.clubflow.org.uk";
+
     const copyMatchForWhatsApp = async () => {
         if (!nextMatch) return;
         const fullVenueAddress = resolveFullMatchAddress({
@@ -860,6 +933,7 @@ export default function DashboardPage() {
             clubName: settings.name
         });
         const venueType = nextMatch.isHome ? "Home" : "Away";
+        const rsvpUrl = `${getOrigin()}/respond/${nextMatch.eventToken || nextMatch.id}`;
         const text = [
             `⚽ *NEXT MATCH — ${(settings.name || "CLUBFLOW").toUpperCase()}*`,
             `🆚 *Opposition:* ${nextMatch.opponent} (${nextMatch.isHome ? "HOME" : "AWAY"})`,
@@ -868,7 +942,8 @@ export default function DashboardPage() {
             `⏰ *Kick-Off:* ${nextMatch.time || "TBC"}`,
             `📍 *Venue (${venueType}):* ${fullVenueAddress} (${nextMatch.surface || "4G"})`,
             ``,
-            `Please confirm your availability asap! 💪`
+            `👇 *Tap once to mark In / Maybe / Out (no login):*`,
+            rsvpUrl
         ].join("\n");
 
         try {
@@ -878,8 +953,20 @@ export default function DashboardPage() {
         } catch (e) {}
     };
 
+    const copyMatchRsvpLink = async () => {
+        if (!nextMatch) return;
+        const rsvpUrl = `${getOrigin()}/respond/${nextMatch.eventToken || nextMatch.id}`;
+        const text = `⚽ *${settings.name || "ClubFlow"} vs ${nextMatch.opponent}* (${formatDate(nextMatch.date)} • ${nextMatch.time || "TBC"})\nTap to mark your availability (no login needed):\n${rsvpUrl}`;
+        try {
+            await navigator.clipboard.writeText(text);
+            setCopiedRsvpLink("match");
+            setTimeout(() => setCopiedRsvpLink(null), 2500);
+        } catch {}
+    };
+
     const copyTrainingForWhatsApp = async () => {
         if (!nextTrainingSession) return;
+        const rsvpUrl = `${getOrigin()}/respond/${nextTrainingSession.event_token || nextTrainingSession.id}`;
         const text = [
             `🏃 *NEXT TRAINING — ${(settings.name || "CLUBFLOW").toUpperCase()}*`,
             `🎯 *Focus:* ${nextTrainingSession.focus || nextTrainingSession.topic || "Team Training Session"}`,
@@ -887,7 +974,8 @@ export default function DashboardPage() {
             `⏰ *Time:* ${nextTrainingSession.time || "TBC"}`,
             `📍 *Location:* ${nextTrainingSession.location || "Training Ground"}${nextTrainingSession.surface ? ` (${nextTrainingSession.surface})` : ""}`,
             ``,
-            `Please make sure you arrive 15 mins early! 🔥`
+            `👇 *Tap to confirm attendance (no login):*`,
+            rsvpUrl
         ].join("\n");
 
         try {
@@ -896,6 +984,241 @@ export default function DashboardPage() {
             setTimeout(() => setCopiedWhatsApp(null), 2500);
         } catch (e) {}
     };
+
+    const copyTrainingRsvpLink = async () => {
+        if (!nextTrainingSession) return;
+        const rsvpUrl = `${getOrigin()}/respond/${nextTrainingSession.event_token || nextTrainingSession.id}`;
+        const text = `🏃 *${settings.name || "ClubFlow"} Training* (${formatDate(nextTrainingSession.date)} • ${nextTrainingSession.time || "TBC"})\nTap once to confirm attendance:\n${rsvpUrl}`;
+        try {
+            await navigator.clipboard.writeText(text);
+            setCopiedRsvpLink("training");
+            setTimeout(() => setCopiedRsvpLink(null), 2500);
+        } catch {}
+    };
+
+    // #6 Full-Time Whistle: Detect most recent Pending match whose kick-off + 1h45m has passed
+    const fullTimeWhistleMatch = useMemo(() => {
+        const nowMs = Date.now();
+        const eligible = matches
+            .filter((m) => {
+                if (m.result !== "Pending") return false;
+                if (dismissedFtMatchIds.includes(m.id)) return false;
+                const ko = resolveFixtureKickoffTime(m.date, m.time);
+                const dt = new Date(`${m.date}T${ko}:00`);
+                if (isNaN(dt.getTime())) {
+                    return m.date < todayStr;
+                }
+                return dt.getTime() + 105 * 60 * 1000 <= nowMs;
+            })
+            .sort((a, b) => b.date.localeCompare(a.date));
+        return eligible[0] || null;
+    }, [matches, dismissedFtMatchIds, todayStr]);
+
+    useEffect(() => {
+        if (!fullTimeWhistleMatch) return;
+        if (ftMatchId !== fullTimeWhistleMatch.id) {
+            setFtMatchId(fullTimeWhistleMatch.id);
+            setFtOurGoals(0);
+            setFtOppGoals(0);
+            setFtGoalscorers(fullTimeWhistleMatch.goalscorers || "");
+            setFtAssists(fullTimeWhistleMatch.assists || "");
+            setFtMotm(fullTimeWhistleMatch.motm || "");
+        }
+    }, [fullTimeWhistleMatch, ftMatchId]);
+
+    const appendPlayerToStatList = (current: string, playerName: string): string => {
+        const trimmed = (current || "").trim();
+        if (!trimmed) return playerName;
+        const parts = trimmed
+            .split(",")
+            .map((p) => p.trim())
+            .filter(Boolean);
+        let incremented = false;
+        const updated = parts.map((item) => {
+            const matchCount = item.match(/^(.*?)\s*\((\d+)\)$/);
+            const baseName = (matchCount ? matchCount[1] : item).trim();
+            if (baseName.toLowerCase() === playerName.toLowerCase()) {
+                incremented = true;
+                const count = matchCount ? parseInt(matchCount[2], 10) + 1 : 2;
+                return `${baseName} (${count})`;
+            }
+            return item;
+        });
+        if (!incremented) {
+            updated.push(playerName);
+        }
+        return updated.join(", ");
+    };
+
+    const handleSaveFullTimeResult = async () => {
+        if (!fullTimeWhistleMatch || isSavingFtResult) return;
+        setIsSavingFtResult(true);
+        try {
+            const isHome = Boolean(fullTimeWhistleMatch.isHome);
+            const scoreline = buildMatchScoreline(
+                isHome ? ftOurGoals : ftOppGoals,
+                isHome ? ftOppGoals : ftOurGoals
+            );
+            const resultOutcome: "Win" | "Draw" | "Loss" =
+                ftOurGoals > ftOppGoals ? "Win" : ftOurGoals < ftOppGoals ? "Loss" : "Draw";
+
+            let updatedNotes = (fullTimeWhistleMatch.rawNotes || "")
+                .replace(/\[MOTM:.*?\]\n?/gi, "")
+                .trim();
+            if (ftMotm.trim()) {
+                updatedNotes = `${updatedNotes}\n[MOTM: ${ftMotm.trim()}]`.trim();
+            }
+
+            const { error } = await supabase
+                .from("matches")
+                .update({
+                    scoreline,
+                    result: resultOutcome,
+                    goalscorers: ftGoalscorers.trim() || null,
+                    assists: ftAssists.trim() || null,
+                    notes: updatedNotes || null,
+                })
+                .eq("id", fullTimeWhistleMatch.id);
+
+            if (error) throw error;
+
+            setJustLoggedMatchId(fullTimeWhistleMatch.id);
+            trackAnalyticsEvent("full_time_whistle_logged", {
+                clubId: clubId || undefined,
+                userId: user?.id,
+                properties: {
+                    match_id: fullTimeWhistleMatch.id,
+                    result: resultOutcome,
+                    has_motm: Boolean(ftMotm.trim()),
+                },
+            });
+            await fetchMatches();
+        } catch (err) {
+            console.error("Failed to save Full-Time result:", err);
+        } finally {
+            setIsSavingFtResult(false);
+        }
+    };
+
+    // #9 Start-of-Week 1-Tap "Confirm This Week's Training" slot calculator
+    const nextRoutineTrainingSlot = useMemo(() => {
+        const dayName = settings.normalTrainingDay;
+        if (!dayName || dayName === "Flexible") return null;
+        const weekdayMap: Record<string, number> = {
+            Sunday: 0,
+            Monday: 1,
+            Tuesday: 2,
+            Wednesday: 3,
+            Thursday: 4,
+            Friday: 5,
+            Saturday: 6,
+        };
+        const targetWeekday = weekdayMap[dayName];
+        if (targetWeekday === undefined) return null;
+
+        const now = new Date();
+        const currentWeekday = now.getDay();
+        const deltaDays = (targetWeekday - currentWeekday + 7) % 7;
+        const targetDate = new Date(now);
+        targetDate.setDate(now.getDate() + deltaDays);
+        const yyyy = targetDate.getFullYear();
+        const mm = String(targetDate.getMonth() + 1).padStart(2, "0");
+        const dd = String(targetDate.getDate()).padStart(2, "0");
+
+        return {
+            dayName,
+            dateStr: `${yyyy}-${mm}-${dd}`,
+            timeStr: settings.normalTrainingTime || "19:30",
+        };
+    }, [settings.normalTrainingDay, settings.normalTrainingTime]);
+
+    const handleConfirmWeeklyTraining = async () => {
+        if (!nextRoutineTrainingSlot || isConfirmingWeeklyTraining) return;
+        setIsConfirmingWeeklyTraining(true);
+        try {
+            const payload = {
+                ...(clubId ? { club_id: clubId } : {}),
+                date: nextRoutineTrainingSlot.dateStr,
+                time: nextRoutineTrainingSlot.timeStr,
+                location:
+                    settings.trainingLocation ||
+                    settings.homeGround ||
+                    "Training Ground",
+                squad: activeSquad || settings.squads?.[0] || "First Team",
+                topic: "Team Training Session",
+                attendance: [],
+                notes: "",
+            };
+            const { error } = await supabase.from("training_sessions").insert([payload]);
+            if (error) throw error;
+
+            trackAnalyticsEvent("weekly_training_one_tap_confirmed", {
+                clubId: clubId || undefined,
+                userId: user?.id,
+                properties: {
+                    training_day: nextRoutineTrainingSlot.dayName,
+                    date: nextRoutineTrainingSlot.dateStr,
+                },
+            });
+            await fetchTrainingSessions();
+        } catch (err) {
+            console.error("Failed to confirm weekly training:", err);
+        } finally {
+            setIsConfirmingWeeklyTraining(false);
+        }
+    };
+
+    // #16 & #17 9:16 Social Graphic Modal launcher & payload
+    const openSocialModalForMatch = (matchId: string, variant: SocialGraphicVariant) => {
+        setSocialTargetMatchId(matchId);
+        setSocialModalVariant(variant);
+        setSocialModalOpen(true);
+    };
+
+    const socialTargetMatch = useMemo(() => {
+        if (socialTargetMatchId) {
+            const found = matches.find((m) => m.id === socialTargetMatchId);
+            if (found) return found;
+        }
+        return lastMatch;
+    }, [socialTargetMatchId, matches, lastMatch]);
+
+    const socialModalData = useMemo(() => {
+        const m = socialTargetMatch;
+        const parsedScore = m ? parseMatchScoreline(m.scoreline, Boolean(m.isHome)) : null;
+        const matchedMotmPlayer =
+            m?.motm
+                ? players.find(
+                      (p) =>
+                          formatPlayerName(p).toLowerCase() === m.motm?.toLowerCase() ||
+                          `${p.firstName} ${p.lastName}`.toLowerCase() === m.motm?.toLowerCase()
+                  )
+                : undefined;
+
+        return {
+            clubName: settings.name || "ClubFlow FC",
+            clubLogo: settings.logo || null,
+            squadName: activeSquad || settings.squads?.[0] || "First Team",
+            primaryColor: settings.primaryColor || "#e11d48",
+            homeKitShirt: settings.homeKitShirt || settings.primaryColor || "#e11d48",
+            gkKitColor: "#10b981",
+            opponent: m?.opponent || "Opposition",
+            isHome: Boolean(m?.isHome),
+            competition: m?.competition || settings.defaultCompetition || "League",
+            dateLabel: m?.date ? formatDate(m.date) : "",
+            kickOffTime: m?.time || "",
+            venue: m?.location || settings.homeGround || "",
+            clubGoals: parsedScore?.clubGoals ?? 0,
+            opponentGoals: parsedScore?.opponentGoals ?? 0,
+            resultOutcome: (m?.result as any) || "Pending",
+            goalscorers: m?.goalscorers || "",
+            assists: m?.assists || "",
+            motmName: m?.motm || "",
+            motmPosition: matchedMotmPlayer?.position || "",
+            motmNumber: matchedMotmPlayer?.squadNumber || null,
+            motmImageUrl: matchedMotmPlayer?.imageUrl || null,
+        };
+    }, [socialTargetMatch, players, settings, activeSquad]);
 
     const nextOppPos = getTeamLeaguePos(nextMatch?.opponent);
     const lastOppPos = getTeamLeaguePos(lastMatch?.opponent);
@@ -1718,6 +2041,241 @@ export default function DashboardPage() {
                 </div>
 
                 {/* ========================================================= */}
+                {/* #6: POST-MATCH "FULL-TIME WHISTLE" 15-SECOND LOGGER       */}
+                {/* ========================================================= */}
+                {justLoggedMatchId && !fullTimeWhistleMatch && (
+                    <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                            <div className="h-10 w-10 rounded-xl bg-emerald-500 text-white flex items-center justify-center shrink-0">
+                                <Trophy className="h-5 w-5" />
+                            </div>
+                            <div className="min-w-0">
+                                <p className="text-sm font-black text-foreground">
+                                    Full-Time Result Saved!
+                                </p>
+                                <p className="text-xs text-muted-foreground">
+                                    Share your 9:16 Full-Time or Man of the Match graphic straight to Instagram & WhatsApp.
+                                </p>
+                            </div>
+                        </div>
+                        <div className="flex items-center gap-2 flex-wrap shrink-0">
+                            <Button
+                                type="button"
+                                size="sm"
+                                onClick={() => openSocialModalForMatch(justLoggedMatchId, "full_time")}
+                                className="h-8 text-xs font-extrabold bg-brand hover:bg-brand/90 text-white"
+                            >
+                                <Share2 className="h-3.5 w-3.5 mr-1.5" />
+                                9:16 Full-Time Card
+                            </Button>
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => openSocialModalForMatch(justLoggedMatchId, "motm")}
+                                className="h-8 text-xs font-extrabold border-amber-500/40 text-amber-500 hover:bg-amber-500/10"
+                            >
+                                <Award className="h-3.5 w-3.5 mr-1.5" />
+                                9:16 MOTM Card
+                            </Button>
+                            <button
+                                type="button"
+                                onClick={() => setJustLoggedMatchId(null)}
+                                className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground"
+                                aria-label="Dismiss post-match share banner"
+                            >
+                                <X className="h-4 w-4" />
+                            </button>
+                        </div>
+                    </div>
+                )}
+
+                {fullTimeWhistleMatch && (
+                    <div
+                        className="rounded-2xl border border-amber-500/40 bg-surface-1 p-4 md:p-5 shadow-xs space-y-4"
+                        style={{
+                            backgroundImage:
+                                "radial-gradient(ellipse at top right, rgba(245, 158, 11, 0.12) 0%, transparent 65%)",
+                        }}
+                    >
+                        <div className="flex items-start justify-between gap-3">
+                            <div>
+                                <div className="flex items-center gap-2 flex-wrap">
+                                    <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-widest px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-500 border border-amber-500/30">
+                                        <Sparkles className="h-3 w-3" />
+                                        Full-Time Whistle
+                                    </span>
+                                    <span className="text-xs text-muted-foreground font-semibold">
+                                        {formatDate(fullTimeWhistleMatch.date)} • {fullTimeWhistleMatch.competition || "League"}
+                                    </span>
+                                </div>
+                                <h2 className="text-base md:text-lg font-black text-foreground mt-1">
+                                    Log result {fullTimeWhistleMatch.isHome ? "vs" : "away at"} {fullTimeWhistleMatch.opponent}
+                                </h2>
+                                <p className="text-xs text-muted-foreground">
+                                    Tap in the final score, scorers and MOTM in 15 seconds to update your season stats & unlock your 9:16 result card.
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    setDismissedFtMatchIds((prev) => [...prev, fullTimeWhistleMatch.id])
+                                }
+                                title="Hide for now"
+                                className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground shrink-0"
+                            >
+                                <X className="h-4 w-4" />
+                            </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
+                            {/* Score Steppers */}
+                            <div className="lg:col-span-5 grid grid-cols-2 gap-2.5">
+                                <div className="rounded-xl border border-border bg-surface-2/80 p-3 text-center">
+                                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-brand truncate">
+                                        {settings.name || "Our Club"}
+                                    </p>
+                                    <div className="flex items-center justify-center gap-3 mt-2">
+                                        <button
+                                            type="button"
+                                            onClick={() => setFtOurGoals((g) => Math.max(0, g - 1))}
+                                            className="h-8 w-8 rounded-lg bg-surface-1 border border-border flex items-center justify-center text-foreground hover:border-brand/50"
+                                            aria-label="Decrease our goals"
+                                        >
+                                            <Minus className="h-3.5 w-3.5" />
+                                        </button>
+                                        <span className="text-2xl font-black font-mono text-foreground w-8">
+                                            {ftOurGoals}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => setFtOurGoals((g) => g + 1)}
+                                            className="h-8 w-8 rounded-lg bg-brand/15 border border-brand/35 flex items-center justify-center text-brand hover:bg-brand/25"
+                                            aria-label="Increase our goals"
+                                        >
+                                            <Plus className="h-3.5 w-3.5" />
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div className="rounded-xl border border-border bg-surface-2/80 p-3 text-center">
+                                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground truncate">
+                                        {fullTimeWhistleMatch.opponent}
+                                    </p>
+                                    <div className="flex items-center justify-center gap-3 mt-2">
+                                        <button
+                                            type="button"
+                                            onClick={() => setFtOppGoals((g) => Math.max(0, g - 1))}
+                                            className="h-8 w-8 rounded-lg bg-surface-1 border border-border flex items-center justify-center text-foreground hover:border-foreground/40"
+                                            aria-label="Decrease opponent goals"
+                                        >
+                                            <Minus className="h-3.5 w-3.5" />
+                                        </button>
+                                        <span className="text-2xl font-black font-mono text-foreground w-8">
+                                            {ftOppGoals}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => setFtOppGoals((g) => g + 1)}
+                                            className="h-8 w-8 rounded-lg bg-surface-1 border border-border flex items-center justify-center text-foreground hover:border-foreground/40"
+                                            aria-label="Increase opponent goals"
+                                        >
+                                            <Plus className="h-3.5 w-3.5" />
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Scorers, Assists & MOTM */}
+                            <div className="lg:col-span-7 space-y-2.5">
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                    <input
+                                        type="text"
+                                        value={ftGoalscorers}
+                                        onChange={(e) => setFtGoalscorers(e.target.value)}
+                                        placeholder="Goalscorers (e.g. J. Smith (2))"
+                                        className="h-9 rounded-lg border border-border bg-surface-2 px-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-brand"
+                                    />
+                                    <input
+                                        type="text"
+                                        value={ftAssists}
+                                        onChange={(e) => setFtAssists(e.target.value)}
+                                        placeholder="Assists (optional)"
+                                        className="h-9 rounded-lg border border-border bg-surface-2 px-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-brand"
+                                    />
+                                    <select
+                                        value={ftMotm}
+                                        onChange={(e) => setFtMotm(e.target.value)}
+                                        className="h-9 rounded-lg border border-border bg-surface-2 px-2.5 text-xs text-foreground focus:outline-none focus:border-brand"
+                                    >
+                                        <option value="">⭐ Select Man of the Match...</option>
+                                        {players.map((p) => {
+                                            const label = formatPlayerName(p);
+                                            return (
+                                                <option key={p.id} value={label}>
+                                                    {label} ({p.position})
+                                                </option>
+                                            );
+                                        })}
+                                    </select>
+                                </div>
+
+                                {players.length > 0 && ftOurGoals > 0 && (
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                        <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mr-1">
+                                            Tap scorer:
+                                        </span>
+                                        {players.slice(0, 14).map((p) => {
+                                            const name = formatPlayerName(p);
+                                            return (
+                                                <button
+                                                    key={p.id}
+                                                    type="button"
+                                                    onClick={() =>
+                                                        setFtGoalscorers((cur) => appendPlayerToStatList(cur, name))
+                                                    }
+                                                    className="px-2 py-0.5 rounded-md bg-surface-2 hover:bg-brand/15 hover:text-brand border border-border text-[11px] font-semibold text-foreground transition-colors"
+                                                >
+                                                    + {name}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+
+                                <div className="flex items-center justify-end gap-2 pt-1">
+                                    <Link
+                                        href="/matches"
+                                        className="text-xs font-semibold text-muted-foreground hover:text-foreground px-2"
+                                    >
+                                        Full Match Editor
+                                    </Link>
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        disabled={isSavingFtResult}
+                                        onClick={handleSaveFullTimeResult}
+                                        className="h-9 px-4 text-xs font-extrabold bg-brand hover:bg-brand/90 text-white"
+                                    >
+                                        {isSavingFtResult ? (
+                                            <>
+                                                <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                                                Saving...
+                                            </>
+                                        ) : (
+                                            <>
+                                                <Check className="h-3.5 w-3.5 mr-1.5" />
+                                                Save Full-Time Result ({ftOurGoals}–{ftOppGoals})
+                                            </>
+                                        )}
+                                    </Button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                )}
+
+                {/* ========================================================= */}
                 {/* #1: NEEDS ATTENTION / MANAGER'S TO-DO STRIP               */}
                 {/* ========================================================= */}
                 {actionItems.length > 0 && (
@@ -2042,25 +2600,51 @@ export default function DashboardPage() {
                                             )}
                                         </div>
                                     )}
-                                    <div className="grid grid-cols-2 gap-2">
-                                        <Button
-                                            type="button"
-                                            variant="outline"
-                                            size="sm"
-                                            onClick={copyMatchForWhatsApp}
-                                            className="h-8 text-xs font-semibold w-full truncate"
-                                        >
-                                            <Copy className="h-3.5 w-3.5 mr-1.5 shrink-0 text-emerald-500" />
-                                            <span className="truncate">
-                                                {copiedWhatsApp === "match" ? "Copied!" : "WhatsApp Copy"}
+                                    <div className="space-y-1.5">
+                                        <div className="flex items-center justify-between rounded-lg bg-surface-2/70 border border-border px-2.5 py-1.5 text-[11px]">
+                                            <span className="font-bold text-muted-foreground flex items-center gap-1.5">
+                                                <Users className="h-3 w-3 text-emerald-500" />
+                                                {nextMatch.rsvpCounts && nextMatch.rsvpCounts.total > 0 ? (
+                                                    <span>
+                                                        <strong className="text-emerald-500">{nextMatch.rsvpCounts.available} In</strong>
+                                                        {" • "}
+                                                        <strong className="text-amber-500">{nextMatch.rsvpCounts.maybe} ?</strong>
+                                                        {" • "}
+                                                        <strong className="text-rose-500">{nextMatch.rsvpCounts.unavailable} Out</strong>
+                                                    </span>
+                                                ) : (
+                                                    <span>0 player RSVPs yet</span>
+                                                )}
                                             </span>
-                                        </Button>
-                                        <Link
-                                            href={`/matchday-xi?match=${nextMatch.id}`}
-                                            className="h-8 px-3 rounded-md bg-brand hover:bg-brand/90 text-white text-xs font-bold inline-flex items-center justify-center gap-1 transition-colors"
-                                        >
-                                            Matchday Planner <ArrowRight className="h-3.5 w-3.5" />
-                                        </Link>
+                                            <button
+                                                type="button"
+                                                onClick={copyMatchRsvpLink}
+                                                className="inline-flex items-center gap-1 font-extrabold text-brand hover:underline"
+                                            >
+                                                <Link2 className="h-3 w-3" />
+                                                {copiedRsvpLink === "match" ? "RSVP Link Copied!" : "1-Tap RSVP Link"}
+                                            </button>
+                                        </div>
+                                        <div className="grid grid-cols-2 gap-2">
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                size="sm"
+                                                onClick={copyMatchForWhatsApp}
+                                                className="h-8 text-xs font-semibold w-full truncate"
+                                            >
+                                                <Copy className="h-3.5 w-3.5 mr-1.5 shrink-0 text-emerald-500" />
+                                                <span className="truncate">
+                                                    {copiedWhatsApp === "match" ? "Copied!" : "WhatsApp Copy"}
+                                                </span>
+                                            </Button>
+                                            <Link
+                                                href={`/matchday-xi?match=${nextMatch.id}`}
+                                                className="h-8 px-3 rounded-md bg-brand hover:bg-brand/90 text-white text-xs font-bold inline-flex items-center justify-center gap-1 transition-colors"
+                                            >
+                                                Matchday Planner <ArrowRight className="h-3.5 w-3.5" />
+                                            </Link>
+                                        </div>
                                     </div>
                                 </div>
                             )}
@@ -2078,7 +2662,10 @@ export default function DashboardPage() {
                                     </span>
                                     {nextTrainingSession && (
                                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
-                                            {nextTrainingSession.attendance?.filter((a: any) => a.status === "Present" || a.status === "Late").length || 0} Attending
+                                            {nextTrainingSession.attendance?.filter((a: any) => a.status === "Present" || a.status === "Late").length || 0} In
+                                            {nextTrainingSession.attendance?.filter((a: any) => a.status === "Absent").length
+                                                ? ` • ${nextTrainingSession.attendance.filter((a: any) => a.status === "Absent").length} Out`
+                                                : ""}
                                         </span>
                                     )}
                                 </div>
@@ -2104,41 +2691,79 @@ export default function DashboardPage() {
                                         </div>
                                     </div>
                                 ) : (
-                                    <div className="py-6 text-center">
+                                    <div className="py-4 text-center space-y-2.5">
                                         <p className="text-sm font-semibold text-muted-foreground">No upcoming session scheduled</p>
-                                        {settings.normalTrainingDay && settings.normalTrainingDay !== "Flexible" && (
-                                            <p className="text-[11px] text-muted-foreground mt-0.5">
-                                                Usual routine: {settings.normalTrainingDay}
-                                                {settings.normalTrainingTime ? ` at ${settings.normalTrainingTime}` : ""}
-                                            </p>
-                                        )}
-                                        <Link href="/training?add=true" className="text-xs font-bold text-emerald-500 hover:underline mt-1.5 inline-block">
-                                            + Schedule Training
-                                        </Link>
+                                        {nextRoutineTrainingSlot ? (
+                                            <div className="space-y-2">
+                                                <p className="text-[11px] text-muted-foreground">
+                                                    Usual routine: <strong className="text-foreground">{nextRoutineTrainingSlot.dayName}</strong> at{" "}
+                                                    <strong className="text-foreground">{nextRoutineTrainingSlot.timeStr}</strong>
+                                                </p>
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    disabled={isConfirmingWeeklyTraining}
+                                                    onClick={handleConfirmWeeklyTraining}
+                                                    className="h-8 px-3.5 text-xs font-extrabold bg-emerald-600 hover:bg-emerald-500 text-white shadow-2xs"
+                                                >
+                                                    {isConfirmingWeeklyTraining ? (
+                                                        <>
+                                                            <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                                                            Scheduling...
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            <Check className="h-3.5 w-3.5 mr-1.5" />
+                                                            Confirm {formatDate(nextRoutineTrainingSlot.dateStr)} • {nextRoutineTrainingSlot.timeStr}
+                                                        </>
+                                                    )}
+                                                </Button>
+                                            </div>
+                                        ) : null}
+                                        <div>
+                                            <Link href="/training?add=true" className="text-xs font-bold text-emerald-500 hover:underline inline-block">
+                                                + Custom Training Session
+                                            </Link>
+                                        </div>
                                     </div>
                                 )}
                             </div>
 
                             {nextTrainingSession && (
-                                <div className="grid grid-cols-2 gap-2 pt-3 border-t border-border">
-                                    <Button
-                                        type="button"
-                                        variant="outline"
-                                        size="sm"
-                                        onClick={copyTrainingForWhatsApp}
-                                        className="h-8 text-xs font-semibold w-full truncate"
-                                    >
-                                        <Copy className="h-3.5 w-3.5 mr-1.5 shrink-0 text-emerald-500" />
-                                        <span className="truncate">
-                                            {copiedWhatsApp === "training" ? "Copied for WhatsApp!" : "WhatsApp Copy"}
+                                <div className="space-y-1.5 pt-3 border-t border-border">
+                                    <div className="flex items-center justify-between rounded-lg bg-surface-2/70 border border-border px-2.5 py-1.5 text-[11px]">
+                                        <span className="text-muted-foreground font-semibold">
+                                            Share passwordless squad check-in
                                         </span>
-                                    </Button>
-                                    <Link
-                                        href={`/training/${nextTrainingSession.id}`}
-                                        className="h-8 px-3 rounded-md bg-surface-2 hover:bg-accent border border-border text-foreground text-xs font-bold inline-flex items-center justify-center gap-1 transition-colors"
-                                    >
-                                        Register <ArrowRight className="h-3.5 w-3.5" />
-                                    </Link>
+                                        <button
+                                            type="button"
+                                            onClick={copyTrainingRsvpLink}
+                                            className="inline-flex items-center gap-1 font-extrabold text-emerald-500 hover:underline"
+                                        >
+                                            <Link2 className="h-3 w-3" />
+                                            {copiedRsvpLink === "training" ? "Link Copied!" : "1-Tap RSVP Link"}
+                                        </button>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="sm"
+                                            onClick={copyTrainingForWhatsApp}
+                                            className="h-8 text-xs font-semibold w-full truncate"
+                                        >
+                                            <Copy className="h-3.5 w-3.5 mr-1.5 shrink-0 text-emerald-500" />
+                                            <span className="truncate">
+                                                {copiedWhatsApp === "training" ? "Copied for WhatsApp!" : "WhatsApp Copy"}
+                                            </span>
+                                        </Button>
+                                        <Link
+                                            href={`/training/${nextTrainingSession.id}`}
+                                            className="h-8 px-3 rounded-md bg-surface-2 hover:bg-accent border border-border text-foreground text-xs font-bold inline-flex items-center justify-center gap-1 transition-colors"
+                                        >
+                                            Register <ArrowRight className="h-3.5 w-3.5" />
+                                        </Link>
+                                    </div>
                                 </div>
                             )}
                         </CardContent>
@@ -2211,13 +2836,39 @@ export default function DashboardPage() {
                                 )}
                             </div>
 
-                            <div className="flex items-center justify-between pt-3 border-t border-border text-xs">
-                                <span className="text-muted-foreground font-medium">
-                                    {lastMatch ? formatDate(lastMatch.date) : ""}
-                                </span>
-                                <Link href="/matches" className="font-bold text-brand hover:underline inline-flex items-center gap-1">
-                                    All Fixtures & Results <ArrowRight className="h-3.5 w-3.5" />
-                                </Link>
+                            <div className="space-y-2 pt-3 border-t border-border text-xs">
+                                {lastMatch && (
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="sm"
+                                            onClick={() => openSocialModalForMatch(lastMatch.id, "full_time")}
+                                            className="h-8 text-xs font-bold w-full truncate"
+                                        >
+                                            <Share2 className="h-3.5 w-3.5 mr-1.5 shrink-0 text-brand" />
+                                            <span className="truncate">9:16 Result Card</span>
+                                        </Button>
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="sm"
+                                            onClick={() => openSocialModalForMatch(lastMatch.id, "motm")}
+                                            className="h-8 text-xs font-bold w-full truncate"
+                                        >
+                                            <Award className="h-3.5 w-3.5 mr-1.5 shrink-0 text-amber-500" />
+                                            <span className="truncate">9:16 MOTM Card</span>
+                                        </Button>
+                                    </div>
+                                )}
+                                <div className="flex items-center justify-between">
+                                    <span className="text-muted-foreground font-medium">
+                                        {lastMatch ? formatDate(lastMatch.date) : ""}
+                                    </span>
+                                    <Link href="/matches" className="font-bold text-brand hover:underline inline-flex items-center gap-1">
+                                        All Fixtures & Results <ArrowRight className="h-3.5 w-3.5" />
+                                    </Link>
+                                </div>
                             </div>
                         </CardContent>
                     </Card>
@@ -2776,6 +3427,14 @@ export default function DashboardPage() {
 
                 </div>
             </div>
+
+            <SocialGraphicModal
+                open={socialModalOpen}
+                onOpenChange={setSocialModalOpen}
+                initialVariant={socialModalVariant}
+                allowedVariants={["full_time", "motm"]}
+                data={socialModalData}
+            />
         </div>
     );
 }

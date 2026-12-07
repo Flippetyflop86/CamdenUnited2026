@@ -47,7 +47,7 @@ import { canAccess } from "@/lib/permissions";
 import { SUBS_PAYMENTS_COMING_SOON, canAccessSubsPayments } from "@/lib/feature-flags";
 import { Button } from "@/components/ui/button";
 import { FeedbackDialog } from "@/components/feedback/feedback-dialog";
-import { MessageSquarePlus } from "lucide-react";
+import { MessageSquarePlus, Plus } from "lucide-react";
 
 
 type NavItem = {
@@ -130,12 +130,34 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
 
     const pathname = usePathname();
     const router = useRouter();
-    const { settings } = useClub();
+    const { settings, activeSquad, setActiveSquad, updateSettings } = useClub();
     const { user, role, pagePermissions, displayName, signOut, isManager } = useAuth();
     const hasPrivatePaymentsAccess = canAccessSubsPayments(user?.email);
     const [copiedEmail, setCopiedEmail] = useState(false);
     const [theme, setTheme] = useState<"light" | "dark">("light");
     const [feedbackOpen, setFeedbackOpen] = useState(false);
+    const [squadPickerOpen, setSquadPickerOpen] = useState(false);
+    const [addingNewSquad, setAddingNewSquad] = useState(false);
+    const [newSquadNameInput, setNewSquadNameInput] = useState("");
+
+    const availableSquads = settings.squads && settings.squads.length > 0 ? settings.squads : ["First Team"];
+
+    const handleQuickAddSquad = async (e: React.FormEvent) => {
+        e.preventDefault();
+        const trimmed = newSquadNameInput.trim();
+        if (!trimmed) return;
+        const exists = availableSquads.some((s) => s.toLowerCase() === trimmed.toLowerCase());
+        const nextList = exists ? availableSquads : [...availableSquads, trimmed];
+        try {
+            if (!exists) {
+                await updateSettings({ squads: nextList });
+            }
+            setActiveSquad(trimmed);
+            setNewSquadNameInput("");
+            setAddingNewSquad(false);
+            setSquadPickerOpen(false);
+        } catch {}
+    };
 
     useEffect(() => {
         const storedTheme = (localStorage.getItem("theme") as "light" | "dark") || "light";
@@ -216,24 +238,113 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
 
     return (
         <div className="flex h-full w-64 flex-col bg-[#171717] border-r border-[#171717] text-zinc-300 overflow-x-hidden">
-            <div className="flex h-16 items-center px-6 border-b border-white/5 gap-3 shrink-0">
-                {settings.logo ? (
-                    <img src={settings.logo} alt={settings.name} className="h-8 w-8 object-contain" />
-                ) : (
-                    <div className="h-8 w-8 rounded-full bg-white/10 flex items-center justify-center shrink-0">
-                        <span className="text-sm font-medium text-zinc-200">{settings.name.charAt(0).toUpperCase()}</span>
-                    </div>
-                )}
-                <h1 className="flex-1 text-lg font-medium text-zinc-100 truncate text-ellipsis">{settings.name}</h1>
-                {onClose && (
+            <div className="border-b border-white/5 px-6 pt-4 pb-3 shrink-0 space-y-2.5">
+                <div className="flex items-center gap-3">
+                    {settings.logo ? (
+                        <img src={settings.logo} alt={settings.name} className="h-8 w-8 object-contain shrink-0" />
+                    ) : (
+                        <div className="h-8 w-8 rounded-full bg-white/10 flex items-center justify-center shrink-0">
+                            <span className="text-sm font-medium text-zinc-200">
+                                {settings.name.charAt(0).toUpperCase()}
+                            </span>
+                        </div>
+                    )}
+                    <h1 className="flex-1 text-base font-bold text-zinc-100 truncate text-ellipsis">
+                        {settings.name}
+                    </h1>
+                    {onClose && (
+                        <button
+                            onClick={onClose}
+                            className="p-2 text-zinc-500 hover:text-zinc-300 md:hidden"
+                            aria-label="Close sidebar"
+                        >
+                            <X className="h-6 w-6" />
+                        </button>
+                    )}
+                </div>
+
+                {/* Quick Team / Squad Switcher Pill (#13) */}
+                <div className="relative">
                     <button
-                        onClick={onClose}
-                        className="p-2 text-zinc-500 hover:text-zinc-300 md:hidden"
-                        aria-label="Close sidebar"
+                        type="button"
+                        onClick={() => {
+                            setSquadPickerOpen((v) => !v);
+                            setAddingNewSquad(false);
+                        }}
+                        className="w-full flex items-center justify-between gap-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.10] border border-white/10 px-2.5 py-1.5 text-xs font-semibold text-zinc-200 transition-colors cursor-pointer"
+                        title="Switch active team / squad"
                     >
-                        <X className="h-6 w-6" />
+                        <span className="flex items-center gap-2 min-w-0 truncate">
+                            <Layers className="h-3.5 w-3.5 text-brand shrink-0" />
+                            <span className="truncate">{activeSquad || availableSquads[0]}</span>
+                        </span>
+                        <ChevronDown
+                            className={cn(
+                                "h-3.5 w-3.5 text-zinc-400 shrink-0 transition-transform",
+                                squadPickerOpen && "rotate-180"
+                            )}
+                        />
                     </button>
-                )}
+
+                    {squadPickerOpen && (
+                        <div className="mt-1.5 rounded-xl bg-[#222225] border border-white/10 p-1.5 shadow-xl space-y-1 z-30">
+                            {availableSquads.map((sq) => {
+                                const isCurrent = sq === activeSquad;
+                                return (
+                                    <button
+                                        key={sq}
+                                        type="button"
+                                        onClick={() => {
+                                            setActiveSquad(sq);
+                                            setSquadPickerOpen(false);
+                                        }}
+                                        className={cn(
+                                            "w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-left transition-colors cursor-pointer",
+                                            isCurrent
+                                                ? "bg-brand/20 text-white font-bold"
+                                                : "text-zinc-300 hover:bg-white/5 hover:text-white"
+                                        )}
+                                    >
+                                        <span className="truncate">{sq}</span>
+                                        {isCurrent && <Check className="h-3.5 w-3.5 text-brand shrink-0" />}
+                                    </button>
+                                );
+                            })}
+
+                            {isManager && (
+                                <div className="pt-1 border-t border-white/10">
+                                    {addingNewSquad ? (
+                                        <form onSubmit={handleQuickAddSquad} className="flex items-center gap-1 p-0.5">
+                                            <input
+                                                type="text"
+                                                value={newSquadNameInput}
+                                                onChange={(e) => setNewSquadNameInput(e.target.value)}
+                                                placeholder="e.g. Reserves, U16s"
+                                                autoFocus
+                                                className="flex-1 min-w-0 h-7 px-2 rounded bg-zinc-900 border border-white/15 text-[11px] text-white placeholder:text-zinc-500 focus:outline-none focus:border-brand"
+                                            />
+                                            <button
+                                                type="submit"
+                                                className="h-7 px-2 rounded bg-brand text-white text-[11px] font-bold shrink-0 cursor-pointer"
+                                            >
+                                                Add
+                                            </button>
+                                        </form>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            onClick={() => setAddingNewSquad(true)}
+                                            className="w-full flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-zinc-400 hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
+                                        >
+                                            <Plus className="h-3 w-3 text-brand" />
+                                            <span>Add another team</span>
+                                        </button>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+                    )}
+                </div>
             </div>
 
             <nav className="flex-1 overflow-y-auto overflow-x-hidden py-6 scrollbar-thin scrollbar-thumb-white/10">

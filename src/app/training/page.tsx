@@ -135,6 +135,18 @@ export default function TrainingPage() {
     });
 
     const [squadFilter, setSquadFilter] = useState<string>("All");
+
+    useEffect(() => {
+        const handleSquadSwitch = (e: Event) => {
+            const nextSq = (e as CustomEvent<string>).detail;
+            if (nextSq) {
+                setSquadFilter(nextSq);
+                setNewSession((prev) => ({ ...prev, squad: nextSq }));
+            }
+        };
+        window.addEventListener("clubflow-squad-switched", handleSquadSwitch);
+        return () => window.removeEventListener("clubflow-squad-switched", handleSquadSwitch);
+    }, []);
     const [timeFilter, setTimeFilter] = useState<"upcoming" | "past" | "all">("upcoming");
     const [positionFilter, setPositionFilter] = useState<"ALL" | "GK" | "DEF" | "MID" | "FWD">("ALL");
     const [attendanceSortBy, setAttendanceSortBy] = useState<"player" | "squad" | "attended" | "late" | "last5" | "percentage">("percentage");
@@ -2232,7 +2244,7 @@ export default function TrainingPage() {
                                                             {player.position}
                                                         </span>
                                                     )}
-                                                    {player.stats.streak >= 5 && (
+                                                    {player.stats.streak >= 3 && (
                                                         <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded-full text-[9px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35 shrink-0">
                                                             🔥 {player.stats.streak}
                                                         </span>
@@ -2542,7 +2554,7 @@ export default function TrainingPage() {
                                                                 Left Club
                                                             </span>
                                                         )}
-                                                        {player.stats.streak >= 5 && (
+                                                        {player.stats.streak >= 3 && (
                                                             <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35">
                                                                 🔥 {player.stats.streak} Streak
                                                             </span>

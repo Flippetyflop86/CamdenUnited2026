@@ -103,7 +103,7 @@ export async function GET(request: Request) {
                 .eq("on_trial", true),
             supabaseAdmin
                 .from("clubs")
-                .select("name, primary_color, logo_url")
+                .select("name, primary_color, logo")
                 .eq("id", event.club_id)
                 .maybeSingle()
         ]);

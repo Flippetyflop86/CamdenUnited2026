@@ -8,6 +8,10 @@
     {
       "path": "/api/cron/league-sync",
       "schedule": "30 17 * * *"
+    },
+    {
+      "path": "/api/cron/selection-digest",
+      "schedule": "0 18 * * 4"
     }
   ]
 }

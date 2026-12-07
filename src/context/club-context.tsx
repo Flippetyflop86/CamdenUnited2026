@@ -85,6 +85,8 @@ export interface ClubSettings {
 interface ClubContextType {
     settings: ClubSettings;
     isLoaded: boolean;
+    activeSquad: string;
+    setActiveSquad: (squad: string) => void;
     updateSettings: (newSettings: Partial<ClubSettings>, pagePermissions?: string[]) => Promise<void>;
 }
 
@@ -241,6 +243,36 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
     const [settings, setSettings] = useState<ClubSettings>(defaultSettings);
     const [isLoaded, setIsLoaded] = useState(false);
     const [loadedClubId, setLoadedClubId] = useState<string | null>(null);
+    const [activeSquadState, setActiveSquadState] = useState<string>("First Team");
+
+    const setActiveSquad = (squad: string) => {
+        const clean = (squad || "").trim() || "First Team";
+        setActiveSquadState(clean);
+        if (typeof window !== "undefined") {
+            try {
+                if (clubId) {
+                    localStorage.setItem(`clubflow_active_squad_${clubId}`, clean);
+                }
+                window.dispatchEvent(new CustomEvent("clubflow-squad-switched", { detail: clean }));
+            } catch {}
+        }
+    };
+
+    useEffect(() => {
+        const validSquads = settings.squads && settings.squads.length > 0 ? settings.squads : ["First Team"];
+        if (typeof window !== "undefined" && clubId) {
+            try {
+                const stored = localStorage.getItem(`clubflow_active_squad_${clubId}`);
+                if (stored && validSquads.includes(stored)) {
+                    setActiveSquadState(stored);
+                    return;
+                }
+            } catch {}
+        }
+        if (!validSquads.includes(activeSquadState)) {
+            setActiveSquadState(validSquads[0]);
+        }
+    }, [clubId, settings.squads, activeSquadState]);
 
     useEffect(() => {
         setIsMounted(true);
@@ -809,7 +841,15 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         : !authLoading && isLoaded;
 
     return (
-        <ClubContext.Provider value={{ settings, isLoaded: effectiveIsLoaded, updateSettings }}>
+        <ClubContext.Provider
+            value={{
+                settings,
+                isLoaded: effectiveIsLoaded,
+                activeSquad: activeSquadState,
+                setActiveSquad,
+                updateSettings,
+            }}
+        >
             {isMounted && settings.primaryColor && (
                 <style dangerouslySetInnerHTML={{ __html: `
                     .bg-red-600 { background-color: ${settings.primaryColor} !important; color: ${isLightPrimary ? "#0f172a" : "#ffffff"} !important; ${isNearWhitePrimary ? "border: 1px solid #cbd5e1 !important;" : ""} }
