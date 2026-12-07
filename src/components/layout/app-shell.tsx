@@ -2,8 +2,9 @@
 
 import { useState, useEffect } from "react";
 import { Sidebar } from "@/components/layout/sidebar";
-import { Menu, LayoutDashboard, Users, Activity, CreditCard, Search, Plus, UserPlus, Calendar, Target, ShieldHalf } from "lucide-react";
+import { Menu, LayoutDashboard, Users, Activity, CreditCard, Search, Plus, UserPlus, Calendar, Target, ShieldHalf, MessageSquarePlus } from "lucide-react";
 import Link from "next/link";
+import { FeedbackDialog } from "@/components/feedback/feedback-dialog";
 import { useClub } from "@/context/club-context";
 import { cn } from "@/lib/utils";
 import { usePathname, useRouter } from "next/navigation";
@@ -18,6 +19,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     const router = useRouter();
     const { user, role, isLoading: authLoading, isLoggingOut } = useAuth();
     const [isFabOpen, setIsFabOpen] = useState(false);
+    const [feedbackOpen, setFeedbackOpen] = useState(false);
     const [theme, setTheme] = useState<"light" | "dark">("light");
 
     useEffect(() => {
@@ -49,35 +51,28 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     const isOnboardingPage = cleanPath === "/onboarding";
     const isNoShellPage = isAuthPage || isOnboardingPage || isPublicCheckin || isLegalPage || cleanPath === "/" || !cleanPath;
 
+    const isPlayerPortalPage = cleanPath?.startsWith("/player") && cleanPath !== "/player-payments";
+
     useEffect(() => {
-        console.warn("AppShell redirect check:", {
-            authLoading,
-            isLoaded,
-            isLoggingOut,
-            userId: user?.id,
-            role,
-            isOnboarded: settings?.isOnboarded,
-            isNoShellPage
-        });
         if (authLoading || !isLoaded || isLoggingOut) return;
-        
-        const needsOnboarding = !!user && ((role && !settings.isOnboarded) || !role);
+
+        const isPlayerUser = role?.toLowerCase() === "player";
+        const needsOnboarding = !!user && !isPlayerUser && !isPlayerPortalPage && ((role && !settings.isOnboarded) || !role);
         if (needsOnboarding && !isNoShellPage) {
-            console.warn("AppShell redirect check passed! Redirecting to /onboarding...");
             router.push('/onboarding');
         }
-    }, [isLoaded, settings.isOnboarded, isNoShellPage, router, authLoading, role, user, isLoggingOut]);
+    }, [isLoaded, settings.isOnboarded, isNoShellPage, isPlayerPortalPage, router, authLoading, role, user, isLoggingOut]);
 
     if (isNoShellPage) {
         return <main className="min-h-screen bg-background text-foreground">{children}</main>;
     }
 
-    if (isLoaded && !settings.isOnboarded && !isAuthPage && !isOnboardingPage) {
+    if (isLoaded && !settings.isOnboarded && role?.toLowerCase() !== "player" && !isPlayerPortalPage && !isAuthPage && !isOnboardingPage) {
         return (
-            <div className="min-h-screen bg-slate-950 flex items-center justify-center">
+            <div className="min-h-screen bg-[#060911] flex items-center justify-center">
                 <div className="flex flex-col items-center gap-4">
-                    <div className="h-8 w-8 rounded-full border-4 border-red-600 border-t-transparent animate-spin" />
-                    <p className="text-slate-400 font-medium">Redirecting to setup...</p>
+                    <div className="h-8 w-8 rounded-full border-4 border-brand border-t-transparent animate-spin" />
+                    <p className="text-slate-400 font-medium text-sm">Preparing your club workspace...</p>
                 </div>
             </div>
         );
@@ -100,6 +95,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                     <span className="font-bold text-white truncate">{settings.name}</span>
                 </div>
                 <div className="flex items-center gap-1">
+                    <button
+                        onClick={() => setFeedbackOpen(true)}
+                        className="p-2 text-slate-400 hover:text-white"
+                        aria-label="Send feedback"
+                        title="Send Feedback / Report Bug"
+                    >
+                        <MessageSquarePlus className="h-5 w-5" />
+                    </button>
                     <button
                         onClick={() => window.dispatchEvent(new CustomEvent("open-global-search"))}
                         className="p-2 text-slate-400 hover:text-white"
@@ -248,6 +251,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                     <span>Opposition</span>
                 </Link>
             </nav>
+
+            <FeedbackDialog open={feedbackOpen} onOpenChange={setFeedbackOpen} />
         </div>
     );
 }

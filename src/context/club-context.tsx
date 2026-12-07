@@ -22,13 +22,23 @@ export interface MatchdayConfirmDefaults {
     pollIncludeMeetTime?: boolean;
 }
 
-interface ClubSettings {
+export interface ClubSettings {
     name: string;
     logo: string | null;
     primaryColor: string;
     secondaryColor: string;
     financeStartingBalance?: number;
     isOnboarded: boolean;
+    onboardingStep: number;
+    onboardingCompletedAt: string | null;
+    onboardingRole: string | null;
+    location: string | null;
+    normalTrainingDay: string | null;
+    normalTrainingTime: string | null;
+    normalMatchday: string | null;
+    selectedPriorities: string[];
+    firstValueActionCompletedAt: string | null;
+    firstValueActionType: string | null;
     leagueUrl: string | null;
     leaguePosition: number | null;
     squads: string[];
@@ -84,6 +94,16 @@ const defaultSettings: ClubSettings = {
     primaryColor: "#ef4444", // red-500
     secondaryColor: "#0f172a", // slate-900
     isOnboarded: false,
+    onboardingStep: 1,
+    onboardingCompletedAt: null,
+    onboardingRole: null,
+    location: null,
+    normalTrainingDay: null,
+    normalTrainingTime: null,
+    normalMatchday: null,
+    selectedPriorities: [],
+    firstValueActionCompletedAt: null,
+    firstValueActionType: null,
     leagueUrl: null,
     leaguePosition: null,
     squads: ["First Team"],
@@ -200,11 +220,27 @@ function generateSecondaryColor(hex: string): string {
     return `#${toHex(r2)}${toHex(g2)}${toHex(b2)}`;
 }
 
+let extendedOnboardingColsSupported: boolean | null = null;
+
+function isMissingColumnError(err: any): boolean {
+    if (!err) return false;
+    const code = String(err.code || "");
+    const msg = String(err.message || err.details || "").toLowerCase();
+    return (
+        code === "PGRST204" ||
+        code === "42703" ||
+        msg.includes("could not find") ||
+        msg.includes("schema cache") ||
+        (msg.includes("column") && msg.includes("does not exist"))
+    );
+}
+
 export function ClubProvider({ children }: { children: React.ReactNode }) {
     const { user, clubId, isLoading: authLoading } = useAuth();
     const [isMounted, setIsMounted] = useState(false);
     const [settings, setSettings] = useState<ClubSettings>(defaultSettings);
     const [isLoaded, setIsLoaded] = useState(false);
+    const [loadedClubId, setLoadedClubId] = useState<string | null>(null);
 
     useEffect(() => {
         setIsMounted(true);
@@ -212,12 +248,15 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
 
     // Hydrate cached settings for the active clubId and fetch fresh settings from Supabase
     useEffect(() => {
+        let hadCacheForClub = false;
         if (typeof window !== "undefined" && clubId) {
             try {
                 const cached = localStorage.getItem(`clubflow_cache_clubSettings_${clubId}`);
                 if (cached) {
-                    setSettings(JSON.parse(cached));
+                    setSettings({ ...defaultSettings, ...JSON.parse(cached) });
+                    setLoadedClubId(clubId);
                     setIsLoaded(true);
+                    hadCacheForClub = true;
                 }
             } catch (e) {}
         }
@@ -228,8 +267,13 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
 
         if (!user || !clubId) {
             setSettings(defaultSettings);
+            setLoadedClubId(null);
             setIsLoaded(true);
             return;
+        }
+
+        if (!hadCacheForClub) {
+            setIsLoaded(false);
         }
 
         async function fetchSettings() {
@@ -252,6 +296,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
                     let parsedEqualPlayTime = false;
                     let parsedDefaultDuration = 90;
                     let parsedConfirmDefaults: MatchdayConfirmDefaults = {};
+                    let parsedOnboardingState: Record<string, any> = {};
 
                     if (typeof window !== "undefined" && clubId) {
                         try {
@@ -284,30 +329,63 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
                     if (data.whatsapp_poll_message) {
                         try {
                             const pollParsed = JSON.parse(data.whatsapp_poll_message);
-                            if (pollParsed && pollParsed._matchdayConfig) {
-                                const cfg = pollParsed._matchdayConfig;
-                                if (Array.isArray(cfg.enabledMatchFormats) && cfg.enabledMatchFormats.length > 0) {
-                                    parsedEnabledFormats = cfg.enabledMatchFormats;
+                            if (pollParsed && typeof pollParsed === "object") {
+                                if (pollParsed._matchdayConfig) {
+                                    const cfg = pollParsed._matchdayConfig;
+                                    if (Array.isArray(cfg.enabledMatchFormats) && cfg.enabledMatchFormats.length > 0) {
+                                        parsedEnabledFormats = cfg.enabledMatchFormats;
+                                    }
+                                    if (typeof cfg.equalPlayTimeEnabled === "boolean") {
+                                        parsedEqualPlayTime = cfg.equalPlayTimeEnabled;
+                                    }
+                                    if (typeof cfg.defaultMatchDuration === "number" && cfg.defaultMatchDuration > 0) {
+                                        parsedDefaultDuration = cfg.defaultMatchDuration;
+                                    }
+                                    if (cfg.confirmDefaults && typeof cfg.confirmDefaults === "object") {
+                                        parsedConfirmDefaults = { ...parsedConfirmDefaults, ...cfg.confirmDefaults };
+                                    }
                                 }
-                                if (typeof cfg.equalPlayTimeEnabled === "boolean") {
-                                    parsedEqualPlayTime = cfg.equalPlayTimeEnabled;
-                                }
-                                if (typeof cfg.defaultMatchDuration === "number" && cfg.defaultMatchDuration > 0) {
-                                    parsedDefaultDuration = cfg.defaultMatchDuration;
-                                }
-                                if (cfg.confirmDefaults && typeof cfg.confirmDefaults === "object") {
-                                    parsedConfirmDefaults = { ...parsedConfirmDefaults, ...cfg.confirmDefaults };
+                                if (pollParsed._onboardingState && typeof pollParsed._onboardingState === "object") {
+                                    parsedOnboardingState = pollParsed._onboardingState;
                                 }
                             }
                         } catch {}
                     }
+
+                    const resolvedIsOnboarded = Boolean(data.is_onboarded);
+                    const resolvedOnboardingStep =
+                        typeof data.onboarding_step === "number" && data.onboarding_step >= 1
+                            ? data.onboarding_step
+                            : typeof parsedOnboardingState.onboardingStep === "number" && parsedOnboardingState.onboardingStep >= 1
+                              ? parsedOnboardingState.onboardingStep
+                              : resolvedIsOnboarded
+                                ? 8
+                                : 1;
+
+                    const resolvedPriorities =
+                        Array.isArray(data.selected_priorities) && data.selected_priorities.length > 0
+                            ? data.selected_priorities
+                            : Array.isArray(parsedOnboardingState.selectedPriorities)
+                              ? parsedOnboardingState.selectedPriorities
+                              : [];
 
                     const loadedSettings: ClubSettings = {
                         name: data.name || "My Club",
                         logo: data.logo || null,
                         primaryColor: data.primary_color || "#ef4444",
                         secondaryColor: data.secondary_color || "#0f172a",
-                        isOnboarded: data.is_onboarded || false,
+                        isOnboarded: resolvedIsOnboarded,
+                        onboardingStep: resolvedOnboardingStep,
+                        onboardingCompletedAt: data.onboarding_completed_at || parsedOnboardingState.onboardingCompletedAt || null,
+                        onboardingRole: data.onboarding_role || parsedOnboardingState.onboardingRole || null,
+                        location: data.location || parsedOnboardingState.location || null,
+                        normalTrainingDay: data.normal_training_day || parsedOnboardingState.normalTrainingDay || null,
+                        normalTrainingTime: data.normal_training_time || parsedOnboardingState.normalTrainingTime || null,
+                        normalMatchday: data.normal_matchday || parsedOnboardingState.normalMatchday || null,
+                        selectedPriorities: resolvedPriorities,
+                        firstValueActionCompletedAt:
+                            data.first_value_action_completed_at || parsedOnboardingState.firstValueActionCompletedAt || null,
+                        firstValueActionType: parsedOnboardingState.firstValueActionType || null,
                         leagueUrl: data.league_url || null,
                         leaguePosition: data.league_position || null,
                         squads: data.squads || ["First Team"],
@@ -335,14 +413,14 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
                         contractsEnabled: data.contracts_enabled !== undefined ? !!data.contracts_enabled : false,
                         subsEnabled: data.subs_enabled !== undefined ? !!data.subs_enabled : true,
                         measurementUnit: data.measurement_unit || "metric",
-                        defaultHomeKickOff: data.default_home_kick_off || "14:00",
+                        defaultHomeKickOff: data.default_home_kick_off || parsedOnboardingState.defaultHomeKickOff || "14:00",
                         defaultTrainingVenue: data.default_training_venue || null,
                         preferredSurface: data.preferred_surface || null,
                         primaryKit: data.primary_kit || null,
                         secondaryKit: data.secondary_kit || null,
                         seasonStart: data.season_start || null,
                         seasonEnd: data.season_end || null,
-                        defaultCompetition: data.default_competition || "League",
+                        defaultCompetition: data.default_competition || parsedOnboardingState.defaultCompetition || "League",
                         timezone: data.timezone || "Europe/London",
                         lastImportHistory: data.last_import_history || null,
                         useMatchdayNumbering: data.use_matchday_numbering || false,
@@ -361,6 +439,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
             } catch (err) {
                 console.error("Error loading settings:", err);
             } finally {
+                setLoadedClubId(clubId);
                 setIsLoaded(true);
             }
         }
@@ -471,7 +550,50 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
             } catch {}
         }
 
-        // Embed _matchdayConfig into whatsapp_poll_message JSON so it persists on the clubs row without schema issues
+        const nextOnboardingState = {
+            onboardingStep: newSettings.onboardingStep ?? settings.onboardingStep ?? 1,
+            onboardingCompletedAt:
+                newSettings.onboardingCompletedAt !== undefined
+                    ? newSettings.onboardingCompletedAt
+                    : settings.onboardingCompletedAt ?? null,
+            onboardingRole:
+                newSettings.onboardingRole !== undefined
+                    ? newSettings.onboardingRole
+                    : settings.onboardingRole ?? null,
+            location:
+                newSettings.location !== undefined ? newSettings.location : settings.location ?? null,
+            normalTrainingDay:
+                newSettings.normalTrainingDay !== undefined
+                    ? newSettings.normalTrainingDay
+                    : settings.normalTrainingDay ?? null,
+            normalTrainingTime:
+                newSettings.normalTrainingTime !== undefined
+                    ? newSettings.normalTrainingTime
+                    : settings.normalTrainingTime ?? null,
+            normalMatchday:
+                newSettings.normalMatchday !== undefined
+                    ? newSettings.normalMatchday
+                    : settings.normalMatchday ?? null,
+            selectedPriorities: newSettings.selectedPriorities ?? settings.selectedPriorities ?? [],
+            firstValueActionCompletedAt:
+                newSettings.firstValueActionCompletedAt !== undefined
+                    ? newSettings.firstValueActionCompletedAt
+                    : settings.firstValueActionCompletedAt ?? null,
+            firstValueActionType:
+                newSettings.firstValueActionType !== undefined
+                    ? newSettings.firstValueActionType
+                    : settings.firstValueActionType ?? null,
+            defaultCompetition:
+                newSettings.defaultCompetition !== undefined
+                    ? newSettings.defaultCompetition
+                    : settings.defaultCompetition ?? "League",
+            defaultHomeKickOff:
+                newSettings.defaultHomeKickOff !== undefined
+                    ? newSettings.defaultHomeKickOff
+                    : settings.defaultHomeKickOff ?? "15:00",
+        };
+
+        // Embed _matchdayConfig and _onboardingState into whatsapp_poll_message JSON so server-side state persists reliably across schema versions
         const rawPollMsg = newSettings.whatsappPollMessage ?? settings.whatsappPollMessage;
         let finalPollMsgObj: Record<string, any> = {};
         if (rawPollMsg) {
@@ -493,41 +615,60 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
             defaultMatchDuration: nextDefaultDuration,
             confirmDefaults: nextConfirmDefaults
         };
+        finalPollMsgObj._onboardingState = {
+            ...(finalPollMsgObj._onboardingState || {}),
+            ...nextOnboardingState,
+        };
         const serializedPollMessage = JSON.stringify(finalPollMsgObj);
 
-        // Update DB first (only include columns that exist on the `clubs` table)
-        const updates: any = {
+        // Core guaranteed `clubs` columns
+        const coreUpdates: any = {
             name: newSettings.name ?? settings.name,
-            logo: newSettings.logo ?? settings.logo,
+            logo: newSettings.logo !== undefined ? newSettings.logo : settings.logo,
             primary_color: newSettings.primaryColor ?? settings.primaryColor,
             secondary_color: finalSecondaryColor,
             is_onboarded: newSettings.isOnboarded ?? settings.isOnboarded,
-            league_url: newSettings.leagueUrl ?? settings.leagueUrl,
-            league_position: newSettings.leaguePosition ?? settings.leaguePosition,
+            league_url: newSettings.leagueUrl !== undefined ? newSettings.leagueUrl : settings.leagueUrl,
+            league_position: newSettings.leaguePosition !== undefined ? newSettings.leaguePosition : settings.leaguePosition,
             home_kit_shirt: newSettings.homeKitShirt ?? settings.homeKitShirt,
             home_kit_shorts: newSettings.homeKitShorts ?? settings.homeKitShorts,
             home_kit_socks: newSettings.homeKitSocks ?? settings.homeKitSocks,
             away_kit_shirt: newSettings.awayKitShirt ?? settings.awayKitShirt,
             away_kit_shorts: newSettings.awayKitShorts ?? settings.awayKitShorts,
             away_kit_socks: newSettings.awayKitSocks ?? settings.awayKitSocks,
-            sponsor_logo: newSettings.sponsorLogo ?? settings.sponsorLogo,
+            sponsor_logo: newSettings.sponsorLogo !== undefined ? newSettings.sponsorLogo : settings.sponsorLogo,
             monthly_subs: newSettings.monthlySubs ?? settings.monthlySubs,
             fines_enabled: newSettings.finesEnabled ?? settings.finesEnabled,
-            home_ground: newSettings.homeGround ?? settings.homeGround,
-            founding_year: newSettings.foundingYear ?? settings.foundingYear,
-            twitter_url: newSettings.twitterUrl ?? settings.twitterUrl,
-            instagram_url: newSettings.instagramUrl ?? settings.instagramUrl,
+            home_ground: newSettings.homeGround !== undefined ? newSettings.homeGround : settings.homeGround,
+            founding_year: newSettings.foundingYear !== undefined ? newSettings.foundingYear : settings.foundingYear,
+            twitter_url: newSettings.twitterUrl !== undefined ? newSettings.twitterUrl : settings.twitterUrl,
+            instagram_url: newSettings.instagramUrl !== undefined ? newSettings.instagramUrl : settings.instagramUrl,
             whatsapp_poll_message: serializedPollMessage,
             fine_categories: newSettings.fineCategories ?? settings.fineCategories,
             notifications_enabled: newSettings.notificationsEnabled ?? settings.notificationsEnabled,
-            notification_email: newSettings.notificationEmail ?? settings.notificationEmail,
-            training_location: newSettings.trainingLocation ?? settings.trainingLocation,
+            notification_email: newSettings.notificationEmail !== undefined ? newSettings.notificationEmail : settings.notificationEmail,
+            training_location: newSettings.trainingLocation !== undefined ? newSettings.trainingLocation : settings.trainingLocation,
             finance_starting_balance: newSettings.financeStartingBalance ?? settings.financeStartingBalance,
             registration_fee: newSettings.registrationFee ?? settings.registrationFee,
             training_fee_per_session: newSettings.trainingFeePerSession ?? settings.trainingFeePerSession,
             contracts_enabled: newSettings.contractsEnabled ?? settings.contractsEnabled,
             subs_enabled: newSettings.subsEnabled ?? settings.subsEnabled,
             squads: 'squads' in newSettings ? newSettings.squads : settings.squads
+        };
+
+        const extendedUpdates: any = {
+            ...coreUpdates,
+            onboarding_step: nextOnboardingState.onboardingStep,
+            onboarding_completed_at: nextOnboardingState.onboardingCompletedAt,
+            onboarding_role: nextOnboardingState.onboardingRole,
+            location: nextOnboardingState.location,
+            normal_training_day: nextOnboardingState.normalTrainingDay,
+            normal_training_time: nextOnboardingState.normalTrainingTime,
+            normal_matchday: nextOnboardingState.normalMatchday,
+            selected_priorities: nextOnboardingState.selectedPriorities,
+            first_value_action_completed_at: nextOnboardingState.firstValueActionCompletedAt,
+            default_competition: nextOnboardingState.defaultCompetition,
+            default_home_kick_off: nextOnboardingState.defaultHomeKickOff,
         };
 
         // Check if row exists for user's clubId
@@ -547,10 +688,22 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
 
         let error;
         if (existingRowExists && existingId) {
-            const { error: updateErr } = await supabase
+            const payloadToTry = extendedOnboardingColsSupported === false ? coreUpdates : extendedUpdates;
+            let { error: updateErr } = await supabase
                 .from("clubs")
-                .update(updates)
+                .update(payloadToTry)
                 .eq("id", existingId);
+
+            if (updateErr && extendedOnboardingColsSupported !== false && isMissingColumnError(updateErr)) {
+                extendedOnboardingColsSupported = false;
+                const retryRes = await supabase
+                    .from("clubs")
+                    .update(coreUpdates)
+                    .eq("id", existingId);
+                updateErr = retryRes.error;
+            } else if (!updateErr && extendedOnboardingColsSupported === null) {
+                extendedOnboardingColsSupported = true;
+            }
             error = updateErr;
 
             if (!error && pagePermissions && user) {
@@ -565,11 +718,25 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
             }
         } else {
             // No authenticated club membership exists yet. Create a brand new isolated club.
-            const { data: newClub, error: insertErr } = await supabase
+            const payloadToTry = extendedOnboardingColsSupported === false ? coreUpdates : extendedUpdates;
+            let { data: newClub, error: insertErr } = await supabase
                 .from("clubs")
-                .insert([updates])
+                .insert([payloadToTry])
                 .select("id")
                 .maybeSingle();
+
+            if (insertErr && extendedOnboardingColsSupported !== false && isMissingColumnError(insertErr)) {
+                extendedOnboardingColsSupported = false;
+                const retryInsert = await supabase
+                    .from("clubs")
+                    .insert([coreUpdates])
+                    .select("id")
+                    .maybeSingle();
+                newClub = retryInsert.data;
+                insertErr = retryInsert.error;
+            } else if (!insertErr && extendedOnboardingColsSupported === null) {
+                extendedOnboardingColsSupported = true;
+            }
             
             if (insertErr) {
                 error = insertErr;
@@ -583,7 +750,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
                         user_id: user.id,
                         role: "manager",
                         display_name: user.user_metadata?.full_name || "Manager",
-                        page_permissions: pagePermissions || ["admin", "dashboard", "squad", "matches", "training", "finance", "sponsors", "staff"]
+                        page_permissions: pagePermissions || []
                     }]);
                 if (memberErr) {
                     console.warn("Failed to automatically link new manager to club:", memberErr);
@@ -637,8 +804,12 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.85;
     })();
 
+    const effectiveIsLoaded = clubId
+        ? isLoaded && loadedClubId === clubId
+        : !authLoading && isLoaded;
+
     return (
-        <ClubContext.Provider value={{ settings, isLoaded, updateSettings }}>
+        <ClubContext.Provider value={{ settings, isLoaded: effectiveIsLoaded, updateSettings }}>
             {isMounted && settings.primaryColor && (
                 <style dangerouslySetInnerHTML={{ __html: `
                     .bg-red-600 { background-color: ${settings.primaryColor} !important; color: ${isLightPrimary ? "#0f172a" : "#ffffff"} !important; ${isNearWhitePrimary ? "border: 1px solid #cbd5e1 !important;" : ""} }

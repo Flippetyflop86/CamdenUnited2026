@@ -371,6 +371,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
                 // Fetch membership outside GoTrueClient's synchronous lock
                 if (accountSwitched || isFirstSessionResolve || _event === 'SIGNED_IN') {
+                    setIsLoading(true);
                     const token = session?.access_token;
                     setTimeout(() => {
                         fetchClubMembership(nextUser.id, nextUser.email, token);

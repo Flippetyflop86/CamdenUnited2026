@@ -2497,7 +2497,7 @@ export default function LandingPage() {
                         </h1>
 
                         <p className="mt-5 text-base sm:text-lg text-neutral-400 max-w-xl mx-auto leading-relaxed">
-                            Your squad, training attendance, team sheets, opposition notes, and match subs — all in one clean club hub.
+                            Your squad, training attendance, team sheets, and opposition scouting — all in one clean club hub.
                         </p>
 
                         <div className="mt-8 flex flex-col items-center justify-center gap-3">
@@ -2640,14 +2640,19 @@ export default function LandingPage() {
                             </div>
 
                             <div className="rounded-2xl bg-[#0d1323]/90 border border-white/10 p-6 sm:p-7">
-                                <div className="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400 mb-4">
-                                    <CreditCard className="w-5 h-5" />
+                                <div className="flex items-center justify-between gap-2 mb-4">
+                                    <div className="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400">
+                                        <CreditCard className="w-5 h-5" />
+                                    </div>
+                                    <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px] font-extrabold uppercase tracking-wider">
+                                        Coming Soon
+                                    </span>
                                 </div>
                                 <h3 className="text-lg font-bold text-white">
                                     Automated Subs &amp; Payments
                                 </h3>
                                 <p className="mt-2 text-sm text-neutral-400 leading-relaxed">
-                                    Send matchday subs, monthly fees, or fines in one go. Players pay in one tap via Apple Pay or card, and unanswered payments get automatic reminders.
+                                    Launching soon: send matchday subs, monthly fees, or fines in one go with 1-tap Apple Pay and card checkout.
                                 </p>
                             </div>
                         </div>

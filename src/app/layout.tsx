@@ -6,19 +6,40 @@ const inter = Inter({ subsets: ["latin"] });
 
 
 import AppShell from "@/components/layout/app-shell";
+import { FeedbackProvider } from "@/components/ui/feedback-provider";
+import { AppTelemetry } from "@/components/telemetry/app-telemetry";
 
 export const metadata: Metadata = {
-    title: "ClubFlow",
-    description: "ClubFlow — The operating system for football clubs. Manage players, fixtures, finances and staff in one place.",
+    title: "ClubFlow — The Operating System for Football Clubs",
+    description: "Manage your squad, training attendance, matchday lineups, opposition scouting, and club operations in one place.",
     icons: {
         icon: "/clubflow-logo.png",
-    }
+    },
+    openGraph: {
+        title: "ClubFlow — The Operating System for Football Clubs",
+        description: "Manage your squad, training attendance, matchday lineups, opposition scouting, and club operations in one place.",
+        type: "website",
+        siteName: "ClubFlow",
+        images: [
+            {
+                url: "/clubflow-logo.png",
+                width: 512,
+                height: 512,
+                alt: "ClubFlow",
+            },
+        ],
+    },
+    twitter: {
+        card: "summary",
+        title: "ClubFlow — The Operating System for Football Clubs",
+        description: "Plan the week. Know your opposition. Win on Saturday.",
+        images: ["/clubflow-logo.png"],
+    },
 };
 
 export const viewport: Viewport = {
     width: "device-width",
     initialScale: 1,
-    maximumScale: 1,
 };
 
 import { ClubProvider } from "@/context/club-context";
@@ -46,9 +67,12 @@ export default function RootLayout({
             <body className={inter.className}>
                 <AuthProvider>
                     <ClubProvider>
-                        <AppShell>
-                            {children}
-                        </AppShell>
+                        <FeedbackProvider>
+                            <AppTelemetry />
+                            <AppShell>
+                                {children}
+                            </AppShell>
+                        </FeedbackProvider>
                     </ClubProvider>
                 </AuthProvider>
                 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>

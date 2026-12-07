@@ -72,36 +72,33 @@
   }
 
   .dark {
-    /* Fallback to :root to essentially disable dark mode for now, or keep dark mode as is? 
-       The brief says "Update .dark variables to act merely as a fallback or remove them completely". 
-       I will point them to the root variables to ensure no flashing of the old dark theme. */
-    --background: 210 20% 98%;
-    --foreground: 240 10% 9%;
-    --card: 0 0% 100%;
-    --card-foreground: 240 10% 9%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 240 10% 9%;
-    --primary: 347 77% 50%;
+    --background: 222 47% 7%;
+    --foreground: 210 40% 96%;
+    --card: 222 44% 10%;
+    --card-foreground: 210 40% 96%;
+    --popover: 222 44% 10%;
+    --popover-foreground: 210 40% 96%;
+    --primary: 347 77% 55%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 240 5% 96%;
-    --secondary-foreground: 240 10% 9%;
-    --muted: 240 5% 96%;
-    --muted-foreground: 240 4% 46%;
-    --accent: 240 5% 96%;
-    --accent-foreground: 240 10% 9%;
-    --destructive: 0 84% 60%;
+    --secondary: 217 33% 16%;
+    --secondary-foreground: 210 40% 96%;
+    --muted: 217 33% 16%;
+    --muted-foreground: 215 20% 65%;
+    --accent: 217 33% 16%;
+    --accent-foreground: 210 40% 96%;
+    --destructive: 0 72% 51%;
     --destructive-foreground: 0 0% 100%;
-    --border: 0 0% 92%;
-    --input: 0 0% 100%;
-    --ring: 240 5% 80%;
-    --cf-brand: 347 77% 50%;
-    --cf-brand-hover: 347 77% 43%;
-    --cf-brand-subtle: 347 50% 95%;
+    --border: 217 33% 18%;
+    --input: 222 44% 12%;
+    --ring: 217 33% 28%;
+    --cf-brand: 347 77% 55%;
+    --cf-brand-hover: 347 77% 48%;
+    --cf-brand-subtle: 347 45% 18%;
     --cf-brand-foreground: 0 0% 100%;
-    --surface-0: 210 20% 98%;
-    --surface-1: 0 0% 100%;
-    --surface-2: 0 0% 100%;
-    --surface-3: 0 0% 92%;
+    --surface-0: 222 47% 7%;
+    --surface-1: 222 44% 11%;
+    --surface-2: 222 40% 15%;
+    --surface-3: 217 33% 20%;
     --status-success: 142 71% 45%;
     --status-warning: 38 92% 50%;
     --status-error: 0 84% 60%;
@@ -122,11 +119,11 @@
     background-color: hsl(var(--cf-brand) / 0.15);
   }
   
-  /* Fix WebKit Autofill turning backgrounds white and hiding white text */
-  input:-webkit-autofill,
-  input:-webkit-autofill:hover, 
-  input:-webkit-autofill:focus, 
-  input:-webkit-autofill:active {
+  /* Fix WebKit Autofill turning backgrounds mismatched in dark mode */
+  .dark input:-webkit-autofill,
+  .dark input:-webkit-autofill:hover, 
+  .dark input:-webkit-autofill:focus, 
+  .dark input:-webkit-autofill:active {
       -webkit-box-shadow: 0 0 0 30px #0f172a inset !important;
       -webkit-text-fill-color: white !important;
       transition: background-color 5000s ease-in-out 0s;

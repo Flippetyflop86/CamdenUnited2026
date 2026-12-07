@@ -8,9 +8,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { AlertCircle, UserPlus, Eye, EyeOff } from "lucide-react";
+import { AlertCircle, ArrowRight, Eye, EyeOff, ShieldCheck } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import Link from "next/link";
+import { trackAnalyticsEvent, startOnboardingStepTimer, getOnboardingStepDurationSeconds } from "@/lib/analytics";
 
 export default function SignupPage() {
     const [email, setEmail] = useState("");
@@ -20,7 +21,18 @@ export default function SignupPage() {
     const [clubName, setClubName] = useState("");
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState("");
+    const [hasTrackedStart, setHasTrackedStart] = useState(false);
     const router = useRouter();
+
+    const handleFormEngagement = () => {
+        if (hasTrackedStart) return;
+        setHasTrackedStart(true);
+        startOnboardingStepTimer("signup");
+        trackAnalyticsEvent("signup_started", {
+            onceKey: "signup_started",
+            onceScope: "session",
+        });
+    };
 
     /**
      * If an email still exists in Supabase `auth.users` after its club/membership row was deleted,
@@ -57,14 +69,25 @@ export default function SignupPage() {
         if (syncRes.ok) {
             const syncData = await syncRes.json();
             if (syncData.membership?.club_id) {
-                // Clear any stale cached clubId and redirect to dashboard/onboarding
+                trackAnalyticsEvent("signup_completed", {
+                    clubId: syncData.membership.club_id,
+                    userId: signInData.user?.id,
+                    onceKey: `signup_completed_${signInData.user?.id || "reprovision"}`,
+                    onceScope: "session",
+                    properties: {
+                        has_immediate_session: true,
+                        reprovisioned_workspace: Boolean(syncData.provisionedNewClub),
+                        step_duration_seconds: getOnboardingStepDurationSeconds("signup"),
+                    },
+                });
+                // Clear any stale cached clubId and redirect directly to onboarding for new workspaces
                 try {
                     localStorage.setItem(
                         "clubflow_cache_clubId",
                         JSON.stringify(syncData.membership.club_id)
                     );
                 } catch {}
-                window.location.href = "/dashboard";
+                window.location.href = syncData.provisionedNewClub ? "/onboarding" : "/dashboard";
                 return true;
             }
         }
@@ -115,7 +138,7 @@ export default function SignupPage() {
                 if (recovered) return;
 
                 setError(
-                    "This email still exists in Supabase Auth. If you previously deleted its club, enter your previous password for this email (or delete the user under Supabase Dashboard → Authentication → Users) to recreate the workspace."
+                    "An account with this email already exists. Please sign in with your existing password, or use Forgot Password on the login page."
                 );
                 setIsLoading(false);
                 return;
@@ -123,19 +146,55 @@ export default function SignupPage() {
 
             if (data.session) {
                 // Ensure club membership is synced/provisioned before redirecting
-                await fetch("/api/auth/sync", {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                        Authorization: `Bearer ${data.session.access_token}`,
+                let syncedClubId: string | null = null;
+                let provisionedNew = true;
+                try {
+                    const syncRes = await fetch("/api/auth/sync", {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json",
+                            Authorization: `Bearer ${data.session.access_token}`,
+                        },
+                        body: JSON.stringify({
+                            clubName: clubName.trim(),
+                            provisionIfOrphaned: true,
+                        }),
+                    });
+                    if (syncRes.ok) {
+                        const syncJson = await syncRes.json();
+                        syncedClubId = syncJson?.membership?.club_id || null;
+                        if (syncJson?.alreadyExisted) {
+                            provisionedNew = false;
+                        }
+                        if (syncedClubId) {
+                            localStorage.setItem("clubflow_cache_clubId", JSON.stringify(syncedClubId));
+                        }
+                    }
+                } catch {}
+
+                trackAnalyticsEvent("signup_completed", {
+                    clubId: syncedClubId,
+                    userId: data.user?.id,
+                    onceKey: `signup_completed_${data.user?.id || "session"}`,
+                    onceScope: "session",
+                    properties: {
+                        has_immediate_session: true,
+                        reprovisioned_workspace: false,
+                        step_duration_seconds: getOnboardingStepDurationSeconds("signup"),
                     },
-                    body: JSON.stringify({
-                        clubName: clubName.trim(),
-                        provisionIfOrphaned: true,
-                    }),
                 });
-                window.location.href = "/dashboard";
+                window.location.href = provisionedNew ? "/onboarding" : "/dashboard";
             } else {
+                trackAnalyticsEvent("signup_completed", {
+                    userId: data.user?.id,
+                    onceKey: `signup_completed_${data.user?.id || "email_confirm"}`,
+                    onceScope: "session",
+                    properties: {
+                        has_immediate_session: false,
+                        email_confirmation_required: true,
+                        step_duration_seconds: getOnboardingStepDurationSeconds("signup"),
+                    },
+                });
                 alert("Success! Please check your email to confirm your account, then log in.");
                 router.push("/login");
             }
@@ -147,35 +206,38 @@ export default function SignupPage() {
     };
 
     return (
-        <div className="min-h-screen bg-[#060911] flex flex-col items-center justify-center p-4">
-            <div className="w-full max-w-md space-y-6">
+        <div className="min-h-screen bg-[#060911] relative overflow-hidden flex flex-col items-center justify-center p-4 sm:p-6">
+            <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(225,29,72,0.14),transparent_58%)]" />
+            <div className="relative z-10 w-full max-w-md space-y-6">
                 <div className="flex flex-col items-center justify-center text-center">
                     <Link href="/" className="mb-3">
-                        <div className="w-20 h-20 rounded-full overflow-hidden border border-white/15 shadow-xl bg-[#060911] flex items-center justify-center">
+                        <div className="w-16 h-16 rounded-2xl overflow-hidden border border-white/15 shadow-xl bg-[#0B101D] flex items-center justify-center">
                             <Image
                                 src="/clubflow-logo.png"
                                 alt="ClubFlow"
-                                width={80}
-                                height={80}
+                                width={64}
+                                height={64}
                                 priority
                                 className="w-full h-full object-cover"
                             />
                         </div>
                     </Link>
-                    <h1 className="text-3xl font-black text-white tracking-tight">Create your Club</h1>
-                    <p className="text-slate-400 mt-1.5 text-sm">
-                        Start managing your team with a dedicated workspace
+                    <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
+                        Set up your club on ClubFlow
+                    </h1>
+                    <p className="text-slate-400 mt-1.5 text-sm max-w-sm leading-relaxed">
+                        Spend less time on football admin and more time coaching your team.
                     </p>
                 </div>
 
-                <Card className="border-slate-800 bg-slate-900/90 shadow-2xl">
-                    <CardHeader>
-                        <CardTitle className="!text-white text-xl font-bold">Sign Up</CardTitle>
-                        <CardDescription className="text-slate-400">
-                            Enter your details to provision a new isolated club workspace.
+                <Card className="border-white/10 bg-[#0D1322]/95 shadow-2xl rounded-2xl">
+                    <CardHeader className="pb-4">
+                        <CardTitle className="!text-white text-lg font-bold">Create your manager account</CardTitle>
+                        <CardDescription className="text-slate-400 text-xs sm:text-sm">
+                            Your squad, tactics, training and matchday prep — private to your club.
                         </CardDescription>
                     </CardHeader>
-                    <form onSubmit={handleSignup}>
+                    <form onSubmit={handleSignup} onFocusCapture={handleFormEngagement}>
                         <CardContent className="space-y-4">
                             {error && (
                                 <Alert variant="destructive" className="bg-red-950/50 border-red-900 text-red-400">
@@ -280,17 +342,22 @@ export default function SignupPage() {
                         <CardFooter className="flex flex-col space-y-4">
                             <Button
                                 type="submit"
-                                className="w-full bg-red-600 hover:bg-red-700 text-white font-bold h-11"
+                                className="w-full bg-[#e11d48] hover:bg-[#be123c] text-white font-bold h-12 rounded-xl text-sm shadow-lg shadow-rose-950/40 transition-all"
                                 disabled={isLoading}
                             >
                                 {isLoading ? (
-                                    "Provisioning Workspace..."
+                                    "Creating your club workspace..."
                                 ) : (
                                     <>
-                                        <UserPlus className="mr-2 h-4 w-4" /> Sign Up
+                                        Continue to Club Setup <ArrowRight className="ml-2 h-4 w-4" />
                                     </>
                                 )}
                             </Button>
+
+                            <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
+                                <ShieldCheck className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                                <span>30-day free access • Takes under 2 minutes</span>
+                            </div>
 
                             <div className="text-sm text-slate-400 text-center">
                                 Already have an account?{" "}

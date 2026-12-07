@@ -887,7 +887,7 @@ export default function TrainingSessionPage() {
                     <Link href="/training"><ArrowLeft className="h-4 w-4" /></Link>
                 </Button>
                 <div className="flex-1">
-                    <h1 className="text-2xl font-bold text-slate-900">Manage Session</h1>
+                    <h1 className="text-2xl font-bold text-foreground">Manage Session</h1>
                 </div>
                 {unsavedChanges && (
                     <Badge variant="destructive" className="animate-pulse">Unsaved Changes</Badge>

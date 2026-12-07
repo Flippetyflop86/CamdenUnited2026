@@ -831,7 +831,33 @@ export default function MatchdayXIPage() {
 
     const saveLineup = async (newLineup: MatchdayXI & { usedSubstitutes?: string[] }, overrideTime?: string) => {
         const targetMatchId = selectedMatchIdRef.current || selectedMatchId;
-        if (!targetMatchId) return;
+        if (!targetMatchId) {
+            setSaveStatus("saving");
+            const standalonePayload = {
+                formation: newLineup.formation,
+                starters: newLineup.starters,
+                substitutes: newLineup.substitutes,
+                squad: activeSquadTab,
+                created_at: new Date().toISOString()
+            };
+            try {
+                if (newLineup.id === "default-xi") {
+                    const { data, error } = await supabase.from('matchday_xis').insert([standalonePayload]).select();
+                    if (!error && data && data.length > 0) {
+                        newLineup.id = data[0].id;
+                        lineupRef.current = { ...newLineup, id: data[0].id };
+                        setLineup(prev => (prev ? { ...prev, id: data[0].id } : prev));
+                    }
+                } else if (!newLineup.id.startsWith("match-lineup-")) {
+                    await supabase.from('matchday_xis').update(standalonePayload).eq('id', newLineup.id);
+                }
+                const hasStandaloneStarters = Object.values(newLineup.starters || {}).some(Boolean);
+                setSaveStatus(hasStandaloneStarters ? "saved" : "draft");
+            } catch {
+                setSaveStatus("draft");
+            }
+            return;
+        }
         const currentMatch = matchesRef.current.find(m => m.id === targetMatchId) || matches.find(m => m.id === targetMatchId);
         if (!currentMatch) return;
 

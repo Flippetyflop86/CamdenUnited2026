@@ -30,7 +30,9 @@ import {
     Flame,
     Home,
     Plane,
-    HeartPulse
+    HeartPulse,
+    ShieldHalf,
+    X
 } from "lucide-react";
 import { useClub } from "@/context/club-context";
 import { useAuth } from "@/context/auth-context";
@@ -45,6 +47,7 @@ import {
 } from "@/lib/match-stats-sync";
 import { resolveFixtureKickoffTime, resolveFullMatchAddress } from "@/lib/whatsapp-utils";
 import { WeeklyFootballCalendar } from "@/components/calendar/WeeklyFootballCalendar";
+import { trackAnalyticsEvent } from "@/lib/analytics";
 
 type StandingsRow = {
     position: number;
@@ -84,6 +87,23 @@ export default function DashboardPage() {
     const [hideSetupChecklist, setHideSetupChecklist] = useState<boolean>(false);
     const [oppositionTeams, setOppositionTeams] = useState<any[]>([]);
     const [leagueTeams, setLeagueTeams] = useState<any[]>([]);
+    const [savedXis, setSavedXis] = useState<any[]>([]);
+    const [isWelcomeArrival, setIsWelcomeArrival] = useState<boolean>(false);
+    const [celebrationBanner, setCelebrationBanner] = useState<{ title: string; subtitle: string } | null>(null);
+
+    useEffect(() => {
+        if (typeof window === "undefined") return;
+        try {
+            const params = new URLSearchParams(window.location.search);
+            if (params.get("welcome") === "1") {
+                setIsWelcomeArrival(true);
+                params.delete("welcome");
+                const cleanSearch = params.toString();
+                const nextUrl = `${window.location.pathname}${cleanSearch ? `?${cleanSearch}` : ""}`;
+                window.history.replaceState({}, "", nextUrl);
+            }
+        } catch {}
+    }, []);
 
     useEffect(() => {
         if (!clubId) return;
@@ -240,7 +260,8 @@ export default function DashboardPage() {
         const channels = [
             supabase.channel(`dashboard:matches:${clubId || 'default'}`).on('postgres_changes', { event: '*', schema: 'public', table: 'matches', ...(clubFilter ? { filter: clubFilter } : {}) }, fetchMatches),
             supabase.channel(`dashboard:players:${clubId || 'default'}`).on('postgres_changes', { event: '*', schema: 'public', table: 'players', ...(clubFilter ? { filter: clubFilter } : {}) }, fetchSquad),
-            supabase.channel(`dashboard:training:${clubId || 'default'}`).on('postgres_changes', { event: '*', schema: 'public', table: 'training_sessions', ...(clubFilter ? { filter: clubFilter } : {}) }, fetchTrainingSessions)
+            supabase.channel(`dashboard:training:${clubId || 'default'}`).on('postgres_changes', { event: '*', schema: 'public', table: 'training_sessions', ...(clubFilter ? { filter: clubFilter } : {}) }, fetchTrainingSessions),
+            supabase.channel(`dashboard:xis:${clubId || 'default'}`).on('postgres_changes', { event: '*', schema: 'public', table: 'matchday_xis', ...(clubFilter ? { filter: clubFilter } : {}) }, fetchSavedLineups)
         ];
 
         channels.forEach(channel => channel.subscribe());
@@ -277,12 +298,18 @@ export default function DashboardPage() {
             fetchSquad(),
             fetchMatchPlayerStats(),
             fetchTrainingSessions(),
+            fetchSavedLineups(),
         ];
         if (hasPrivatePaymentsAccess) {
             tasks.push(fetchPaymentRequests());
         }
         await Promise.allSettled(tasks);
         setIsInitialLoaded(true);
+    };
+
+    const fetchSavedLineups = async () => {
+        const { data } = await supabase.from("matchday_xis").select("id, formation, starters, substitutes").limit(10);
+        if (data) setSavedXis(data);
     };
 
     useEffect(() => {
@@ -1021,66 +1048,427 @@ export default function DashboardPage() {
         };
     };
 
-    const setupChecklistSteps = [
-        {
-            id: "identity",
-            label: "Club Badge & Kits",
-            done: Boolean(settings.name && settings.name !== "My Club" && settings.logo),
-            href: "/onboarding?rerun=1",
-        },
-        {
-            id: "squad",
-            label: "Build Squad (11+ Players)",
-            done: players.length >= 11,
-            href: "/squad",
-        },
-        {
-            id: "fixtures",
-            label: "Add Season Fixtures",
-            done: matches.length > 0,
-            href: "/matches",
-        },
-        {
-            id: "league",
-            label: "Sync League Table",
-            done: isLeagueConnected,
-            href: "/league",
-        },
-    ];
+    const hasAnySavedLineup = useMemo(() => {
+        const fromMatchNotes = matches.some((m) => {
+            if (!m.rawNotes || !m.rawNotes.includes("[Lineup: ")) return false;
+            const parsed = extractLineupFromRawNotes(m.rawNotes).parsedLineup;
+            if (!parsed?.starters || typeof parsed.starters !== "object") return false;
+            return Object.values(parsed.starters).some((v: any) => Boolean(v && String(v).trim()));
+        });
+        if (fromMatchNotes) return true;
+
+        return savedXis.some((row) => {
+            if (!row?.starters || typeof row.starters !== "object") return false;
+            return Object.values(row.starters).some((v: any) => Boolean(v && String(v).trim()));
+        });
+    }, [matches, savedXis]);
+
+    const setupChecklistSteps = useMemo(
+        () => [
+            {
+                id: "squad",
+                label: "Complete your squad",
+                sublabel:
+                    players.length > 0
+                        ? `${players.length} ${players.length === 1 ? "player" : "players"} added`
+                        : "Add or bulk-import players",
+                done: players.length > 0,
+                href: players.length > 0 ? "/squad" : "/squad?add=true",
+            },
+            {
+                id: "fixtures",
+                label: "Add your next fixture",
+                sublabel: nextMatch
+                    ? `vs ${nextMatch.opponent}`
+                    : matches.length > 0
+                      ? `${matches.length} ${matches.length === 1 ? "fixture" : "fixtures"} logged`
+                      : "Put your next match in the diary",
+                done: matches.length > 0,
+                href: matches.length > 0 ? "/matches" : "/matches?add=true",
+            },
+            {
+                id: "training",
+                label: "Schedule training",
+                sublabel: nextTrainingSession
+                    ? `${formatDate(nextTrainingSession.date)} • ${nextTrainingSession.time || "TBC"}`
+                    : trainingSessions.length > 0
+                      ? `${trainingSessions.length} ${trainingSessions.length === 1 ? "session" : "sessions"} logged`
+                      : settings.normalTrainingDay && settings.normalTrainingDay !== "Flexible"
+                        ? `Usual: ${settings.normalTrainingDay}${settings.normalTrainingTime ? ` ${settings.normalTrainingTime}` : ""}`
+                        : "Plan your next session",
+                done: trainingSessions.length > 0,
+                href: trainingSessions.length > 0 ? "/training" : "/training?add=true",
+            },
+            {
+                id: "lineup",
+                label: "Create your first lineup",
+                sublabel: hasAnySavedLineup ? "Saved on tactics board" : "Pick your starting XI",
+                done: hasAnySavedLineup,
+                href: "/matchday-xi",
+            },
+        ],
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [
+            players.length,
+            matches.length,
+            nextMatch,
+            trainingSessions.length,
+            nextTrainingSession,
+            hasAnySavedLineup,
+            settings.normalTrainingDay,
+            settings.normalTrainingTime,
+        ]
+    );
+
     const completedSetupCount = setupChecklistSteps.filter((s) => s.done).length;
+
+    // Personalised Step 9 "First Meaningful Action" driven by selected priorities & role
+    const recommendedFirstAction = useMemo(() => {
+        const priorities = settings.selectedPriorities || [];
+        const roleLower = (settings.onboardingRole || "").toLowerCase();
+
+        const lineupAction = {
+            id: "lineup",
+            title: "Build your first starting XI",
+            description:
+                players.length > 0
+                    ? `Put your ${players.length} ${players.length === 1 ? "player" : "players"} onto the Matchday Planner and shape your formation.`
+                    : "Open the Matchday Planner to choose your preferred formation and start shaping your team sheet.",
+            ctaLabel: "Build starting XI",
+            href: "/matchday-xi",
+            icon: ShieldHalf,
+        };
+
+        const trainingAction = {
+            id: "training",
+            title: "Create your first training session",
+            description:
+                settings.normalTrainingDay && settings.normalTrainingDay !== "Flexible"
+                    ? `Schedule your next ${settings.normalTrainingDay}${
+                          settings.normalTrainingTime ? ` (${settings.normalTrainingTime})` : ""
+                      } session so you can track attendance.`
+                    : "Put your next training session in the calendar and track who is turning up.",
+            ctaLabel: "Schedule training",
+            href: "/training?add=true",
+            icon: CalendarDays,
+        };
+
+        const squadAction = {
+            id: "squad",
+            title: "Finish setting up your squad",
+            description:
+                "Add or bulk-import your players so you can organise selection, track availability and prepare for matchday.",
+            ctaLabel: "Add your players",
+            href: "/squad?add=true",
+            icon: Users,
+        };
+
+        const fixtureAction = {
+            id: "fixture",
+            title: "Add your next fixture",
+            description:
+                settings.defaultCompetition && settings.defaultCompetition !== "League"
+                    ? `Add your next ${settings.defaultCompetition} fixture to unlock your matchday countdown and WhatsApp team briefing.`
+                    : "Add your next upcoming match to unlock your matchday countdown and selection tools.",
+            ctaLabel: "Add next fixture",
+            href: "/matches?add=true",
+            icon: Calendar,
+        };
+
+        const oppositionAction = {
+            id: "opposition",
+            title: "Prepare for your next opposition",
+            description: nextMatch
+                ? `Log key threats, formation and set-piece notes ahead of ${nextMatch.opponent}.`
+                : "Record scouting notes, formations and danger men for teams in your division.",
+            ctaLabel: "Open Opposition Reports",
+            href: "/opposition",
+            icon: Target,
+        };
+
+        // 1. Honour explicit user-selected priorities in order
+        for (const p of priorities) {
+            if (p === "starting_xi" && !hasAnySavedLineup) {
+                return players.length === 0 ? squadAction : lineupAction;
+            }
+            if (p === "training" && trainingSessions.length === 0) {
+                return trainingAction;
+            }
+            if ((p === "availability" || p === "performance") && players.length === 0) {
+                return squadAction;
+            }
+            if (p === "opposition") {
+                if (matches.length === 0) return fixtureAction;
+                if (oppositionTeams.length === 0) return oppositionAction;
+            }
+            if ((p === "availability" || p === "performance" || p === "club_management") && matches.length === 0) {
+                return fixtureAction;
+            }
+        }
+
+        // 2. Tie-break using selected club role if no priority matched
+        if (roleLower.includes("coach") && trainingSessions.length === 0) return trainingAction;
+        if (roleLower.includes("secretary") && matches.length === 0) return fixtureAction;
+
+        // 3. Natural progressive onboarding fallback
+        if (players.length === 0) return squadAction;
+        if (matches.length === 0) return fixtureAction;
+        if (trainingSessions.length === 0) return trainingAction;
+        if (!hasAnySavedLineup) return lineupAction;
+
+        return null;
+    }, [
+        settings.selectedPriorities,
+        settings.onboardingRole,
+        settings.normalTrainingDay,
+        settings.normalTrainingTime,
+        settings.defaultCompetition,
+        players.length,
+        matches.length,
+        trainingSessions.length,
+        hasAnySavedLineup,
+        oppositionTeams.length,
+        nextMatch,
+    ]);
+
+    // Track `dashboard_first_view` once per club and detect/celebrate genuine `first_value_action`
+    useEffect(() => {
+        if (!isInitialLoaded || !clubId || !user?.id || typeof window === "undefined") return;
+
+        trackAnalyticsEvent("dashboard_first_view", {
+            clubId,
+            userId: user.id,
+            onceKey: `dashboard_first_view_${clubId}`,
+            onceScope: "persistent",
+            properties: {
+                players_count: players.length,
+                matches_count: matches.length,
+                trainings_count: trainingSessions.length,
+                has_lineup: hasAnySavedLineup,
+                completed_setup_steps: completedSetupCount,
+                selected_priorities: settings.selectedPriorities || [],
+            },
+        });
+
+        // Evaluate post-onboarding first value action & celebration for newly onboarded clubs
+        if (!settings.onboardingCompletedAt) return;
+
+        const dismissCelebrationKey = `clubflow_first_action_celebrated_dismissed_${clubId}`;
+        const baselineKey = `clubflow_post_onboard_baseline_${clubId}`;
+        let baseline = {
+            playersCount: players.length,
+            matchesCount: 0,
+            trainingsCount: 0,
+            hasLineup: false,
+            oppositionCount: 0,
+        };
+
+        try {
+            const rawBase = localStorage.getItem(baselineKey);
+            if (rawBase) {
+                baseline = { ...baseline, ...JSON.parse(rawBase) };
+            } else {
+                const initialSnap = {
+                    playersCount: players.length,
+                    matchesCount: matches.length,
+                    trainingsCount: trainingSessions.length,
+                    hasLineup: hasAnySavedLineup,
+                    oppositionCount: oppositionTeams.length,
+                };
+                localStorage.setItem(baselineKey, JSON.stringify(initialSnap));
+                baseline = initialSnap;
+            }
+        } catch {}
+
+        const celebrationCopyByAction: Record<string, { title: string; subtitle: string }> = {
+            lineup: {
+                title: "First starting XI saved — your tactics board is live!",
+                subtitle: "You can refine your lineup, assign set-piece takers and export your matchday sheet anytime.",
+            },
+            training: {
+                title: "First training session scheduled!",
+                subtitle: "Your session is on the calendar — copy your WhatsApp briefing or take attendance pitchside.",
+            },
+            fixture: {
+                title: "First fixture in the diary!",
+                subtitle: "Your matchday countdown and selection readiness tracker are now active on your dashboard.",
+            },
+            squad: {
+                title: "Your squad is taking shape!",
+                subtitle: `${players.length} ${players.length === 1 ? "player is" : "players are"} now ready for training registers and matchday selection.`,
+            },
+            opposition: {
+                title: "First opposition report logged!",
+                subtitle: "Your scouting brief will surface automatically ahead of kick-off.",
+            },
+        };
+
+        if (settings.firstValueActionCompletedAt && settings.firstValueActionType) {
+            if (localStorage.getItem(dismissCelebrationKey) !== "true") {
+                const msg = celebrationCopyByAction[settings.firstValueActionType];
+                if (msg) setCelebrationBanner(msg);
+            }
+            return;
+        }
+
+        let detectedAction: string | null = null;
+        if (hasAnySavedLineup && !baseline.hasLineup) {
+            detectedAction = "lineup";
+        } else if (trainingSessions.length > baseline.trainingsCount) {
+            detectedAction = "training";
+        } else if (matches.length > baseline.matchesCount) {
+            detectedAction = "fixture";
+        } else if (oppositionTeams.length > baseline.oppositionCount) {
+            detectedAction = "opposition";
+        } else if (players.length > baseline.playersCount) {
+            detectedAction = "squad";
+        }
+
+        if (detectedAction) {
+            const nowIso = new Date().toISOString();
+            const msg = celebrationCopyByAction[detectedAction];
+            if (msg && localStorage.getItem(dismissCelebrationKey) !== "true") {
+                setCelebrationBanner(msg);
+            }
+
+            trackAnalyticsEvent("first_value_action", {
+                clubId,
+                userId: user.id,
+                onceKey: `first_value_action_${clubId}`,
+                onceScope: "persistent",
+                properties: {
+                    action_type: detectedAction,
+                    players_count: players.length,
+                    selected_priorities: settings.selectedPriorities || [],
+                },
+            });
+
+            updateSettings({
+                firstValueActionCompletedAt: nowIso,
+                firstValueActionType: detectedAction,
+            }).catch(() => {});
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [
+        isInitialLoaded,
+        clubId,
+        user?.id,
+        players.length,
+        matches.length,
+        trainingSessions.length,
+        hasAnySavedLineup,
+        oppositionTeams.length,
+        completedSetupCount,
+        settings.onboardingCompletedAt,
+        settings.firstValueActionCompletedAt,
+        settings.firstValueActionType,
+    ]);
+
+    const handleDismissCelebration = () => {
+        setCelebrationBanner(null);
+        if (typeof window !== "undefined" && clubId) {
+            try {
+                localStorage.setItem(`clubflow_first_action_celebrated_dismissed_${clubId}`, "true");
+            } catch {}
+        }
+    };
+
+    const showOnboardingHubPanel =
+        isInitialLoaded &&
+        !hideSetupChecklist &&
+        (isWelcomeArrival || completedSetupCount < 4);
+
+    const welcomeClubDisplayName =
+        settings.name && settings.name !== "My Club" ? settings.name : "your club";
+
+    const weeklyRoutineSummary = useMemo(() => {
+        const parts: string[] = [];
+        if (settings.squads && settings.squads[0]) {
+            parts.push(settings.squads[0]);
+        }
+        if (settings.defaultCompetition && settings.defaultCompetition !== "League") {
+            parts.push(settings.defaultCompetition);
+        }
+        if (settings.normalTrainingDay) {
+            parts.push(
+                settings.normalTrainingDay === "Flexible"
+                    ? "Flexible training"
+                    : `Training ${settings.normalTrainingDay}${
+                          settings.normalTrainingTime ? ` ${settings.normalTrainingTime}` : ""
+                      }`
+            );
+        }
+        if (settings.normalMatchday) {
+            parts.push(`Matchday ${settings.normalMatchday}`);
+        }
+        return parts.join(" • ");
+    }, [
+        settings.squads,
+        settings.defaultCompetition,
+        settings.normalTrainingDay,
+        settings.normalTrainingTime,
+        settings.normalMatchday,
+    ]);
 
     return (
         <div className="w-full max-w-full overflow-x-hidden min-w-0 pb-24 md:pb-12">
             <div className="max-w-7xl mx-auto flex flex-col gap-4 md:gap-6">
 
                 {/* ========================================================= */}
-                {/* POST-ONBOARDING CLUB SETUP CHECKLIST BANNER               */}
+                {/* GENUINE FIRST VALUE ACTION CELEBRATION BANNER             */}
                 {/* ========================================================= */}
-                {isInitialLoaded && !hideSetupChecklist && completedSetupCount < 4 && (
-                    <div className="bg-surface-1 border border-brand/30 rounded-2xl p-4 md:p-5 shadow-xs">
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
-                            <div className="flex items-center gap-2.5">
-                                <div className="h-9 w-9 rounded-xl bg-brand/15 border border-brand/30 flex items-center justify-center text-brand shrink-0">
-                                    <Sparkles className="h-4 w-4" />
-                                </div>
-                                <div>
-                                    <div className="flex items-center gap-2">
-                                        <h2 className="text-sm font-black text-foreground">
-                                            Club Setup Checklist
-                                        </h2>
-                                        <Badge className="bg-brand/15 text-brand border-brand/30 text-[10px]">
-                                            {completedSetupCount}/4 Complete
-                                        </Badge>
-                                    </div>
-                                    <p className="text-xs text-muted-foreground">
-                                        Finish setting up your club data or launch the Onboarding Studio to bulk-paste your squad, fixtures & table.
-                                    </p>
-                                </div>
+                {celebrationBanner && (
+                    <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3.5 flex items-start sm:items-center justify-between gap-3">
+                        <div className="flex items-start sm:items-center gap-3 min-w-0">
+                            <div className="h-9 w-9 rounded-xl bg-emerald-500 text-white flex items-center justify-center shrink-0 shadow-2xs">
+                                <CheckCircle2 className="h-5 w-5" />
                             </div>
+                            <div className="min-w-0">
+                                <p className="text-sm font-extrabold text-foreground">
+                                    {celebrationBanner.title}
+                                </p>
+                                <p className="text-xs text-muted-foreground mt-0.5">
+                                    {celebrationBanner.subtitle}
+                                </p>
+                            </div>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={handleDismissCelebration}
+                            className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground shrink-0"
+                            aria-label="Dismiss milestone message"
+                        >
+                            <X className="h-4 w-4" />
+                        </button>
+                    </div>
+                )}
+
+                {/* ========================================================= */}
+                {/* STEP 8 & 9: PERSONALISED WELCOME, CHECKLIST & NEXT ACTION */}
+                {/* ========================================================= */}
+                {showOnboardingHubPanel && (
+                    <div className="bg-surface-1 border border-border rounded-2xl p-4 md:p-6 shadow-xs space-y-4">
+                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                            <div className="space-y-1 min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                    <h2 className="text-lg md:text-xl font-black text-foreground tracking-tight">
+                                        Welcome to ClubFlow, {welcomeClubDisplayName}.
+                                    </h2>
+                                    <Badge className="bg-brand/15 text-brand border-brand/30 text-[10px] font-extrabold">
+                                        {completedSetupCount}/4 Setup Complete
+                                    </Badge>
+                                </div>
+                                <p className="text-xs sm:text-sm text-muted-foreground">
+                                    {weeklyRoutineSummary
+                                        ? `${weeklyRoutineSummary} — complete the remaining steps below whenever you're ready.`
+                                        : "Your club workspace is live. Complete the steps below at your own pace."}
+                                </p>
+                            </div>
+
                             <div className="flex items-center gap-2 shrink-0">
                                 <Link href="/onboarding?rerun=1">
                                     <Button size="sm" variant="outline" className="h-8 text-xs font-bold">
-                                        Open Onboarding Studio
+                                        Edit preferences
                                     </Button>
                                 </Link>
                                 <Button
@@ -1094,25 +1482,68 @@ export default function DashboardPage() {
                             </div>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                            {setupChecklistSteps.map((step) => (
+                        {/* Priority-Personalised First Meaningful Action Card (Step 9) */}
+                        {recommendedFirstAction && (
+                            <div
+                                className="rounded-xl border border-brand/30 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                                style={{
+                                    backgroundImage: `radial-gradient(ellipse at top left, ${clubAccentHex}14 0%, transparent 70%)`,
+                                }}
+                            >
+                                <div className="flex items-start gap-3 min-w-0">
+                                    <div
+                                        className="h-10 w-10 rounded-xl flex items-center justify-center text-white shrink-0 shadow-2xs"
+                                        style={{ backgroundColor: clubAccentHex }}
+                                    >
+                                        <recommendedFirstAction.icon className="h-5 w-5" />
+                                    </div>
+                                    <div className="min-w-0">
+                                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-brand">
+                                            Recommended Next Step
+                                        </span>
+                                        <h3 className="text-sm sm:text-base font-extrabold text-foreground">
+                                            {recommendedFirstAction.title}
+                                        </h3>
+                                        <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">
+                                            {recommendedFirstAction.description}
+                                        </p>
+                                    </div>
+                                </div>
+
                                 <Link
-                                    key={step.id}
-                                    href={step.href}
-                                    className={`flex items-center justify-between p-2.5 rounded-xl border text-xs font-bold transition-all ${
-                                        step.done
-                                            ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
+                                    href={recommendedFirstAction.href}
+                                    className="h-10 px-4 rounded-xl text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0 shadow-xs transition-opacity hover:opacity-95"
+                                    style={{ backgroundColor: clubAccentHex }}
+                                >
+                                    {recommendedFirstAction.ctaLabel}
+                                    <ArrowRight className="h-3.5 w-3.5" />
+                                </Link>
+                            </div>
+                        )}
+
+                        {/* Genuine Data-Verified 4-Step Setup Checklist */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                            {setupChecklistSteps.map((item) => (
+                                <Link
+                                    key={item.id}
+                                    href={item.href}
+                                    className={`flex items-center justify-between gap-2 p-3 rounded-xl border transition-all ${
+                                        item.done
+                                            ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400"
                                             : "bg-surface-2 border-border text-foreground hover:border-brand/40"
                                     }`}
                                 >
-                                    <span className="flex items-center gap-2 truncate">
-                                        {step.done ? (
-                                            <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+                                    <div className="flex items-start gap-2.5 min-w-0">
+                                        {item.done ? (
+                                            <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0 mt-0.5" />
                                         ) : (
-                                            <Clock className="h-4 w-4 text-muted-foreground shrink-0" />
+                                            <Clock className="h-4 w-4 text-muted-foreground shrink-0 mt-0.5" />
                                         )}
-                                        <span className="truncate">{step.label}</span>
-                                    </span>
+                                        <div className="min-w-0">
+                                            <p className="text-xs font-extrabold truncate">{item.label}</p>
+                                            <p className="text-[11px] opacity-75 truncate mt-0.5">{item.sublabel}</p>
+                                        </div>
+                                    </div>
                                     <ArrowRight className="h-3.5 w-3.5 opacity-60 shrink-0" />
                                 </Link>
                             ))}
@@ -1568,7 +1999,12 @@ export default function DashboardPage() {
                                 ) : (
                                     <div className="py-6 text-center">
                                         <p className="text-sm font-semibold text-muted-foreground">No upcoming fixture scheduled</p>
-                                        <Link href="/matches" className="text-xs font-bold text-brand hover:underline mt-1 inline-block">
+                                        {settings.normalMatchday && (
+                                            <p className="text-[11px] text-muted-foreground mt-0.5">
+                                                Usual matchday: {settings.normalMatchday}
+                                            </p>
+                                        )}
+                                        <Link href="/matches?add=true" className="text-xs font-bold text-brand hover:underline mt-1.5 inline-block">
                                             + Add Fixture
                                         </Link>
                                     </div>
@@ -1670,7 +2106,13 @@ export default function DashboardPage() {
                                 ) : (
                                     <div className="py-6 text-center">
                                         <p className="text-sm font-semibold text-muted-foreground">No upcoming session scheduled</p>
-                                        <Link href="/training" className="text-xs font-bold text-emerald-500 hover:underline mt-1 inline-block">
+                                        {settings.normalTrainingDay && settings.normalTrainingDay !== "Flexible" && (
+                                            <p className="text-[11px] text-muted-foreground mt-0.5">
+                                                Usual routine: {settings.normalTrainingDay}
+                                                {settings.normalTrainingTime ? ` at ${settings.normalTrainingTime}` : ""}
+                                            </p>
+                                        )}
+                                        <Link href="/training?add=true" className="text-xs font-bold text-emerald-500 hover:underline mt-1.5 inline-block">
                                             + Schedule Training
                                         </Link>
                                     </div>
