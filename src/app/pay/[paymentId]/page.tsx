@@ -3,6 +3,7 @@
 import React, { useEffect, useState, use } from "react";
 import Link from "next/link";
 import { calculateClubFlowFee, parsePaymentDescription } from "@/lib/clubflow-pay";
+import { getAccessibleClubPalette } from "@/context/club-context";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -369,8 +370,11 @@ export default function PayPage({ params }: PaymentPageProps) {
                             <Button
                                 onClick={handlePay}
                                 disabled={submitting}
-                                className="w-full h-12 text-sm font-bold text-white shadow-lg hover:opacity-95 transition-opacity"
-                                style={{ backgroundColor: primaryColor }}
+                                className="w-full h-12 text-sm font-bold shadow-lg hover:opacity-95 transition-opacity"
+                                style={{
+                                    backgroundColor: getAccessibleClubPalette(primaryColor).buttonBgHex,
+                                    color: getAccessibleClubPalette(primaryColor).buttonTextHex,
+                                }}
                             >
                                 {submitting ? (
                                     <span className="flex items-center gap-2">

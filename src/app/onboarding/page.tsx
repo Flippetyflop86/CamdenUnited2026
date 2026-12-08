@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Image from "next/image";
 import Papa from "papaparse";
 import imageCompression from "browser-image-compression";
-import { useClub } from "@/context/club-context";
+import { useClub, getAccessibleClubPalette } from "@/context/club-context";
 import { useAuth } from "@/context/auth-context";
 import { supabase } from "@/lib/supabase";
 import { Button } from "@/components/ui/button";
@@ -696,7 +696,10 @@ function MatchweekRhythmChart({
         <div className="rounded-xl bg-zinc-50 border border-zinc-200/90 p-4 space-y-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-1.5 text-xs font-extrabold text-zinc-900">
-                    <BarChart3 className="h-3.5 w-3.5" style={{ color: accentHex }} />
+                    <BarChart3
+                        className="h-3.5 w-3.5"
+                        style={{ color: getAccessibleClubPalette(accentHex).textOnLightHex }}
+                    />
                     <span>Your 7-Day ClubFlow Touchpoint Rhythm</span>
                 </div>
                 <span className="text-[11px] font-semibold text-zinc-500">
@@ -752,6 +755,124 @@ function MatchweekRhythmChart({
             </div>
         </div>
     );
+}
+
+function fireClubConfettiBurst(rawColors: string[]) {
+    if (typeof window === "undefined" || typeof document === "undefined") return;
+    const palette = Array.from(
+        new Set(
+            rawColors
+                .map((c) => (c || "").trim())
+                .filter((c) => /^#[0-9a-fA-F]{6}$/.test(c))
+        )
+    );
+    if (palette.length === 0) palette.push("#e11d48", "#fbbf24", "#ffffff");
+    if (!palette.includes("#fbbf24")) palette.push("#fbbf24");
+
+    const canvas = document.createElement("canvas");
+    canvas.style.position = "fixed";
+    canvas.style.inset = "0";
+    canvas.style.width = "100vw";
+    canvas.style.height = "100vh";
+    canvas.style.pointerEvents = "none";
+    canvas.style.zIndex = "9999";
+    document.body.appendChild(canvas);
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    canvas.width = Math.floor(width * dpr);
+    canvas.height = Math.floor(height * dpr);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+        canvas.remove();
+        return;
+    }
+    ctx.scale(dpr, dpr);
+
+    interface Particle {
+        x: number;
+        y: number;
+        vx: number;
+        vy: number;
+        w: number;
+        h: number;
+        color: string;
+        rot: number;
+        vRot: number;
+        circle: boolean;
+        opacity: number;
+    }
+
+    const particles: Particle[] = [];
+    const spawnCannon = (originX: number, originY: number, angleBase: number, spread: number, count: number) => {
+        for (let i = 0; i < count; i++) {
+            const angle = angleBase + (Math.random() - 0.5) * spread;
+            const speed = 9 + Math.random() * 14;
+            particles.push({
+                x: originX,
+                y: originY,
+                vx: Math.cos(angle) * speed,
+                vy: Math.sin(angle) * speed,
+                w: 6 + Math.random() * 6,
+                h: 4 + Math.random() * 4,
+                color: palette[i % palette.length],
+                rot: Math.random() * Math.PI * 2,
+                vRot: (Math.random() - 0.5) * 0.28,
+                circle: i % 5 === 0,
+                opacity: 1,
+            });
+        }
+    };
+
+    // Twin bottom tunnel cannons + central kick-off burst
+    spawnCannon(width * 0.12, height * 0.92, -Math.PI * 0.36, 0.55, 48);
+    spawnCannon(width * 0.88, height * 0.92, -Math.PI * 0.64, 0.55, 48);
+    spawnCannon(width * 0.5, height * 0.45, -Math.PI * 0.5, Math.PI * 1.4, 42);
+
+    const start = performance.now();
+    const durationMs = 2400;
+
+    const tick = (now: number) => {
+        const elapsed = now - start;
+        ctx.clearRect(0, 0, width, height);
+
+        let alive = 0;
+        for (const p of particles) {
+            p.x += p.vx;
+            p.y += p.vy;
+            p.vy += 0.32; // gravity
+            p.vx *= 0.985; // air drag
+            p.rot += p.vRot;
+            if (elapsed > durationMs * 0.6) {
+                p.opacity = Math.max(0, 1 - (elapsed - durationMs * 0.6) / (durationMs * 0.4));
+            }
+            if (p.opacity <= 0 || p.y > height + 40) continue;
+            alive++;
+
+            ctx.save();
+            ctx.globalAlpha = p.opacity;
+            ctx.translate(p.x, p.y);
+            ctx.rotate(p.rot);
+            ctx.fillStyle = p.color;
+            if (p.circle) {
+                ctx.beginPath();
+                ctx.arc(0, 0, p.w * 0.45, 0, Math.PI * 2);
+                ctx.fill();
+            } else {
+                ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+            }
+            ctx.restore();
+        }
+
+        if (elapsed < durationMs && alive > 0) {
+            requestAnimationFrame(tick);
+        } else {
+            canvas.remove();
+        }
+    };
+
+    requestAnimationFrame(tick);
 }
 
 function OnboardingFlowInner() {
@@ -825,25 +946,39 @@ function OnboardingFlowInner() {
     const [selectedPriorities, setSelectedPriorities] = useState<string[]>([]);
     const [hasCustomizedPriorities, setHasCustomizedPriorities] = useState(false);
 
+    // Step 7: Tunnel Walkout & 9:16 Matchday Story Reveal
+    const [storyKitMode, setStoryKitMode] = useState<"home" | "away">("home");
+    const [isWalkingOut, setIsWalkingOut] = useState(false);
+
     const badgeInputRef = useRef<HTMLInputElement>(null);
     const csvInputRef = useRef<HTMLInputElement>(null);
     const scanImageInputRef = useRef<HTMLInputElement>(null);
     const manualNameInputRef = useRef<HTMLInputElement>(null);
     const onboardingFlowStartRef = useRef<number>(Date.now());
 
-    const accentHex = getSafeBrandAccent(primaryColor);
+    const clubPalette = useMemo(() => getAccessibleClubPalette(primaryColor), [primaryColor]);
+    const accentHex = clubPalette.buttonBgHex;
+    const accentFgHex = clubPalette.buttonTextHex;
+    const accentTextHex = clubPalette.textOnLightHex;
+    const accentFillStyle: React.CSSProperties = {
+        backgroundColor: accentHex,
+        color: accentFgHex,
+        ...(clubPalette.useDarkForeground
+            ? { boxShadow: "inset 0 0 0 1px rgba(15, 23, 42, 0.16)" }
+            : {}),
+    };
 
-    // Redirect unauthenticated visitors to signup, and already-onboarded users (unless rerunning) to dashboard
+    // Redirect unauthenticated visitors to signup, and already-onboarded users (unless rerunning or walking out) to dashboard
     useEffect(() => {
         if (authLoading || !isLoaded) return;
         if (!user) {
             router.replace("/signup");
             return;
         }
-        if (settings.isOnboarded && !isRerun) {
+        if (settings.isOnboarded && !isRerun && !isWalkingOut) {
             router.replace("/dashboard");
         }
-    }, [authLoading, isLoaded, user, settings.isOnboarded, isRerun, router]);
+    }, [authLoading, isLoaded, user, settings.isOnboarded, isRerun, isWalkingOut, router]);
 
     // Hydrate form state and saved onboarding step from server-backed ClubContext once loaded
     useEffect(() => {
@@ -1951,11 +2086,17 @@ function OnboardingFlowInner() {
         }
     };
 
-    // STEP 7 -> STEP 8 (Real ClubFlow Dashboard Reveal)
+    // STEP 7 -> STEP 8 (Tunnel Walkout, Club Confetti & Real ClubFlow Dashboard Reveal)
     const handleFinishOnboarding = async () => {
         setIsSaving(true);
+        setIsWalkingOut(true);
         setStepError(null);
+
+        // Fire twin stadium tunnel confetti cannons in exact Home, Away & GK club colours
+        fireClubConfettiBurst([homeKitShirt, awayKitShirt, accentHex, gkKitColor, "#fbbf24", "#ffffff"]);
+
         try {
+            const walkoutStartedAt = Date.now();
             const completedAtIso = settings.onboardingCompletedAt || new Date().toISOString();
             const effectiveClubName = clubName.trim() || settings.name || "My Football Club";
             const effectiveTeam = teamName.trim() || "First Team";
@@ -1964,9 +2105,24 @@ function OnboardingFlowInner() {
                     ? customRoleLabel.trim()
                     : selectedRole || "First-team manager";
 
-            if (typeof window !== "undefined" && clubId) {
+            if (typeof window !== "undefined") {
                 try {
-                    localStorage.setItem(`clubflow_default_formation_${clubId}`, preferredFormation);
+                    if (clubId) {
+                        localStorage.setItem(`clubflow_default_formation_${clubId}`, preferredFormation);
+                    }
+                    sessionStorage.setItem(
+                        "clubflow_dugout_walkout_toast",
+                        JSON.stringify({
+                            clubName: effectiveClubName,
+                            teamName: effectiveTeam,
+                            role: effectiveRole,
+                            primaryColor: accentHex,
+                            homeColor: homeKitShirt,
+                            awayColor: awayKitShirt,
+                            logo: logoPreview,
+                            ts: Date.now(),
+                        })
+                    );
                 } catch {}
             }
 
@@ -1976,6 +2132,10 @@ function OnboardingFlowInner() {
                 primaryColor,
                 homeKitShirt,
                 homeKitSocks: homeKitShirt,
+                awayKitShirt,
+                awayKitSocks: awayKitShirt,
+                gkKitColor,
+                clubMode,
                 location: location.trim() || null,
                 homeGround: settings.homeGround || location.trim() || null,
                 defaultCompetition: competition.trim() || settings.defaultCompetition || "League",
@@ -2015,10 +2175,17 @@ function OnboardingFlowInner() {
                 },
             });
 
-            router.push(isRerun ? "/dashboard" : "/dashboard?welcome=1");
+            // Give the tunnel confetti burst ~850ms of hang-time before sliding open the dashboard
+            const elapsedWalkout = Date.now() - walkoutStartedAt;
+            if (elapsedWalkout < 850) {
+                await new Promise((resolve) => setTimeout(resolve, 850 - elapsedWalkout));
+            }
+
+            router.push(isRerun ? "/dashboard?walkout=1" : "/dashboard?welcome=1&walkout=1");
         } catch (err: any) {
             setStepError(err?.message || "Could not complete club setup. Please try again.");
             setIsSaving(false);
+            setIsWalkingOut(false);
         }
     };
 
@@ -2228,8 +2395,8 @@ function OnboardingFlowInner() {
                             </div>
                         ) : (
                             <div
-                                className="h-10 w-10 rounded-xl flex items-center justify-center font-black text-xs text-white shrink-0 border border-white/15 shadow-xs"
-                                style={{ backgroundColor: accentHex }}
+                                className="h-10 w-10 rounded-xl flex items-center justify-center font-black text-xs shrink-0 border border-white/15 shadow-xs"
+                                style={accentFillStyle}
                             >
                                 {getClubInitials(displayClubName)}
                             </div>
@@ -2304,10 +2471,10 @@ function OnboardingFlowInner() {
                                             isCompleted
                                                 ? "bg-emerald-500 text-zinc-950"
                                                 : isCurrent
-                                                  ? "text-white"
+                                                  ? ""
                                                   : "bg-white/10 text-zinc-400"
                                         }`}
-                                        style={isCurrent ? { backgroundColor: accentHex } : undefined}
+                                        style={isCurrent ? accentFillStyle : undefined}
                                     >
                                         {isCompleted ? <Check className="h-2.5 w-2.5" /> : idx + 1}
                                     </span>
@@ -2351,7 +2518,7 @@ function OnboardingFlowInner() {
                         <div>
                             <span
                                 className="inline-block text-[11px] font-extrabold uppercase tracking-wider mb-1.5"
-                                style={{ color: accentHex }}
+                                style={{ color: accentTextHex }}
                             >
                                 Club Identity &amp; Colours
                             </span>
@@ -2628,7 +2795,7 @@ function OnboardingFlowInner() {
                                                 Adult / Open-Age Football
                                             </span>
                                             {clubMode === "adult" && (
-                                                <Check className="h-4 w-4" style={{ color: accentHex }} />
+                                                <Check className="h-4 w-4" style={{ color: accentTextHex }} />
                                             )}
                                         </div>
                                         <p className="text-[11px] text-zinc-500 mt-0.5">
@@ -2655,7 +2822,7 @@ function OnboardingFlowInner() {
                                                 Youth / Academy Football
                                             </span>
                                             {clubMode === "youth" && (
-                                                <Check className="h-4 w-4" style={{ color: accentHex }} />
+                                                <Check className="h-4 w-4" style={{ color: accentTextHex }} />
                                             )}
                                         </div>
                                         <p className="text-[11px] text-zinc-500 mt-0.5">
@@ -2751,7 +2918,7 @@ function OnboardingFlowInner() {
                                 <div className="flex items-center justify-between gap-2 flex-wrap">
                                     <div>
                                         <p className="text-xs font-extrabold text-zinc-900 flex items-center gap-1.5">
-                                            <Sparkles className="h-3.5 w-3.5" style={{ color: accentHex }} />
+                                            <Sparkles className="h-3.5 w-3.5" style={{ color: accentTextHex }} />
                                             Zero-Admin League &amp; Fixture Auto-Import (Optional)
                                         </p>
                                         <p className="text-[11px] text-zinc-500 mt-0.5">
@@ -2781,7 +2948,7 @@ function OnboardingFlowInner() {
                                             </>
                                         ) : (
                                             <>
-                                                <Trophy className="h-3.5 w-3.5 mr-1.5" style={{ color: accentHex }} />
+                                                <Trophy className="h-3.5 w-3.5 mr-1.5" style={{ color: accentTextHex }} />
                                                 Auto-Import League
                                             </>
                                         )}
@@ -2825,8 +2992,8 @@ function OnboardingFlowInner() {
                             <Button
                                 type="submit"
                                 disabled={isSaving}
-                                className="h-12 px-7 rounded-xl text-white font-bold text-sm shadow-sm cursor-pointer"
-                                style={{ backgroundColor: accentHex }}
+                                className="h-12 px-7 rounded-xl font-bold text-sm shadow-sm cursor-pointer"
+                                style={accentFillStyle}
                             >
                                 {isSaving ? (
                                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -2852,7 +3019,7 @@ function OnboardingFlowInner() {
                         <div>
                             <span
                                 className="inline-block text-[11px] font-extrabold uppercase tracking-wider mb-1.5"
-                                style={{ color: accentHex }}
+                                style={{ color: accentTextHex }}
                             >
                                 Personalisation
                             </span>
@@ -2896,7 +3063,7 @@ function OnboardingFlowInner() {
                                             className={`h-6 w-6 rounded-full border flex items-center justify-center shrink-0 mt-0.5 transition-colors ${
                                                 isSelected ? "border-transparent text-white" : "border-zinc-300 bg-zinc-50"
                                             }`}
-                                            style={isSelected ? { backgroundColor: accentHex } : undefined}
+                                            style={isSelected ? accentFillStyle : undefined}
                                         >
                                             {isSelected && <Check className="h-3.5 w-3.5" />}
                                         </div>
@@ -2935,8 +3102,8 @@ function OnboardingFlowInner() {
                                 type="button"
                                 onClick={handleSaveRole}
                                 disabled={isSaving}
-                                className="h-12 px-7 rounded-xl text-white font-bold text-sm shadow-sm cursor-pointer"
-                                style={{ backgroundColor: accentHex }}
+                                className="h-12 px-7 rounded-xl font-bold text-sm shadow-sm cursor-pointer"
+                                style={accentFillStyle}
                             >
                                 {isSaving ? (
                                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -2963,7 +3130,7 @@ function OnboardingFlowInner() {
                             <div className="flex items-center justify-between gap-2 mb-1.5">
                                 <span
                                     className="text-[11px] font-extrabold uppercase tracking-wider"
-                                    style={{ color: accentHex }}
+                                    style={{ color: accentTextHex }}
                                 >
                                     Squad &amp; Tactics Board • Optional
                                 </span>
@@ -2984,8 +3151,12 @@ function OnboardingFlowInner() {
                             <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div className="flex items-center gap-2.5">
                                     <div
-                                        className="h-9 w-9 rounded-xl flex items-center justify-center text-white font-black text-sm shrink-0"
-                                        style={{ backgroundColor: existingPlayers.length > 0 ? "#10b981" : accentHex }}
+                                        className="h-9 w-9 rounded-xl flex items-center justify-center font-black text-sm shrink-0"
+                                        style={
+                                            existingPlayers.length > 0
+                                                ? { backgroundColor: "#10b981", color: "#ffffff" }
+                                                : accentFillStyle
+                                        }
                                     >
                                         {isLoadingPlayers ? (
                                             <Loader2 className="h-4 w-4 animate-spin" />
@@ -3173,7 +3344,7 @@ function OnboardingFlowInner() {
                                                             ? "text-white border-transparent shadow-2xs"
                                                             : "bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100"
                                                     }`}
-                                                    style={active ? { backgroundColor: accentHex } : undefined}
+                                                    style={active ? accentFillStyle : undefined}
                                                 >
                                                     {pos.label}
                                                 </button>
@@ -3231,8 +3402,8 @@ function OnboardingFlowInner() {
                                             size="sm"
                                             disabled={isBulkImporting}
                                             onClick={() => handleImportBulkDrafts("paste")}
-                                            className="h-9 px-4 rounded-lg text-white font-bold text-xs cursor-pointer"
-                                            style={{ backgroundColor: accentHex }}
+                                            className="h-9 px-4 rounded-lg font-bold text-xs cursor-pointer"
+                                            style={accentFillStyle}
                                         >
                                             {isBulkImporting ? (
                                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -3446,8 +3617,8 @@ function OnboardingFlowInner() {
                                     type="button"
                                     disabled={isSaving}
                                     onClick={() => handleContinueFromSquad(false)}
-                                    className="h-12 px-7 rounded-xl text-white font-bold text-sm shadow-sm cursor-pointer"
-                                    style={{ backgroundColor: accentHex }}
+                                    className="h-12 px-7 rounded-xl font-bold text-sm shadow-sm cursor-pointer"
+                                    style={accentFillStyle}
                                 >
                                     {isSaving ? (
                                         <Loader2 className="h-4 w-4 animate-spin" />
@@ -3474,7 +3645,7 @@ function OnboardingFlowInner() {
                         <div>
                             <span
                                 className="inline-block text-[11px] font-extrabold uppercase tracking-wider mb-1.5"
-                                style={{ color: accentHex }}
+                                style={{ color: accentTextHex }}
                             >
                                 Weekly Rhythm • Optional
                             </span>
@@ -3540,7 +3711,7 @@ function OnboardingFlowInner() {
                                                             ? "text-white border-transparent"
                                                             : "bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100"
                                                     }`}
-                                                    style={active ? { backgroundColor: accentHex } : undefined}
+                                                    style={active ? accentFillStyle : undefined}
                                                 >
                                                     {t}
                                                 </button>
@@ -3608,7 +3779,7 @@ function OnboardingFlowInner() {
                                                 <div className="flex items-center justify-between">
                                                     <span className="text-sm font-bold text-zinc-900">{opt.label}</span>
                                                     {active && (
-                                                        <Check className="h-4 w-4" style={{ color: accentHex }} />
+                                                        <Check className="h-4 w-4" style={{ color: accentTextHex }} />
                                                     )}
                                                 </div>
                                                 <p className="text-[11px] text-zinc-500 mt-0.5">{opt.sub}</p>
@@ -3742,8 +3913,8 @@ function OnboardingFlowInner() {
                                     type="button"
                                     disabled={isSaving}
                                     onClick={() => handleSaveFootballWeek(false)}
-                                    className="h-12 px-7 rounded-xl text-white font-bold text-sm shadow-sm cursor-pointer"
-                                    style={{ backgroundColor: accentHex }}
+                                    className="h-12 px-7 rounded-xl font-bold text-sm shadow-sm cursor-pointer"
+                                    style={accentFillStyle}
                                 >
                                     {isSaving ? (
                                         <Loader2 className="h-4 w-4 animate-spin" />
@@ -3771,7 +3942,7 @@ function OnboardingFlowInner() {
                             <div className="flex items-center justify-between gap-2 flex-wrap mb-1.5">
                                 <span
                                     className="inline-block text-[11px] font-extrabold uppercase tracking-wider"
-                                    style={{ color: accentHex }}
+                                    style={{ color: accentTextHex }}
                                 >
                                     Focus Areas • Select Any
                                 </span>
@@ -3810,7 +3981,7 @@ function OnboardingFlowInner() {
                                                 className={`h-9 w-9 rounded-xl flex items-center justify-center shrink-0 ${
                                                     isSelected ? "text-white" : "bg-zinc-100 text-zinc-700"
                                                 }`}
-                                                style={isSelected ? { backgroundColor: accentHex } : undefined}
+                                                style={isSelected ? accentFillStyle : undefined}
                                             >
                                                 <Icon className="h-4 w-4" />
                                             </div>
@@ -3867,8 +4038,8 @@ function OnboardingFlowInner() {
                                     type="button"
                                     disabled={isSaving}
                                     onClick={() => handleSavePriorities(false)}
-                                    className="h-12 px-7 rounded-xl text-white font-bold text-sm shadow-sm cursor-pointer"
-                                    style={{ backgroundColor: accentHex }}
+                                    className="h-12 px-7 rounded-xl font-bold text-sm shadow-sm cursor-pointer"
+                                    style={accentFillStyle}
                                 >
                                     {isSaving ? (
                                         <Loader2 className="h-4 w-4 animate-spin" />
@@ -3884,309 +4055,550 @@ function OnboardingFlowInner() {
                 )}
 
                 {/* ========================================================= */}
-                {/* STEP 7 — YOUR CLUB IS TAKING SHAPE (Visual Blueprint)     */}
+                {/* STEP 7 — TUNNEL WALKOUT & 9:16 MATCHDAY REVEAL FINALE     */}
                 {/* ========================================================= */}
-                {step === 7 && (
-                    <div className="space-y-6">
-                        <div>
-                            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-extrabold uppercase tracking-wider mb-2">
-                                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                                Built for {displayClubName || "Your Club"}
-                            </div>
-                            <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-zinc-900">
-                                Your ClubFlow workspace is taking shape.
-                            </h1>
-                            <p className="mt-1.5 text-sm text-zinc-600 leading-relaxed">
-                                Your custom tactics board, weekly rhythm and dashboard are ready. Tweak anything below or step straight into your live command centre.
-                            </p>
-                        </div>
+                {step === 7 && (() => {
+                    const activeStoryHex = storyKitMode === "home" ? homeKitShirt : awayKitShirt;
+                    const safeStoryGlowHex = getSafeBrandAccent(activeStoryHex);
+                    const captainPlayer = existingPlayers[0] || null;
+                    const captainDisplayName = captainPlayer
+                        ? `${captainPlayer.squadNumber ? `#${captainPlayer.squadNumber} ` : ""}${captainPlayer.firstName}${
+                              captainPlayer.lastName ? ` ${captainPlayer.lastName}` : ""
+                          }`
+                        : null;
+                    const effectiveGroundLabel =
+                        location.trim() || settings.homeGround || "Home Ground";
+                    const effectiveKoTime =
+                        normalMatchday === "Sunday" ? "10:30" : settings.defaultHomeKickOff || "15:00";
 
-                        {/* Club Identity Milestone Card */}
-                        <div className="bg-white border border-zinc-200 rounded-2xl overflow-hidden shadow-sm">
-                            {/* Branded Club Crest Banner */}
-                            <div
-                                className="relative bg-[#171717] text-white p-5 sm:p-6"
-                                style={{
-                                    backgroundImage: `radial-gradient(ellipse at top right, ${accentHex}38 0%, transparent 62%)`,
-                                }}
-                            >
+                    return (
+                        <div className="space-y-6">
+                            <div>
                                 <div
-                                    className="absolute inset-x-0 top-0 h-1"
-                                    style={{ backgroundColor: accentHex }}
-                                />
-                                <div className="flex items-start justify-between gap-4">
-                                    <div className="flex items-center gap-4 min-w-0">
-                                        {logoPreview ? (
-                                            <div className="h-16 w-16 rounded-2xl bg-white/10 border border-white/15 p-2 flex items-center justify-center shrink-0">
-                                                <img
-                                                    src={logoPreview}
-                                                    alt={displayClubName || "Club badge"}
-                                                    className="h-full w-full object-contain"
+                                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-extrabold uppercase tracking-wider mb-2"
+                                    style={{
+                                        backgroundColor: `${accentHex}18`,
+                                        borderColor: `${accentTextHex}40`,
+                                        color: accentTextHex,
+                                    }}
+                                >
+                                    <Trophy className="h-3.5 w-3.5" />
+                                    Tunnel Walkout • Built for {displayClubName || "Your Club"}
+                                </div>
+                                <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-zinc-900">
+                                    The floodlights are on for {displayClubName || "your club"}.
+                                </h1>
+                                <p className="mt-1.5 text-sm text-zinc-600 leading-relaxed">
+                                    Your custom 9:16 matchday graphics, tactics board and weekly dugout are ready. Preview your first Instagram &amp; WhatsApp story card below — then step out onto the touchline.
+                                </p>
+                            </div>
+
+                            {/* Grand Finale Card: Tunnel Showcase + Live 9:16 Story Preview + Blueprint */}
+                            <div className="bg-white border border-zinc-200 rounded-2xl overflow-hidden shadow-sm">
+                                {/* Branded Club Crest Tunnel Banner */}
+                                <div
+                                    className="relative bg-[#0b0f19] text-white p-5 sm:p-6"
+                                    style={{
+                                        backgroundImage: `radial-gradient(ellipse at top right, ${safeStoryGlowHex}52 0%, transparent 62%), radial-gradient(ellipse at bottom left, ${accentHex}2e 0%, transparent 60%)`,
+                                    }}
+                                >
+                                    <div
+                                        className="absolute inset-x-0 top-0 h-1 transition-colors duration-300"
+                                        style={{ backgroundColor: safeStoryGlowHex }}
+                                    />
+                                    <div className="flex items-start justify-between gap-4">
+                                        <div className="flex items-center gap-4 min-w-0">
+                                            {logoPreview ? (
+                                                <div className="h-16 w-16 rounded-2xl bg-white/10 border border-white/15 p-2 flex items-center justify-center shrink-0 shadow-lg">
+                                                    <img
+                                                        src={logoPreview}
+                                                        alt={displayClubName || "Club badge"}
+                                                        className="h-full w-full object-contain"
+                                                    />
+                                                </div>
+                                            ) : (
+                                                <div
+                                                    className="h-16 w-16 rounded-2xl flex items-center justify-center font-black text-xl shrink-0 border border-white/20 shadow-md"
+                                                    style={accentFillStyle}
+                                                >
+                                                    {getClubInitials(displayClubName)}
+                                                </div>
+                                            )}
+                                            <div className="min-w-0">
+                                                <div className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-widest text-emerald-400 mb-0.5">
+                                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                                                    Matchday Workspace Ready
+                                                </div>
+                                                <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white truncate">
+                                                    {displayClubName || "My Football Club"}
+                                                </h2>
+                                                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-1 text-xs text-zinc-300 font-medium">
+                                                    <span>{teamName.trim() || "First Team"}</span>
+                                                    {competition.trim() && (
+                                                        <>
+                                                            <span className="text-zinc-600">•</span>
+                                                            <span>{competition.trim()}</span>
+                                                        </>
+                                                    )}
+                                                    {location.trim() && (
+                                                        <>
+                                                            <span className="text-zinc-600">•</span>
+                                                            <span className="inline-flex items-center gap-1">
+                                                                <MapPin className="h-3 w-3 text-zinc-400" />
+                                                                {location.trim()}
+                                                            </span>
+                                                        </>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => jumpToEditFromSummary(2)}
+                                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-zinc-200 shrink-0 cursor-pointer transition-colors"
+                                        >
+                                            <Pencil className="h-3 w-3" /> Edit
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {/* Interactive Reveal: Live 9:16 Matchday Story Card + Tactics & Blueprint */}
+                                <div className="p-4 sm:p-6 bg-zinc-50/80 border-b border-zinc-100 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
+                                    {/* Left (5 cols): Live 9:16 Instagram / WhatsApp Story Graphic Preview */}
+                                    <div className="md:col-span-5 flex flex-col items-center">
+                                        {/* Strip Switcher + Confetti Test */}
+                                        <div className="flex items-center justify-center gap-1.5 mb-3">
+                                            <div className="inline-flex items-center p-1 rounded-xl bg-zinc-200/80 border border-zinc-300/60">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setStoryKitMode("home")}
+                                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-all cursor-pointer ${
+                                                        storyKitMode === "home"
+                                                            ? "bg-white text-zinc-900 shadow-xs"
+                                                            : "text-zinc-600 hover:text-zinc-900"
+                                                    }`}
+                                                >
+                                                    <span
+                                                        className="h-2.5 w-2.5 rounded-full border border-black/15"
+                                                        style={{ backgroundColor: homeKitShirt }}
+                                                    />
+                                                    Home Strip
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setStoryKitMode("away")}
+                                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-all cursor-pointer ${
+                                                        storyKitMode === "away"
+                                                            ? "bg-white text-zinc-900 shadow-xs"
+                                                            : "text-zinc-600 hover:text-zinc-900"
+                                                    }`}
+                                                >
+                                                    <span
+                                                        className="h-2.5 w-2.5 rounded-full border border-black/15"
+                                                        style={{ backgroundColor: awayKitShirt }}
+                                                    />
+                                                    Away Strip
+                                                </button>
+                                            </div>
+
+                                            <button
+                                                type="button"
+                                                onClick={() =>
+                                                    fireClubConfettiBurst([
+                                                        homeKitShirt,
+                                                        awayKitShirt,
+                                                        accentHex,
+                                                        gkKitColor,
+                                                        "#fbbf24",
+                                                    ])
+                                                }
+                                                title="Test club confetti"
+                                                className="px-2.5 py-1.5 rounded-xl bg-white border border-zinc-200 hover:border-zinc-300 text-[11px] font-extrabold text-zinc-700 hover:text-zinc-900 shadow-2xs transition-all cursor-pointer"
+                                            >
+                                                🎉 Pop
+                                            </button>
+                                        </div>
+
+                                        {/* 9:16 Phone Story Frame */}
+                                        <div className="relative w-[228px] sm:w-[238px] aspect-[9/16] rounded-[28px] border-[5px] border-zinc-950 bg-[#070b14] text-white shadow-2xl overflow-hidden flex flex-col justify-between p-3.5 select-none">
+                                            {/* Floodlight & Diagonal Kit Sash */}
+                                            <div
+                                                className="absolute inset-0 pointer-events-none transition-all duration-500"
+                                                style={{
+                                                    backgroundImage: `radial-gradient(circle at 50% 18%, ${safeStoryGlowHex}75 0%, transparent 58%), linear-gradient(155deg, ${safeStoryGlowHex}28 0%, transparent 45%, ${accentHex}26 100%)`,
+                                                }}
+                                            />
+                                            <div
+                                                className="absolute -right-12 top-20 w-40 h-8 rotate-[-28deg] opacity-35 pointer-events-none transition-colors duration-300"
+                                                style={{ backgroundColor: activeStoryHex }}
+                                            />
+
+                                            {/* Top Story Chrome */}
+                                            <div className="relative z-10 space-y-2">
+                                                <div className="grid grid-cols-3 gap-1">
+                                                    <div className="h-0.5 rounded-full bg-white" />
+                                                    <div className="h-0.5 rounded-full bg-white/35" />
+                                                    <div className="h-0.5 rounded-full bg-white/35" />
+                                                </div>
+                                                <div className="flex items-center justify-between text-[9px] font-extrabold uppercase tracking-wider text-white/80">
+                                                    <span className="truncate max-w-[130px]">
+                                                        {competition.trim() || "MATCHDAY LIVE"}
+                                                    </span>
+                                                    <span className="px-1.5 py-0.5 rounded bg-white/15 text-[8px] text-white">
+                                                        9:16 STORY
+                                                    </span>
+                                                </div>
+                                            </div>
+
+                                            {/* Center Crest, Club Title & Captain / Squad Spotlight */}
+                                            <div className="relative z-10 flex flex-col items-center text-center my-auto py-2 space-y-2.5">
+                                                {logoPreview ? (
+                                                    <div className="h-16 w-16 rounded-2xl bg-white/10 backdrop-blur-xs border border-white/20 p-2 flex items-center justify-center shadow-lg">
+                                                        <img
+                                                            src={logoPreview}
+                                                            alt={displayClubName || "Club crest"}
+                                                            className="h-full w-full object-contain drop-shadow"
+                                                        />
+                                                    </div>
+                                                ) : (
+                                                    <div
+                                                        className="h-16 w-16 rounded-2xl flex items-center justify-center font-black text-xl border-2 border-white/30 shadow-lg transition-colors duration-300"
+                                                        style={{
+                                                            backgroundColor: getAccessibleClubPalette(activeStoryHex).buttonBgHex,
+                                                            color: getAccessibleClubPalette(activeStoryHex).buttonTextHex,
+                                                        }}
+                                                    >
+                                                        {getClubInitials(displayClubName)}
+                                                    </div>
+                                                )}
+
+                                                <div className="space-y-0.5 px-1">
+                                                    <p className="text-[9px] font-extrabold uppercase tracking-[0.2em] text-amber-300">
+                                                        IT&apos;S MATCHDAY
+                                                    </p>
+                                                    <h3 className="text-base font-black uppercase tracking-tight leading-tight text-white line-clamp-2">
+                                                        {displayClubName || "YOUR FOOTBALL CLUB"}
+                                                    </h3>
+                                                    <p className="text-[10px] font-bold text-zinc-300">
+                                                        {teamName.trim() || "First Team"} • {preferredFormation}
+                                                    </p>
+                                                </div>
+
+                                                {/* Captain / Starting XI Card */}
+                                                <div className="w-full rounded-xl bg-black/45 backdrop-blur-xs border border-white/15 p-2.5 text-left space-y-1.5">
+                                                    {captainDisplayName ? (
+                                                        <>
+                                                            <div className="flex items-center justify-between gap-1">
+                                                                <span className="text-[8px] font-extrabold uppercase tracking-wider text-amber-300">
+                                                                    ★ Featured Skipper
+                                                                </span>
+                                                                <span className="text-[8px] font-bold px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200 border border-amber-300/30">
+                                                                    CAPT (C)
+                                                                </span>
+                                                            </div>
+                                                            <p className="text-xs font-black text-white truncate">
+                                                                {captainDisplayName}
+                                                            </p>
+                                                            {existingPlayers.length > 1 && (
+                                                                <div className="pt-1 border-t border-white/10 grid grid-cols-2 gap-1">
+                                                                    {existingPlayers.slice(1, 5).map((pl) => (
+                                                                        <span
+                                                                            key={pl.id}
+                                                                            className="text-[9px] font-semibold text-zinc-300 truncate"
+                                                                        >
+                                                                            {pl.squadNumber ? `${pl.squadNumber}. ` : ""}
+                                                                            {pl.lastName || pl.firstName}
+                                                                        </span>
+                                                                    ))}
+                                                                </div>
+                                                            )}
+                                                        </>
+                                                    ) : (
+                                                        <div className="text-center py-1 space-y-0.5">
+                                                            <p className="text-[10px] font-extrabold text-white">
+                                                                {preferredFormation} Starting XI Graphic
+                                                            </p>
+                                                            <p className="text-[9px] text-zinc-300 leading-snug">
+                                                                Your starters, subs &amp; captain badge export in 1 tap
+                                                            </p>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            </div>
+
+                                            {/* Bottom Matchday Venue & Kit Strip Bar */}
+                                            <div className="relative z-10 rounded-xl bg-white/10 backdrop-blur-xs border border-white/15 px-2.5 py-2 space-y-1">
+                                                <div className="flex items-center justify-between text-[9px] font-extrabold text-white">
+                                                    <span>
+                                                        {normalMatchday || "Saturday"} • {effectiveKoTime} KO
+                                                    </span>
+                                                    <span className="inline-flex items-center gap-1">
+                                                        <span
+                                                            className="h-2 w-2 rounded-full border border-white/40"
+                                                            style={{ backgroundColor: homeKitShirt }}
+                                                            title="Home kit"
+                                                        />
+                                                        <span
+                                                            className="h-2 w-2 rounded-full border border-white/40"
+                                                            style={{ backgroundColor: awayKitShirt }}
+                                                            title="Away kit"
+                                                        />
+                                                        <span
+                                                            className="h-2 w-2 rounded-full border border-white/40"
+                                                            style={{ backgroundColor: gkKitColor }}
+                                                            title="GK kit"
+                                                        />
+                                                    </span>
+                                                </div>
+                                                <div className="flex items-center justify-between text-[8px] text-zinc-300 font-medium">
+                                                    <span className="truncate max-w-[135px]">
+                                                        📍 {effectiveGroundLabel}
+                                                    </span>
+                                                    <span className="font-bold text-white/70">ClubFlow</span>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <p className="mt-2.5 text-[11px] font-semibold text-zinc-500 text-center">
+                                            Live preview of your 1-tap Instagram &amp; WhatsApp Story export
+                                        </p>
+                                    </div>
+
+                                    {/* Right (7 cols): Tactics Pitch + Workspace Setup Blueprint */}
+                                    <div className="md:col-span-7 space-y-4">
+                                        <div className="space-y-1.5">
+                                            <div className="flex items-center justify-between text-xs font-bold text-zinc-700">
+                                                <span>
+                                                    {preferredFormation} Tactics Board ({storyKitMode === "home" ? "Home" : "Away"} Kit)
+                                                </span>
+                                                <span className="text-zinc-400">{existingPlayers.length} in squad</span>
+                                            </div>
+                                            <LiveTacticsPitchPreview
+                                                players={existingPlayers}
+                                                formation={preferredFormation}
+                                                shirtHex={activeStoryHex}
+                                                compact
+                                            />
+                                        </div>
+
+                                        <div className="bg-white border border-zinc-200/90 rounded-xl p-4 space-y-2.5">
+                                            <div className="flex items-center justify-between">
+                                                <span className="text-xs font-extrabold text-zinc-900">
+                                                    Dugout Readiness Blueprint
+                                                </span>
+                                                <span className="text-[11px] font-extrabold text-emerald-600">
+                                                    {workspaceReadinessItems.filter((i) => i.done).length}/
+                                                    {workspaceReadinessItems.length} Configured
+                                                </span>
+                                            </div>
+                                            <div className="h-2 w-full rounded-full bg-zinc-100 overflow-hidden">
+                                                <div
+                                                    className="h-full rounded-full bg-emerald-500 transition-all"
+                                                    style={{
+                                                        width: `${Math.round(
+                                                            (workspaceReadinessItems.filter((i) => i.done).length /
+                                                                workspaceReadinessItems.length) *
+                                                                100
+                                                        )}%`,
+                                                    }}
                                                 />
                                             </div>
-                                        ) : (
-                                            <div
-                                                className="h-16 w-16 rounded-2xl flex items-center justify-center font-black text-xl text-white shrink-0 border border-white/20 shadow-md"
-                                                style={{ backgroundColor: accentHex }}
-                                            >
-                                                {getClubInitials(displayClubName)}
-                                            </div>
-                                        )}
-                                        <div className="min-w-0">
-                                            <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white truncate">
-                                                {displayClubName || "My Football Club"}
-                                            </h2>
-                                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-1 text-xs text-zinc-300 font-medium">
-                                                <span>{teamName.trim() || "First Team"}</span>
-                                                {competition.trim() && (
-                                                    <>
-                                                        <span className="text-zinc-600">•</span>
-                                                        <span>{competition.trim()}</span>
-                                                    </>
-                                                )}
-                                                {location.trim() && (
-                                                    <>
-                                                        <span className="text-zinc-600">•</span>
-                                                        <span className="inline-flex items-center gap-1">
-                                                            <MapPin className="h-3 w-3 text-zinc-400" />
-                                                            {location.trim()}
+                                            <div className="space-y-1.5 pt-1">
+                                                {workspaceReadinessItems.map((item) => (
+                                                    <div
+                                                        key={item.label}
+                                                        className="flex items-center justify-between text-xs"
+                                                    >
+                                                        <span className="text-zinc-600 font-medium">{item.label}</span>
+                                                        <span
+                                                            className={`font-bold ${
+                                                                item.done ? "text-emerald-600" : "text-zinc-400"
+                                                            }`}
+                                                        >
+                                                            {item.done ? "Ready ✓" : "Add later"}
                                                         </span>
-                                                    </>
-                                                )}
+                                                    </div>
+                                                ))}
                                             </div>
                                         </div>
                                     </div>
-
-                                    <button
-                                        type="button"
-                                        onClick={() => jumpToEditFromSummary(2)}
-                                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-zinc-200 shrink-0 cursor-pointer transition-colors"
-                                    >
-                                        <Pencil className="h-3 w-3" /> Edit
-                                    </button>
-                                </div>
-                            </div>
-
-                            {/* Visual Snapshot: Mini Tactics Board + Workspace Readiness Bars */}
-                            <div className="p-4 sm:p-6 bg-zinc-50/70 border-b border-zinc-100 grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
-                                <div className="space-y-1.5">
-                                    <div className="flex items-center justify-between text-xs font-bold text-zinc-700">
-                                        <span>{preferredFormation} Tactics Preview</span>
-                                        <span className="text-zinc-400">{existingPlayers.length} in squad</span>
-                                    </div>
-                                    <LiveTacticsPitchPreview
-                                        players={existingPlayers}
-                                        formation={preferredFormation}
-                                        shirtHex={homeKitShirt}
-                                        compact
-                                    />
                                 </div>
 
-                                <div className="bg-white border border-zinc-200/90 rounded-xl p-4 space-y-2.5">
-                                    <div className="flex items-center justify-between">
-                                        <span className="text-xs font-extrabold text-zinc-900">
-                                            Workspace Setup Blueprint
-                                        </span>
-                                        <span className="text-[11px] font-extrabold text-emerald-600">
-                                            {workspaceReadinessItems.filter((i) => i.done).length}/
-                                            {workspaceReadinessItems.length} Configured
-                                        </span>
-                                    </div>
-                                    <div className="h-2 w-full rounded-full bg-zinc-100 overflow-hidden">
-                                        <div
-                                            className="h-full rounded-full bg-emerald-500 transition-all"
-                                            style={{
-                                                width: `${Math.round(
-                                                    (workspaceReadinessItems.filter((i) => i.done).length /
-                                                        workspaceReadinessItems.length) *
-                                                        100
-                                                )}%`,
-                                            }}
-                                        />
-                                    </div>
-                                    <div className="space-y-1.5 pt-1">
-                                        {workspaceReadinessItems.map((item) => (
-                                            <div
-                                                key={item.label}
-                                                className="flex items-center justify-between text-xs"
-                                            >
-                                                <span className="text-zinc-600 font-medium">{item.label}</span>
-                                                <span
-                                                    className={`font-bold ${
-                                                        item.done ? "text-emerald-600" : "text-zinc-400"
-                                                    }`}
-                                                >
-                                                    {item.done ? "Ready ✓" : "Add later"}
-                                                </span>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </div>
-                            </div>
-
-                            {/* Milestone Rows */}
-                            <div className="divide-y divide-zinc-100">
-                                {/* Role */}
-                                <div className="p-4 sm:px-6 flex items-center justify-between gap-4">
-                                    <div>
-                                        <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                                            Your Role
-                                        </p>
-                                        <p className="text-sm font-bold text-zinc-900 mt-0.5">
-                                            {selectedRole === "Other" && customRoleLabel.trim()
-                                                ? customRoleLabel.trim()
-                                                : selectedRole}
-                                        </p>
-                                    </div>
-                                    <button
-                                        type="button"
-                                        onClick={() => jumpToEditFromSummary(3)}
-                                        className="text-xs font-bold text-zinc-500 hover:text-zinc-900 px-2.5 py-1.5 rounded-lg hover:bg-zinc-100 cursor-pointer"
-                                    >
-                                        Edit
-                                    </button>
-                                </div>
-
-                                {/* Squad */}
-                                <div className="p-4 sm:px-6 flex items-center justify-between gap-4">
-                                    <div>
-                                        <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                                            Squad &amp; Shape ({preferredFormation})
-                                        </p>
-                                        <p className="text-sm font-bold text-zinc-900 mt-0.5">
-                                            {existingPlayers.length > 0
-                                                ? `${existingPlayers.length} ${
-                                                      existingPlayers.length === 1 ? "player" : "players"
-                                                  } added to ${teamName.trim() || "First Team"}`
-                                                : "No players added yet — ready whenever you are"}
-                                        </p>
-                                        {existingPlayers.length > 0 && (
-                                            <p className="text-xs text-zinc-500 mt-0.5">
-                                                {positionalCounts.GK} GK • {positionalCounts.DEF} DEF •{" "}
-                                                {positionalCounts.MID} MID • {positionalCounts.FWD} FWD
+                                {/* Milestone Quick-Edit Rows */}
+                                <div className="divide-y divide-zinc-100">
+                                    {/* Role */}
+                                    <div className="p-4 sm:px-6 flex items-center justify-between gap-4">
+                                        <div>
+                                            <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                                                Your Role
                                             </p>
-                                        )}
-                                    </div>
-                                    <button
-                                        type="button"
-                                        onClick={() => jumpToEditFromSummary(4)}
-                                        className="text-xs font-bold text-zinc-500 hover:text-zinc-900 px-2.5 py-1.5 rounded-lg hover:bg-zinc-100 shrink-0 cursor-pointer"
-                                    >
-                                        {existingPlayers.length > 0 ? "Edit squad" : "Add players"}
-                                    </button>
-                                </div>
-
-                                {/* Training & Matchweek Preference */}
-                                <div className="p-4 sm:px-6 flex items-center justify-between gap-4">
-                                    <div>
-                                        <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                                            Football Week Preference
-                                        </p>
-                                        <p className="text-sm font-bold text-zinc-900 mt-0.5">
-                                            {normalTrainingDay || normalMatchday
-                                                ? [
-                                                      normalTrainingDay
-                                                          ? `Training: ${normalTrainingDay}${
-                                                                normalTrainingDay !== "Flexible" && normalTrainingTime
-                                                                    ? ` at ${normalTrainingTime}`
-                                                                    : ""
-                                                            }`
-                                                          : null,
-                                                      normalMatchday ? `Matchday: ${normalMatchday}` : null,
-                                                  ]
-                                                      .filter(Boolean)
-                                                      .join(" • ")
-                                                : "Flexible weekly schedule"}
-                                        </p>
-                                    </div>
-                                    <button
-                                        type="button"
-                                        onClick={() => jumpToEditFromSummary(5)}
-                                        className="text-xs font-bold text-zinc-500 hover:text-zinc-900 px-2.5 py-1.5 rounded-lg hover:bg-zinc-100 shrink-0 cursor-pointer"
-                                    >
-                                        Edit
-                                    </button>
-                                </div>
-
-                                {/* Priorities */}
-                                <div className="p-4 sm:px-6 flex items-start justify-between gap-4">
-                                    <div className="space-y-2">
-                                        <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                                            Your Focus Areas
-                                        </p>
-                                        {selectedPriorities.length > 0 ? (
-                                            <div className="flex flex-wrap gap-1.5">
-                                                {selectedPriorities.map((pid) => {
-                                                    const found = ONBOARDING_PRIORITIES.find((p) => p.id === pid);
-                                                    if (!found) return null;
-                                                    return (
-                                                        <Badge
-                                                            key={pid}
-                                                            variant="secondary"
-                                                            className="bg-zinc-100 text-zinc-800 border-zinc-200 font-semibold text-xs"
-                                                        >
-                                                            {found.label}
-                                                        </Badge>
-                                                    );
-                                                })}
-                                            </div>
-                                        ) : (
-                                            <p className="text-sm font-medium text-zinc-500">
-                                                General team &amp; matchday management
+                                            <p className="text-sm font-bold text-zinc-900 mt-0.5">
+                                                {selectedRole === "Other" && customRoleLabel.trim()
+                                                    ? customRoleLabel.trim()
+                                                    : selectedRole}
                                             </p>
-                                        )}
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => jumpToEditFromSummary(3)}
+                                            className="text-xs font-bold text-zinc-500 hover:text-zinc-900 px-2.5 py-1.5 rounded-lg hover:bg-zinc-100 cursor-pointer"
+                                        >
+                                            Edit
+                                        </button>
                                     </div>
-                                    <button
-                                        type="button"
-                                        onClick={() => jumpToEditFromSummary(6)}
-                                        className="text-xs font-bold text-zinc-500 hover:text-zinc-900 px-2.5 py-1.5 rounded-lg hover:bg-zinc-100 shrink-0 cursor-pointer"
-                                    >
-                                        Edit
-                                    </button>
+
+                                    {/* Squad */}
+                                    <div className="p-4 sm:px-6 flex items-center justify-between gap-4">
+                                        <div>
+                                            <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                                                Squad &amp; Shape ({preferredFormation})
+                                            </p>
+                                            <p className="text-sm font-bold text-zinc-900 mt-0.5">
+                                                {existingPlayers.length > 0
+                                                    ? `${existingPlayers.length} ${
+                                                          existingPlayers.length === 1 ? "player" : "players"
+                                                      } added to ${teamName.trim() || "First Team"}`
+                                                    : "No players added yet — ready whenever you are"}
+                                            </p>
+                                            {existingPlayers.length > 0 && (
+                                                <p className="text-xs text-zinc-500 mt-0.5">
+                                                    {positionalCounts.GK} GK • {positionalCounts.DEF} DEF •{" "}
+                                                    {positionalCounts.MID} MID • {positionalCounts.FWD} FWD
+                                                </p>
+                                            )}
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => jumpToEditFromSummary(4)}
+                                            className="text-xs font-bold text-zinc-500 hover:text-zinc-900 px-2.5 py-1.5 rounded-lg hover:bg-zinc-100 shrink-0 cursor-pointer"
+                                        >
+                                            {existingPlayers.length > 0 ? "Edit squad" : "Add players"}
+                                        </button>
+                                    </div>
+
+                                    {/* Training & Matchweek Preference */}
+                                    <div className="p-4 sm:px-6 flex items-center justify-between gap-4">
+                                        <div>
+                                            <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                                                Football Week Preference
+                                            </p>
+                                            <p className="text-sm font-bold text-zinc-900 mt-0.5">
+                                                {normalTrainingDay || normalMatchday
+                                                    ? [
+                                                          normalTrainingDay
+                                                              ? `Training: ${normalTrainingDay}${
+                                                                    normalTrainingDay !== "Flexible" && normalTrainingTime
+                                                                        ? ` at ${normalTrainingTime}`
+                                                                        : ""
+                                                                }`
+                                                              : null,
+                                                          normalMatchday ? `Matchday: ${normalMatchday}` : null,
+                                                      ]
+                                                          .filter(Boolean)
+                                                          .join(" • ")
+                                                    : "Flexible weekly schedule"}
+                                            </p>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => jumpToEditFromSummary(5)}
+                                            className="text-xs font-bold text-zinc-500 hover:text-zinc-900 px-2.5 py-1.5 rounded-lg hover:bg-zinc-100 shrink-0 cursor-pointer"
+                                        >
+                                            Edit
+                                        </button>
+                                    </div>
+
+                                    {/* Priorities */}
+                                    <div className="p-4 sm:px-6 flex items-start justify-between gap-4">
+                                        <div className="space-y-2">
+                                            <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                                                Your Focus Areas
+                                            </p>
+                                            {selectedPriorities.length > 0 ? (
+                                                <div className="flex flex-wrap gap-1.5">
+                                                    {selectedPriorities.map((pid) => {
+                                                        const found = ONBOARDING_PRIORITIES.find((p) => p.id === pid);
+                                                        if (!found) return null;
+                                                        return (
+                                                            <Badge
+                                                                key={pid}
+                                                                variant="secondary"
+                                                                className="bg-zinc-100 text-zinc-800 border-zinc-200 font-semibold text-xs"
+                                                            >
+                                                                {found.label}
+                                                            </Badge>
+                                                        );
+                                                    })}
+                                                </div>
+                                            ) : (
+                                                <p className="text-sm font-medium text-zinc-500">
+                                                    General team &amp; matchday management
+                                                </p>
+                                            )}
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => jumpToEditFromSummary(6)}
+                                            className="text-xs font-bold text-zinc-500 hover:text-zinc-900 px-2.5 py-1.5 rounded-lg hover:bg-zinc-100 shrink-0 cursor-pointer"
+                                        >
+                                            Edit
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {/* Next Recommended Step Callout */}
+                                <div className="bg-zinc-50 border-t border-zinc-200/80 px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3">
+                                    <div className="flex items-center gap-2.5 text-xs text-zinc-700">
+                                        <Sparkles className="h-4 w-4 shrink-0" style={{ color: accentTextHex }} />
+                                        <span>
+                                            First action waiting in your dugout:{" "}
+                                            <strong className="text-zinc-900">{recommendedNextActionLabel}</strong>
+                                        </span>
+                                    </div>
                                 </div>
                             </div>
 
-                            {/* Next Recommended Step Callout */}
-                            <div className="bg-zinc-50 border-t border-zinc-200/80 px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3">
-                                <div className="flex items-center gap-2.5 text-xs text-zinc-700">
-                                    <Sparkles className="h-4 w-4 shrink-0" style={{ color: accentHex }} />
-                                    <span>
-                                        First recommended action on your dashboard:{" "}
-                                        <strong className="text-zinc-900">{recommendedNextActionLabel}</strong>
-                                    </span>
-                                </div>
+                            <div className="flex items-center justify-between gap-3 pt-2">
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    disabled={isSaving}
+                                    onClick={() => setStep(6)}
+                                    className="h-12 px-4 rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 font-semibold"
+                                >
+                                    <ArrowLeft className="h-4 w-4 mr-1.5" />
+                                    Back
+                                </Button>
+
+                                <Button
+                                    type="button"
+                                    disabled={isSaving}
+                                    onClick={handleFinishOnboarding}
+                                    className="h-13 px-8 rounded-xl font-extrabold text-sm sm:text-base shadow-lg transition-transform active:scale-[0.99] cursor-pointer"
+                                    style={{
+                                        backgroundColor: accentHex,
+                                        color: accentFgHex,
+                                        boxShadow: clubPalette.useDarkForeground
+                                            ? `inset 0 0 0 1px rgba(15, 23, 42, 0.18), 0 10px 26px -6px ${accentHex}75`
+                                            : `0 10px 26px -6px ${accentHex}75`,
+                                    }}
+                                >
+                                    {isSaving ? (
+                                        <span className="inline-flex items-center gap-2">
+                                            <Loader2 className="h-5 w-5 animate-spin" />
+                                            {isWalkingOut ? "Whistle blown — entering dugout..." : "Saving..."}
+                                        </span>
+                                    ) : (
+                                        <>
+                                            Enter Your Dugout <ArrowRight className="ml-2 h-5 w-5" />
+                                        </>
+                                    )}
+                                </Button>
                             </div>
                         </div>
-
-                        <div className="flex items-center justify-between gap-3 pt-2">
-                            <Button
-                                type="button"
-                                variant="ghost"
-                                onClick={() => setStep(6)}
-                                className="h-12 px-4 rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 font-semibold"
-                            >
-                                <ArrowLeft className="h-4 w-4 mr-1.5" />
-                                Back
-                            </Button>
-
-                            <Button
-                                type="button"
-                                disabled={isSaving}
-                                onClick={handleFinishOnboarding}
-                                className="h-13 px-8 rounded-xl text-white font-extrabold text-sm sm:text-base shadow-md cursor-pointer"
-                                style={{ backgroundColor: accentHex }}
-                            >
-                                {isSaving ? (
-                                    <Loader2 className="h-5 w-5 animate-spin" />
-                                ) : (
-                                    <>
-                                        Open your ClubFlow dashboard <ArrowRight className="ml-2 h-5 w-5" />
-                                    </>
-                                )}
-                            </Button>
-                        </div>
-                    </div>
-                )}
+                    );
+                })()}
             </main>
         </div>
     );

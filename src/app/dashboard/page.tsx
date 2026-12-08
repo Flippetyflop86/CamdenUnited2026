@@ -39,7 +39,7 @@ import {
     Loader2,
     X
 } from "lucide-react";
-import { useClub } from "@/context/club-context";
+import { useClub, getAccessibleClubPalette } from "@/context/club-context";
 import { useAuth } from "@/context/auth-context";
 import { canAccessSubsPayments } from "@/lib/feature-flags";
 import { supabase, fetchScopedMatchPlayerStats } from "@/lib/supabase";
@@ -138,18 +138,62 @@ export default function DashboardPage() {
     const [socialModalVariant, setSocialModalVariant] = useState<SocialGraphicVariant>("full_time");
     const [socialTargetMatchId, setSocialTargetMatchId] = useState<string | null>(null);
 
+    // Tunnel Walkout Grand Finale Toast state
+    const [dugoutWalkoutToast, setDugoutWalkoutToast] = useState<{
+        clubName: string;
+        gafferTitle: string;
+        primaryColor: string;
+        logo: string | null;
+    } | null>(null);
+
     useEffect(() => {
         if (typeof window === "undefined") return;
+        let autoHideTimer: ReturnType<typeof setTimeout> | null = null;
         try {
             const params = new URLSearchParams(window.location.search);
-            if (params.get("welcome") === "1") {
+            const hasWelcome = params.get("welcome") === "1";
+            const hasWalkout = params.get("walkout") === "1";
+
+            if (hasWelcome) {
                 setIsWelcomeArrival(true);
                 params.delete("welcome");
+            }
+            if (hasWalkout) {
+                params.delete("walkout");
+            }
+            if (hasWelcome || hasWalkout) {
                 const cleanSearch = params.toString();
                 const nextUrl = `${window.location.pathname}${cleanSearch ? `?${cleanSearch}` : ""}`;
                 window.history.replaceState({}, "", nextUrl);
             }
+
+            const rawToast = sessionStorage.getItem("clubflow_dugout_walkout_toast");
+            if (rawToast || hasWalkout) {
+                sessionStorage.removeItem("clubflow_dugout_walkout_toast");
+                const parsed = rawToast ? JSON.parse(rawToast) : {};
+                const roleLower = String(parsed?.role || settings.onboardingRole || "").toLowerCase();
+                let gafferTitle = "Gaffer";
+                if (roleLower.includes("secretar")) gafferTitle = "Secretary";
+                else if (roleLower.includes("chair")) gafferTitle = "Chair";
+                else if (roleLower.includes("coach") && !roleLower.includes("manager")) gafferTitle = "Coach";
+
+                setDugoutWalkoutToast({
+                    clubName: String(parsed?.clubName || settings.name || "Your Club"),
+                    gafferTitle,
+                    primaryColor: String(parsed?.primaryColor || settings.primaryColor || "#e11d48"),
+                    logo: parsed?.logo || settings.logo || null,
+                });
+
+                autoHideTimer = setTimeout(() => {
+                    setDugoutWalkoutToast(null);
+                }, 8500);
+            }
         } catch {}
+
+        return () => {
+            if (autoHideTimer) clearTimeout(autoHideTimer);
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     useEffect(() => {
@@ -1562,9 +1606,12 @@ export default function DashboardPage() {
         return null;
     }, [ourStandingsRow, homeAwayStats.overall]);
 
-    const clubAccentHex = /^#[0-9A-Fa-f]{6}$/.test(settings.primaryColor || "")
-        ? settings.primaryColor
-        : "#e11d48";
+    const clubPalette = useMemo(
+        () => getAccessibleClubPalette(settings.primaryColor),
+        [settings.primaryColor]
+    );
+    const clubAccentHex = clubPalette.buttonBgHex;
+    const clubAccentTextHex = clubPalette.buttonTextHex;
     const clubShirtHex = /^#[0-9A-Fa-f]{6}$/.test(settings.homeKitShirt || "")
         ? settings.homeKitShirt
         : clubAccentHex;
@@ -2160,6 +2207,63 @@ export default function DashboardPage() {
 
     return (
         <div className="w-full max-w-full overflow-x-hidden min-w-0 pb-24 md:pb-12">
+            {/* ========================================================= */}
+            {/* TUNNEL WALKOUT & KICK-OFF WHISTLE DUGOUT ARRIVAL TOAST    */}
+            {/* ========================================================= */}
+            {dugoutWalkoutToast && (
+                <div className="fixed top-4 right-4 left-4 sm:left-auto sm:w-[420px] z-[95] animate-in fade-in slide-in-from-top-4 duration-300">
+                    <div
+                        className="relative overflow-hidden rounded-2xl border border-white/15 bg-[#0b0f19] text-white p-4 shadow-2xl flex items-start gap-3.5"
+                        style={{
+                            backgroundImage: `radial-gradient(ellipse at top right, ${dugoutWalkoutToast.primaryColor}55 0%, transparent 65%)`,
+                        }}
+                    >
+                        <div
+                            className="absolute inset-x-0 top-0 h-1"
+                            style={{ backgroundColor: dugoutWalkoutToast.primaryColor }}
+                        />
+                        {dugoutWalkoutToast.logo ? (
+                            <div className="h-11 w-11 rounded-xl bg-white/10 border border-white/15 p-1.5 flex items-center justify-center shrink-0">
+                                <img
+                                    src={dugoutWalkoutToast.logo}
+                                    alt={dugoutWalkoutToast.clubName}
+                                    className="h-full w-full object-contain"
+                                />
+                            </div>
+                        ) : (
+                            <div
+                                className="h-11 w-11 rounded-xl flex items-center justify-center shrink-0 shadow-md"
+                                style={{
+                                    backgroundColor: getAccessibleClubPalette(dugoutWalkoutToast.primaryColor).buttonBgHex,
+                                    color: getAccessibleClubPalette(dugoutWalkoutToast.primaryColor).buttonTextHex,
+                                }}
+                            >
+                                <Trophy className="h-5 w-5" />
+                            </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                            <p className="text-[10px] font-extrabold uppercase tracking-widest text-amber-300">
+                                Kick-Off Whistle • Dugout Live
+                            </p>
+                            <p className="text-sm font-black text-white leading-snug mt-0.5">
+                                Welcome to the dugout, {dugoutWalkoutToast.gafferTitle} — {dugoutWalkoutToast.clubName} is live!
+                            </p>
+                            <p className="text-xs text-zinc-300 mt-0.5 leading-relaxed">
+                                Your custom kit colours, tactics board and matchday tools are ready.
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => setDugoutWalkoutToast(null)}
+                            className="p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition-colors shrink-0 cursor-pointer"
+                            aria-label="Dismiss welcome toast"
+                        >
+                            <X className="h-4 w-4" />
+                        </button>
+                    </div>
+                </div>
+            )}
+
             <div className="max-w-7xl mx-auto flex flex-col gap-4 md:gap-6">
 
                 {/* ========================================================= */}
@@ -2235,13 +2339,19 @@ export default function DashboardPage() {
                             <div
                                 className="rounded-xl border border-brand/30 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                                 style={{
-                                    backgroundImage: `radial-gradient(ellipse at top left, ${clubAccentHex}14 0%, transparent 70%)`,
+                                    backgroundImage: `radial-gradient(ellipse at top left, ${clubAccentHex}18 0%, transparent 70%)`,
                                 }}
                             >
                                 <div className="flex items-start gap-3 min-w-0">
                                     <div
-                                        className="h-10 w-10 rounded-xl flex items-center justify-center text-white shrink-0 shadow-2xs"
-                                        style={{ backgroundColor: clubAccentHex }}
+                                        className="h-10 w-10 rounded-xl flex items-center justify-center shrink-0 shadow-2xs"
+                                        style={{
+                                            backgroundColor: clubAccentHex,
+                                            color: clubAccentTextHex,
+                                            ...(clubPalette.useDarkForeground
+                                                ? { boxShadow: "inset 0 0 0 1px rgba(15, 23, 42, 0.16)" }
+                                                : {}),
+                                        }}
                                     >
                                         <recommendedFirstAction.icon className="h-5 w-5" />
                                     </div>
@@ -2260,8 +2370,14 @@ export default function DashboardPage() {
 
                                 <Link
                                     href={recommendedFirstAction.href}
-                                    className="h-10 px-4 rounded-xl text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0 shadow-xs transition-opacity hover:opacity-95"
-                                    style={{ backgroundColor: clubAccentHex }}
+                                    className="h-10 px-4 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0 shadow-xs transition-opacity hover:opacity-95"
+                                    style={{
+                                        backgroundColor: clubAccentHex,
+                                        color: clubAccentTextHex,
+                                        ...(clubPalette.useDarkForeground
+                                            ? { boxShadow: "inset 0 0 0 1px rgba(15, 23, 42, 0.16)" }
+                                            : {}),
+                                    }}
                                 >
                                     {recommendedFirstAction.ctaLabel}
                                     <ArrowRight className="h-3.5 w-3.5" />

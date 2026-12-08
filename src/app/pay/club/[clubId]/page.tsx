@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, use, useMemo } from "react";
 import { calculateClubFlowFee, parsePaymentDescription } from "@/lib/clubflow-pay";
+import { getAccessibleClubPalette } from "@/context/club-context";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -528,8 +529,11 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
                                                     <Button
                                                         onClick={() => handlePayNow(pay.id)}
                                                         disabled={payingId === pay.id}
-                                                        className="w-full h-10 text-xs font-bold text-white"
-                                                        style={{ backgroundColor: primaryColor }}
+                                                        className="w-full h-10 text-xs font-bold"
+                                                        style={{
+                                                            backgroundColor: getAccessibleClubPalette(primaryColor).buttonBgHex,
+                                                            color: getAccessibleClubPalette(primaryColor).buttonTextHex,
+                                                        }}
                                                     >
                                                         <CreditCard className="h-3.5 w-3.5 mr-1.5" />
                                                         {payingId === pay.id
@@ -691,8 +695,11 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
                                 <Button
                                     type="submit"
                                     disabled={submittingQuickPay || Number(quickAmount) <= 0}
-                                    className="w-full h-11 text-xs font-bold text-white shadow-lg"
-                                    style={{ backgroundColor: primaryColor }}
+                                    className="w-full h-11 text-xs font-bold shadow-lg"
+                                    style={{
+                                        backgroundColor: getAccessibleClubPalette(primaryColor).buttonBgHex,
+                                        color: getAccessibleClubPalette(primaryColor).buttonTextHex,
+                                    }}
                                 >
                                     <CreditCard className="h-4 w-4 mr-1.5" />
                                     {submittingQuickPay

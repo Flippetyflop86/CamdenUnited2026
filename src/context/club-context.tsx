@@ -886,89 +886,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         }
     };
 
-    const primaryHex = settings.primaryColor || "#dc2626";
-    const isLightPrimary = (() => {
-        const clean = primaryHex.replace("#", "");
-        if (clean.length !== 6) return false;
-        const r = parseInt(clean.slice(0, 2), 16);
-        const g = parseInt(clean.slice(2, 4), 16);
-        const b = parseInt(clean.slice(4, 6), 16);
-        if (isNaN(r) || isNaN(g) || isNaN(b)) return false;
-        return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.68;
-    })();
-    const isNearWhitePrimary = (() => {
-        const clean = primaryHex.replace("#", "");
-        if (clean.length !== 6) return false;
-        const r = parseInt(clean.slice(0, 2), 16);
-        const g = parseInt(clean.slice(2, 4), 16);
-        const b = parseInt(clean.slice(4, 6), 16);
-        if (isNaN(r) || isNaN(g) || isNaN(b)) return false;
-        return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.85;
-    })();
-
-    // #2 Dynamic Full-Site Club Colour Theme (HSL CSS Variable Sync with Accessibility Clamping)
-    const dynamicBrandTokens = (() => {
-        const clean = primaryHex.replace("#", "").trim();
-        if (clean.length !== 6) return null;
-        const rRaw = parseInt(clean.slice(0, 2), 16);
-        const gRaw = parseInt(clean.slice(2, 4), 16);
-        const bRaw = parseInt(clean.slice(4, 6), 16);
-        if (isNaN(rRaw) || isNaN(gRaw) || isNaN(bRaw)) return null;
-
-        const lum = (0.299 * rRaw + 0.587 * gRaw + 0.114 * bRaw) / 255;
-        // If club kit is pure white / very pale grey, fall back to crisp royal slate navy so buttons & text stay 100% readable
-        if (lum > 0.88 && Math.max(rRaw, gRaw, bRaw) - Math.min(rRaw, gRaw, bRaw) < 35) {
-            return {
-                lightBrand: "222 47% 24%",
-                lightHover: "222 47% 18%",
-                lightSubtle: "222 35% 94%",
-                darkBrand: "217 85% 60%",
-                darkHover: "217 85% 53%",
-                darkSubtle: "217 45% 20%",
-            };
-        }
-
-        const r = rRaw / 255;
-        const g = gRaw / 255;
-        const b = bRaw / 255;
-        const max = Math.max(r, g, b);
-        const min = Math.min(r, g, b);
-        let h = 0;
-        let s = 0;
-        const l = (max + min) / 2;
-
-        if (max !== min) {
-            const d = max - min;
-            s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-            switch (max) {
-                case r:
-                    h = (g - b) / d + (g < b ? 6 : 0);
-                    break;
-                case g:
-                    h = (b - r) / d + 2;
-                    break;
-                case b:
-                    h = (r - g) / d + 4;
-                    break;
-            }
-            h /= 6;
-        }
-
-        const hDeg = Math.round(h * 360);
-        const sPct = Math.round(Math.max(s * 100, max === min ? 0 : 42));
-        // Clamp lightness so white text on buttons & coloured text on white cards always pass contrast
-        const lightL = Math.round(Math.min(48, Math.max(24, l * 100)));
-        const darkL = Math.round(Math.min(64, Math.max(48, l * 100)));
-
-        return {
-            lightBrand: `${hDeg} ${sPct}% ${lightL}%`,
-            lightHover: `${hDeg} ${sPct}% ${Math.max(16, lightL - 7)}%`,
-            lightSubtle: `${hDeg} ${Math.min(60, sPct)}% 95%`,
-            darkBrand: `${hDeg} ${Math.max(50, sPct)}% ${darkL}%`,
-            darkHover: `${hDeg} ${Math.max(50, sPct)}% ${Math.max(38, darkL - 7)}%`,
-            darkSubtle: `${hDeg} ${Math.min(50, sPct)}% 18%`,
-        };
-    })();
+    const brandPalette = getAccessibleClubPalette(settings.primaryColor || "#dc2626");
 
     const effectiveIsLoaded = clubId
         ? isLoaded && loadedClubId === clubId
@@ -986,33 +904,298 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         >
             {isMounted && settings.primaryColor && (
                 <style dangerouslySetInnerHTML={{ __html: `
-                    ${dynamicBrandTokens ? `
                     :root {
-                        --primary: ${dynamicBrandTokens.lightBrand};
-                        --cf-brand: ${dynamicBrandTokens.lightBrand};
-                        --cf-brand-hover: ${dynamicBrandTokens.lightHover};
-                        --cf-brand-subtle: ${dynamicBrandTokens.lightSubtle};
-                        --cf-brand-foreground: 0 0% 100%;
+                        --primary: ${brandPalette.hsl.lightBrand};
+                        --primary-foreground: ${brandPalette.hsl.lightForeground};
+                        --cf-brand: ${brandPalette.hsl.lightBrand};
+                        --cf-brand-hover: ${brandPalette.hsl.lightHover};
+                        --cf-brand-subtle: ${brandPalette.hsl.lightSubtle};
+                        --cf-brand-foreground: ${brandPalette.hsl.lightForeground};
+                        --cf-brand-text: ${brandPalette.hsl.lightReadableText};
                     }
                     .dark {
-                        --primary: ${dynamicBrandTokens.darkBrand};
-                        --cf-brand: ${dynamicBrandTokens.darkBrand};
-                        --cf-brand-hover: ${dynamicBrandTokens.darkHover};
-                        --cf-brand-subtle: ${dynamicBrandTokens.darkSubtle};
-                        --cf-brand-foreground: 0 0% 100%;
+                        --primary: ${brandPalette.hsl.darkBrand};
+                        --primary-foreground: ${brandPalette.hsl.darkForeground};
+                        --cf-brand: ${brandPalette.hsl.darkBrand};
+                        --cf-brand-hover: ${brandPalette.hsl.darkHover};
+                        --cf-brand-subtle: ${brandPalette.hsl.darkSubtle};
+                        --cf-brand-foreground: ${brandPalette.hsl.darkForeground};
+                        --cf-brand-text: ${brandPalette.hsl.darkReadableText};
+                    }
+                    html:not(.dark) .text-brand:not(.bg-brand) {
+                        color: hsl(var(--cf-brand-text)) !important;
+                    }
+                    aside .text-brand:not(.bg-brand), .dark .text-brand:not(.bg-brand) {
+                        color: ${brandPalette.textOnDarkHex} !important;
+                    }
+                    ${brandPalette.useDarkForeground ? `
+                    .bg-brand, .bg-primary {
+                        color: #0f172a !important;
+                        box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.16);
+                    }
+                    .bg-brand.text-white, .bg-primary.text-white, .bg-brand .text-white, .bg-primary .text-white {
+                        color: #0f172a !important;
+                    }
+                    html:not(.dark) [class*="border-brand"] {
+                        border-color: hsl(var(--cf-brand-text) / 0.34) !important;
                     }
                     ` : ""}
-                    .bg-red-600 { background-color: ${settings.primaryColor} !important; color: ${isLightPrimary ? "#0f172a" : "#ffffff"} !important; ${isNearWhitePrimary ? "border: 1px solid #cbd5e1 !important;" : ""} }
-                    .hover\\:bg-red-700:hover { background-color: ${getDarkerColor(settings.primaryColor, isNearWhitePrimary ? 8 : 15)} !important; color: ${isLightPrimary ? "#0f172a" : "#ffffff"} !important; }
-                    .text-red-600, .text-red-500 { color: ${isNearWhitePrimary ? "#0f172a" : settings.primaryColor} !important; }
-                    .border-red-500, .border-red-600 { border-color: ${isNearWhitePrimary ? "#94a3b8" : settings.primaryColor} !important; }
-                    .focus\\:ring-red-500:focus, .focus-visible\\:ring-red-500:focus-visible { --tw-ring-color: ${isNearWhitePrimary ? "#64748b" : settings.primaryColor} !important; }
-                    .shadow-red-900\\/50 { --tw-shadow-color: ${settings.primaryColor}40 !important; }
+                    .bg-red-600 { background-color: ${brandPalette.buttonBgHex} !important; color: ${brandPalette.buttonTextHex} !important; ${brandPalette.useDarkForeground ? "box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.16);" : ""} }
+                    .hover\\:bg-red-700:hover { background-color: ${getDarkerColor(brandPalette.buttonBgHex, 10)} !important; color: ${brandPalette.buttonTextHex} !important; }
+                    html:not(.dark) .text-red-600, html:not(.dark) .text-red-500 { color: ${brandPalette.textOnLightHex} !important; }
+                    .dark .text-red-600, .dark .text-red-500, aside .text-red-600, aside .text-red-500 { color: ${brandPalette.textOnDarkHex} !important; }
+                    .border-red-500, .border-red-600 { border-color: ${brandPalette.textOnLightHex} !important; }
+                    .focus\\:ring-red-500:focus, .focus-visible\\:ring-red-500:focus-visible { --tw-ring-color: ${brandPalette.textOnLightHex} !important; }
+                    .shadow-red-900\\/50 { --tw-shadow-color: ${brandPalette.buttonBgHex}40 !important; }
                 `}} />
             )}
             {children}
         </ClubContext.Provider>
     );
+}
+
+export interface AccessibleClubPalette {
+    buttonBgHex: string;
+    buttonTextHex: string;
+    textOnLightHex: string;
+    textOnDarkHex: string;
+    useDarkForeground: boolean;
+    hsl: {
+        lightBrand: string;
+        lightHover: string;
+        lightSubtle: string;
+        lightForeground: string;
+        lightReadableText: string;
+        darkBrand: string;
+        darkHover: string;
+        darkSubtle: string;
+        darkForeground: string;
+        darkReadableText: string;
+    };
+}
+
+function wcagRelLum(r: number, g: number, b: number): number {
+    const lin = (c: number) => {
+        const v = c / 255;
+        return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+function hslToRgbTuple(hDeg: number, sPct: number, lPct: number): [number, number, number] {
+    const h = (((hDeg % 360) + 360) % 360) / 360;
+    const s = Math.max(0, Math.min(100, sPct)) / 100;
+    const l = Math.max(0, Math.min(100, lPct)) / 100;
+    if (s === 0) {
+        const v = Math.round(l * 255);
+        return [v, v, v];
+    }
+    const hue2rgb = (p: number, q: number, t: number) => {
+        if (t < 0) t += 1;
+        if (t > 1) t -= 1;
+        if (t < 1 / 6) return p + (q - p) * 6 * t;
+        if (t < 1 / 2) return q;
+        if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+        return p;
+    };
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    const p = 2 * l - q;
+    return [
+        Math.round(hue2rgb(p, q, h + 1 / 3) * 255),
+        Math.round(hue2rgb(p, q, h) * 255),
+        Math.round(hue2rgb(p, q, h - 1 / 3) * 255),
+    ];
+}
+
+function rgbTupleToHex(r: number, g: number, b: number): string {
+    const h = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0");
+    return `#${h(r)}${h(g)}${h(b)}`;
+}
+
+/**
+ * Perceptual WCAG 2.1 club palette engine:
+ * - Bright club colours (Yellow like Rayners Lane FC, Gold, Lime, Sky Blue, Cyan):
+ *   keeps vibrant matchday button fills paired with bold #0f172a dark charcoal button text (~10.5:1 contrast),
+ *   deepens text-on-white badges/labels into rich golden-amber / ocean-blue (>= 4.7:1 contrast),
+ *   and glows brightly on dark surfaces & the dark sidebar.
+ * - Pure White / pale grey kits: falls back cleanly to Royal Slate Navy UI chrome so nothing vanishes on white.
+ * - Deep / Dark kits (Black, Navy, Claret, Crimson): preserves #ffffff button text and lifts dark-mode/sidebar text.
+ */
+export function getAccessibleClubPalette(rawHex?: string | null): AccessibleClubPalette {
+    const clean = String(rawHex || "#e11d48").replace("#", "").trim();
+    const valid = /^[0-9a-fA-F]{6}$/.test(clean) ? clean : "e11d48";
+    const rRaw = parseInt(valid.slice(0, 2), 16);
+    const gRaw = parseInt(valid.slice(2, 4), 16);
+    const bRaw = parseInt(valid.slice(4, 6), 16);
+
+    const Y = wcagRelLum(rRaw, gRaw, bRaw);
+    const chroma = Math.max(rRaw, gRaw, bRaw) - Math.min(rRaw, gRaw, bRaw);
+
+    // 1. Pure white / very pale neutral grey kits -> crisp Royal Slate Navy UI accent
+    if (Y > 0.76 && chroma < 42) {
+        return {
+            buttonBgHex: "#1e3a5f",
+            buttonTextHex: "#ffffff",
+            textOnLightHex: "#1e3a5f",
+            textOnDarkHex: "#60a5fa",
+            useDarkForeground: false,
+            hsl: {
+                lightBrand: "214 52% 25%",
+                lightHover: "214 52% 19%",
+                lightSubtle: "214 38% 95%",
+                lightForeground: "0 0% 100%",
+                lightReadableText: "214 52% 25%",
+                darkBrand: "217 85% 60%",
+                darkHover: "217 85% 53%",
+                darkSubtle: "217 45% 20%",
+                darkForeground: "0 0% 100%",
+                darkReadableText: "213 94% 68%",
+            },
+        };
+    }
+
+    // 2. Pitch black / very dark neutral charcoal kits
+    if (Y < 0.032 && chroma < 36) {
+        return {
+            buttonBgHex: "#18181b",
+            buttonTextHex: "#ffffff",
+            textOnLightHex: "#18181b",
+            textOnDarkHex: "#cbd5e1",
+            useDarkForeground: false,
+            hsl: {
+                lightBrand: "240 6% 10%",
+                lightHover: "240 6% 18%",
+                lightSubtle: "240 6% 94%",
+                lightForeground: "0 0% 100%",
+                lightReadableText: "240 6% 10%",
+                darkBrand: "215 25% 32%",
+                darkHover: "215 25% 38%",
+                darkSubtle: "215 25% 18%",
+                darkForeground: "0 0% 100%",
+                darkReadableText: "214 32% 82%",
+            },
+        };
+    }
+
+    // Convert RGB -> HSL
+    const r = rRaw / 255;
+    const g = gRaw / 255;
+    const b = bRaw / 255;
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    let h = 0;
+    let s = 0;
+    const l = (max + min) / 2;
+    if (max !== min) {
+        const d = max - min;
+        s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+        switch (max) {
+            case r:
+                h = (g - b) / d + (g < b ? 6 : 0);
+                break;
+            case g:
+                h = (b - r) / d + 2;
+                break;
+            case b:
+                h = (r - g) / d + 4;
+                break;
+        }
+        h /= 6;
+    }
+    const hDeg = Math.round(h * 360);
+    const sPct = Math.round(s * 100);
+    const lPct = Math.round(l * 100);
+
+    // 3. Bright / High-Luminance Coloured Kits (Yellow like Rayners Lane FC, Gold, Amber, Lime, Sky Blue, Cyan)
+    if (Y > 0.24) {
+        // Keep button fill rich and vibrant (preventing pale pastel wash-out on white cards)
+        const btnS = Math.min(96, Math.max(sPct, 82));
+        const btnL = Y > 0.72 ? Math.min(lPct, 50) : Math.max(44, Math.min(lPct, 54));
+        const [bR, bG, bB] = hslToRgbTuple(hDeg, btnS, btnL);
+        const buttonBgHex = rgbTupleToHex(bR, bG, bB);
+
+        // Compute readable text/badge shade on white backgrounds (WCAG AA >= 4.7:1, Y <= 0.168).
+        // Shift pure yellow hues 7° warmer toward golden-amber as they darken so they never turn olive-khaki.
+        const textHue = hDeg >= 44 && hDeg <= 66 ? Math.max(36, hDeg - 8) : hDeg;
+        const textSat = Math.min(94, Math.max(sPct, 76));
+        let textL = Math.min(lPct, 42);
+        while (textL > 16) {
+            const [tR, tG, tB] = hslToRgbTuple(textHue, textSat, textL);
+            if (wcagRelLum(tR, tG, tB) <= 0.168) break;
+            textL -= 1;
+        }
+        const [ltR, ltG, ltB] = hslToRgbTuple(textHue, textSat, textL);
+        const textOnLightHex = rgbTupleToHex(ltR, ltG, ltB);
+
+        // Dark-surface text stays bright & vibrant
+        const darkTextS = Math.min(96, Math.max(sPct, 80));
+        const darkTextL = Math.max(56, Math.min(lPct, 68));
+        const [dtR, dtG, dtB] = hslToRgbTuple(hDeg, darkTextS, darkTextL);
+        const textOnDarkHex = rgbTupleToHex(dtR, dtG, dtB);
+
+        return {
+            buttonBgHex,
+            buttonTextHex: "#0f172a",
+            textOnLightHex,
+            textOnDarkHex,
+            useDarkForeground: true,
+            hsl: {
+                lightBrand: `${hDeg} ${btnS}% ${btnL}%`,
+                lightHover: `${hDeg} ${btnS}% ${Math.max(36, btnL - 6)}%`,
+                lightSubtle: `${hDeg} ${Math.min(75, btnS)}% 94%`,
+                lightForeground: "222 47% 11%",
+                lightReadableText: `${textHue} ${textSat}% ${textL}%`,
+                darkBrand: `${hDeg} ${btnS}% ${btnL}%`,
+                darkHover: `${hDeg} ${btnS}% ${Math.max(38, btnL - 6)}%`,
+                darkSubtle: `${hDeg} ${Math.min(55, btnS)}% 18%`,
+                darkForeground: "222 47% 11%",
+                darkReadableText: `${hDeg} ${darkTextS}% ${darkTextL}%`,
+            },
+        };
+    }
+
+    // 4. Medium & Deep Coloured Kits (Red, Crimson, Claret, Royal Blue, Navy, Emerald, Purple)
+    const btnS = Math.max(sPct, chroma < 15 ? sPct : 45);
+    let btnL = Math.min(52, Math.max(18, lPct));
+    while (btnL > 18) {
+        const [cR, cG, cB] = hslToRgbTuple(hDeg, btnS, btnL);
+        if (wcagRelLum(cR, cG, cB) <= 0.182) break;
+        btnL -= 1;
+    }
+    const [mbR, mbG, mbB] = hslToRgbTuple(hDeg, btnS, btnL);
+    const buttonBgHex = rgbTupleToHex(mbR, mbG, mbB);
+
+    // Ensure dark-surface / dark-sidebar accent text is lifted cleanly so deep Navy/Claret never disappears
+    const darkTextS = Math.max(55, btnS);
+    let darkTextL = Math.max(54, lPct);
+    while (darkTextL < 74) {
+        const [dR, dG, dB] = hslToRgbTuple(hDeg, darkTextS, darkTextL);
+        if (wcagRelLum(dR, dG, dB) >= 0.24) break;
+        darkTextL += 2;
+    }
+    const [mdR, mdG, mdB] = hslToRgbTuple(hDeg, darkTextS, darkTextL);
+    const textOnDarkHex = rgbTupleToHex(mdR, mdG, mdB);
+    const darkBtnL = Math.max(btnL, Math.min(56, lPct + 8));
+
+    return {
+        buttonBgHex,
+        buttonTextHex: "#ffffff",
+        textOnLightHex: buttonBgHex,
+        textOnDarkHex,
+        useDarkForeground: false,
+        hsl: {
+            lightBrand: `${hDeg} ${btnS}% ${btnL}%`,
+            lightHover: `${hDeg} ${btnS}% ${Math.max(14, btnL - 6)}%`,
+            lightSubtle: `${hDeg} ${Math.min(60, btnS)}% 95%`,
+            lightForeground: "0 0% 100%",
+            lightReadableText: `${hDeg} ${btnS}% ${btnL}%`,
+            darkBrand: `${hDeg} ${Math.max(50, btnS)}% ${darkBtnL}%`,
+            darkHover: `${hDeg} ${Math.max(50, btnS)}% ${Math.max(34, darkBtnL - 6)}%`,
+            darkSubtle: `${hDeg} ${Math.min(50, btnS)}% 18%`,
+            darkForeground: "0 0% 100%",
+            darkReadableText: `${hDeg} ${darkTextS}% ${darkTextL}%`,
+        },
+    };
 }
 
 export function useClub() {
