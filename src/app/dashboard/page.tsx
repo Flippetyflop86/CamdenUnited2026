@@ -1532,6 +1532,8 @@ export default function DashboardPage() {
         // 2. Tie-break using selected club role if no priority matched
         if (roleLower.includes("coach") && trainingSessions.length === 0) return trainingAction;
         if (roleLower.includes("secretary") && matches.length === 0) return fixtureAction;
+        if (roleLower.includes("admin") && players.length === 0) return squadAction;
+        if (roleLower.includes("manager") && players.length > 0 && !hasAnySavedLineup) return lineupAction;
 
         // 3. Natural progressive onboarding fallback
         if (players.length === 0) return squadAction;
@@ -1552,6 +1554,207 @@ export default function DashboardPage() {
         hasAnySavedLineup,
         oppositionTeams.length,
         nextMatch,
+    ]);
+
+    // Role-Tailored Dashboard Quick Strip driven by Step 3 onboarding role
+    const roleToolkit = useMemo(() => {
+        const rawRole = (settings.onboardingRole || "First-team manager").trim();
+        const roleLower = rawRole.toLowerCase();
+
+        type RoleQuickAction = {
+            id: string;
+            label: string;
+            sub: string;
+            icon: any;
+            href?: string;
+            onClick?: () => void;
+        };
+
+        if (roleLower.includes("secretary")) {
+            const actions: RoleQuickAction[] = [
+                {
+                    id: "sec_fixtures",
+                    label: "Fixtures & Venues",
+                    sub: nextMatch
+                        ? `Next: ${formatDate(nextMatch.date)} vs ${nextMatch.opponent}`
+                        : `${matches.length} ${matches.length === 1 ? "fixture" : "fixtures"} in diary`,
+                    href: matches.length > 0 ? "/matches" : "/matches?add=true",
+                    icon: Calendar,
+                },
+                {
+                    id: "sec_rsvp",
+                    label: "1-Tap Squad RSVP",
+                    sub: nextMatch
+                        ? copiedRsvpLink === "match"
+                            ? "WhatsApp RSVP link copied!"
+                            : `${nextMatch.rsvpCounts?.total || 0} replies • Copy check-in link`
+                        : "Add fixture to share RSVP link",
+                    ...(nextMatch
+                        ? { onClick: copyMatchRsvpLink }
+                        : { href: "/matches?add=true" }),
+                    icon: Link2,
+                },
+                {
+                    id: "sec_league",
+                    label: "League Table Sync",
+                    sub: currentPosNumber
+                        ? `Currently ${ordinal(currentPosNumber)} in division`
+                        : "Connect live division standings",
+                    href: "/league",
+                    icon: Trophy,
+                },
+                {
+                    id: "sec_docs",
+                    label: "Club Documents",
+                    sub: "League forms, policies & admin records",
+                    href: "/documents",
+                    icon: Shield,
+                },
+            ];
+            return { title: "Club Secretary Desk", roleBadge: rawRole, actions };
+        }
+
+        if (roleLower.includes("coach") && !roleLower.includes("manager")) {
+            const actions: RoleQuickAction[] = [
+                {
+                    id: "coach_training",
+                    label: nextTrainingSession ? "Pitchside Register" : "Schedule Training",
+                    sub: nextTrainingSession
+                        ? `${formatDate(nextTrainingSession.date)} • ${nextTrainingSession.time || "TBC"}`
+                        : "Put your next session in the diary",
+                    href: nextTrainingSession
+                        ? `/training/${nextTrainingSession.id}`
+                        : "/training?add=true",
+                    icon: CalendarDays,
+                },
+                {
+                    id: "coach_streaks",
+                    label: "Commitment Streaks",
+                    sub:
+                        leaderboards.teamAvgAttendance > 0
+                            ? `${leaderboards.teamAvgAttendance}% squad avg attendance`
+                            : "Track 🔥 3+ training streaks",
+                    href: "/training",
+                    icon: Flame,
+                },
+                {
+                    id: "coach_tactics",
+                    label: "Tactics & Shape",
+                    sub: nextMatchReadiness.formation
+                        ? `Active shape: ${nextMatchReadiness.formation}`
+                        : "Plan formations & set-pieces",
+                    href: nextMatch ? `/matchday-xi?match=${nextMatch.id}` : "/matchday-xi",
+                    icon: ShieldHalf,
+                },
+                {
+                    id: "coach_squad",
+                    label: "Player Development",
+                    sub: `${players.length} squad players • Goals & minutes`,
+                    href: "/squad",
+                    icon: Users,
+                },
+            ];
+            return { title: "Coaching & Pitchside Desk", roleBadge: rawRole, actions };
+        }
+
+        if (roleLower.includes("administrator") || roleLower.includes("admin")) {
+            const teamCount = (settings.squads || ["First Team"]).length;
+            const actions: RoleQuickAction[] = [
+                {
+                    id: "admin_squads",
+                    label: "Teams & Squads",
+                    sub: `${teamCount} ${teamCount === 1 ? "team" : "teams"} • ${players.length} registered players`,
+                    href: "/squad",
+                    icon: Users,
+                },
+                {
+                    id: "admin_staff",
+                    label: "Staff & Permissions",
+                    sub: "Invite coaches, managers & secretaries",
+                    href: "/staff",
+                    icon: Shield,
+                },
+                {
+                    id: "admin_fixtures",
+                    label: "Club Fixture List",
+                    sub: `${matches.length} scheduled matches across club`,
+                    href: "/matches",
+                    icon: Calendar,
+                },
+                {
+                    id: "admin_settings",
+                    label: "Club Identity & Kit",
+                    sub: "Badge, colours, squads & defaults",
+                    href: "/admin",
+                    icon: Shirt,
+                },
+            ];
+            return { title: "Club Administration Desk", roleBadge: rawRole, actions };
+        }
+
+        // First-team manager (or custom role e.g. Player-Manager / Chairman)
+        const deskTitle =
+            rawRole === "First-team manager" ? "First-Team Manager Desk" : `${rawRole} Desk`;
+        const actions: RoleQuickAction[] = [
+            {
+                id: "mgr_xi",
+                label: "Matchday Planner",
+                sub: nextMatch
+                    ? `${nextMatchReadiness.startersCount}/11 picked vs ${nextMatch.opponent}`
+                    : "Pick Starting XI & print wall sheet",
+                href: nextMatch ? `/matchday-xi?match=${nextMatch.id}` : "/matchday-xi",
+                icon: ShieldHalf,
+            },
+            {
+                id: "mgr_scout",
+                label: "Opposition Brief",
+                sub: nextOpponentScoutBrief
+                    ? `${nextOpponentScoutBrief.formation} scout report ready ✓`
+                    : nextMatch
+                      ? `Log danger men for ${nextMatch.opponent}`
+                      : "Scouting notes & opposition threats",
+                href: nextMatch
+                    ? `/opposition?team=${encodeURIComponent(nextMatch.opponent)}`
+                    : "/opposition",
+                icon: Target,
+            },
+            {
+                id: "mgr_fitness",
+                label: "Squad Fitness",
+                sub: `${availablePlayers.length}/${players.length} fit • ${unavailablePlayers.length} unavailable`,
+                href: "/squad",
+                icon: HeartPulse,
+            },
+            {
+                id: "mgr_social",
+                label: "9:16 Matchday Card",
+                sub: lastMatch
+                    ? `Share vs ${lastMatch.opponent} to IG / WhatsApp`
+                    : "Export 9:16 Story team sheet",
+                ...(lastMatch
+                    ? { onClick: () => openSocialModalForMatch(lastMatch.id, "full_time") }
+                    : { href: "/matchday-xi" }),
+                icon: Share2,
+            },
+        ];
+        return { title: deskTitle, roleBadge: rawRole, actions };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [
+        settings.onboardingRole,
+        settings.squads,
+        nextMatch,
+        matches.length,
+        copiedRsvpLink,
+        currentPosNumber,
+        nextTrainingSession,
+        leaderboards.teamAvgAttendance,
+        nextMatchReadiness.formation,
+        nextMatchReadiness.startersCount,
+        nextOpponentScoutBrief,
+        players.length,
+        availablePlayers.length,
+        unavailablePlayers.length,
+        lastMatch,
     ]);
 
     // Track `dashboard_first_view` once per club and detect/celebrate genuine `first_value_action`
@@ -2037,6 +2240,68 @@ export default function DashboardPage() {
                                 </div>
                             </div>
                         </div>
+                    </div>
+                </div>
+
+                {/* ========================================================= */}
+                {/* ROLE-TAILORED QUICK STRIP (STEP 3 PERSONALISATION)        */}
+                {/* ========================================================= */}
+                <div className="flex flex-col gap-2">
+                    <div className="flex items-center justify-between px-0.5 gap-2">
+                        <span className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                            <Sparkles className="h-3.5 w-3.5 text-brand" />
+                            {roleToolkit.title}
+                        </span>
+                        <Link
+                            href="/onboarding?rerun=1&step=3"
+                            className="text-[11px] font-bold text-muted-foreground hover:text-brand transition-colors"
+                        >
+                            Role: <span className="text-foreground capitalize">{roleToolkit.roleBadge}</span> (Change)
+                        </Link>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                        {roleToolkit.actions.map((act) => {
+                            const Icon = act.icon;
+                            const inner = (
+                                <>
+                                    <div className="h-9 w-9 rounded-xl bg-brand/10 border border-brand/25 text-brand flex items-center justify-center shrink-0">
+                                        <Icon className="h-4 w-4" />
+                                    </div>
+                                    <div className="min-w-0 flex-1 text-left">
+                                        <p className="text-xs font-extrabold text-foreground truncate group-hover:text-brand transition-colors">
+                                            {act.label}
+                                        </p>
+                                        <p className="text-[11px] text-muted-foreground truncate mt-0.5">
+                                            {act.sub}
+                                        </p>
+                                    </div>
+                                    <ArrowRight className="h-3.5 w-3.5 text-muted-foreground group-hover:text-brand shrink-0 transition-colors" />
+                                </>
+                            );
+
+                            if (act.onClick) {
+                                return (
+                                    <button
+                                        key={act.id}
+                                        type="button"
+                                        onClick={act.onClick}
+                                        className="group flex items-center gap-3 rounded-xl border border-border bg-surface-1 hover:border-brand/40 p-3 transition-all cursor-pointer shadow-2xs"
+                                    >
+                                        {inner}
+                                    </button>
+                                );
+                            }
+
+                            return (
+                                <Link
+                                    key={act.id}
+                                    href={act.href || "/dashboard"}
+                                    className="group flex items-center gap-3 rounded-xl border border-border bg-surface-1 hover:border-brand/40 p-3 transition-all shadow-2xs"
+                                >
+                                    {inner}
+                                </Link>
+                            );
+                        })}
                     </div>
                 </div>
 

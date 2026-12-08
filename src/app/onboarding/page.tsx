@@ -103,6 +103,14 @@ const ONBOARDING_ROLES = [
     },
 ] as const;
 
+const DEFAULT_PRIORITIES_BY_ROLE: Record<string, string[]> = {
+    "First-team manager": ["starting_xi", "availability", "opposition"],
+    Coach: ["training", "starting_xi", "performance"],
+    "Club secretary": ["availability", "club_management", "performance"],
+    "Club administrator": ["club_management", "availability", "training"],
+    Other: ["starting_xi", "training"],
+};
+
 const ONBOARDING_PRIORITIES = [
     {
         id: "starting_xi",
@@ -798,6 +806,7 @@ function OnboardingFlowInner() {
 
     // Step 6: Your Priorities
     const [selectedPriorities, setSelectedPriorities] = useState<string[]>([]);
+    const [hasCustomizedPriorities, setHasCustomizedPriorities] = useState(false);
 
     const badgeInputRef = useRef<HTMLInputElement>(null);
     const csvInputRef = useRef<HTMLInputElement>(null);
@@ -850,13 +859,16 @@ function OnboardingFlowInner() {
             }
         }
 
+        let hydratedRoleKey = "First-team manager";
         if (settings.onboardingRole) {
             const matchesStandard = ONBOARDING_ROLES.some((r) => r.id === settings.onboardingRole);
             if (matchesStandard) {
                 setSelectedRole(settings.onboardingRole);
+                hydratedRoleKey = settings.onboardingRole;
             } else {
                 setSelectedRole("Other");
                 setCustomRoleLabel(settings.onboardingRole);
+                hydratedRoleKey = "Other";
             }
         }
 
@@ -871,6 +883,11 @@ function OnboardingFlowInner() {
         }
         if (Array.isArray(settings.selectedPriorities) && settings.selectedPriorities.length > 0) {
             setSelectedPriorities(settings.selectedPriorities);
+        } else {
+            setSelectedPriorities(
+                DEFAULT_PRIORITIES_BY_ROLE[hydratedRoleKey] ||
+                    DEFAULT_PRIORITIES_BY_ROLE["First-team manager"]
+            );
         }
 
         // Restore interrupted step
@@ -1132,6 +1149,16 @@ function OnboardingFlowInner() {
         }
     };
 
+    const handleSelectRoleOption = (roleId: string) => {
+        setSelectedRole(roleId);
+        if (!hasCustomizedPriorities) {
+            setSelectedPriorities(
+                DEFAULT_PRIORITIES_BY_ROLE[roleId] ||
+                    DEFAULT_PRIORITIES_BY_ROLE["First-team manager"]
+            );
+        }
+    };
+
     // STEP 3 -> STEP 4 (or Summary)
     const handleSaveRole = async () => {
         const effectiveRole =
@@ -1139,12 +1166,18 @@ function OnboardingFlowInner() {
                 ? customRoleLabel.trim()
                 : selectedRole || "First-team manager";
         const nextStep: OnboardingStepId = returnToSummary ? 7 : 4;
+        const nextPriorities =
+            selectedPriorities.length > 0
+                ? selectedPriorities
+                : DEFAULT_PRIORITIES_BY_ROLE[selectedRole] ||
+                  DEFAULT_PRIORITIES_BY_ROLE["First-team manager"];
 
         setIsSaving(true);
         setStepError(null);
         try {
             await updateSettings({
                 onboardingRole: effectiveRole,
+                ...(!hasCustomizedPriorities ? { selectedPriorities: nextPriorities } : {}),
                 ...(!isRerun ? { onboardingStep: nextStep } : {}),
             });
 
@@ -1637,6 +1670,7 @@ function OnboardingFlowInner() {
 
     // STEP 6 -> STEP 7
     const togglePriority = (id: string) => {
+        setHasCustomizedPriorities(true);
         setSelectedPriorities((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
     };
 
@@ -2390,7 +2424,7 @@ function OnboardingFlowInner() {
                                     <button
                                         key={roleOption.id}
                                         type="button"
-                                        onClick={() => setSelectedRole(roleOption.id)}
+                                        onClick={() => handleSelectRoleOption(roleOption.id)}
                                         className={`w-full text-left rounded-2xl border p-4 sm:p-5 transition-all cursor-pointer flex items-start justify-between gap-4 ${
                                             isSelected
                                                 ? "bg-white border-zinc-900 ring-2 ring-zinc-900/10 shadow-xs"
@@ -3183,12 +3217,20 @@ function OnboardingFlowInner() {
                 {step === 6 && (
                     <div className="space-y-6">
                         <div>
-                            <span
-                                className="inline-block text-[11px] font-extrabold uppercase tracking-wider mb-1.5"
-                                style={{ color: accentHex }}
-                            >
-                                Focus Areas • Select Any
-                            </span>
+                            <div className="flex items-center justify-between gap-2 flex-wrap mb-1.5">
+                                <span
+                                    className="inline-block text-[11px] font-extrabold uppercase tracking-wider"
+                                    style={{ color: accentHex }}
+                                >
+                                    Focus Areas • Select Any
+                                </span>
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-zinc-200/80 text-[11px] font-bold text-zinc-700">
+                                    Tailored for{" "}
+                                    {selectedRole === "Other" && customRoleLabel.trim()
+                                        ? customRoleLabel.trim()
+                                        : selectedRole}
+                                </span>
+                            </div>
                             <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-zinc-900">
                                 What matters most to you?
                             </h1>

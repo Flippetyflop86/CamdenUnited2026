@@ -506,9 +506,13 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                         <div className="h-8 w-8 rounded-full bg-brand/20 text-brand flex items-center justify-center font-bold text-xs shadow-sm">
                             {avatarLetter}
                         </div>
-                        <div className="flex flex-col">
-                            <span className="text-xs font-medium text-zinc-200">{shownName}</span>
-                            <span className="text-[10px] text-zinc-500 capitalize">{role}</span>
+                        <div className="flex flex-col min-w-0">
+                            <span className="text-xs font-medium text-zinc-200 truncate">{shownName}</span>
+                            <span className="text-[10px] text-zinc-400 capitalize truncate">
+                                {isManager && settings.onboardingRole?.trim()
+                                    ? settings.onboardingRole.trim()
+                                    : role}
+                            </span>
                         </div>
                     </div>
 
