@@ -652,12 +652,12 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                     </div>
                 )}
 
-                <div className="flex items-center justify-between mt-auto">
-                    <div className="flex items-center gap-3">
-                        <div className="h-8 w-8 rounded-full bg-brand/20 text-brand flex items-center justify-center font-bold text-xs shadow-sm">
+                <div className="flex items-center justify-between gap-2 mt-auto">
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        <div className="h-8 w-8 shrink-0 rounded-full bg-brand/20 text-brand flex items-center justify-center font-bold text-xs shadow-sm">
                             {avatarLetter}
                         </div>
-                        <div className="flex flex-col min-w-0">
+                        <div className="flex flex-col min-w-0 flex-1">
                             <span className="text-xs font-medium text-zinc-200 truncate">{shownName}</span>
                             <span className="text-[10px] text-zinc-400 capitalize truncate">
                                 {isManager && settings.onboardingRole?.trim()
@@ -667,10 +667,10 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                         </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1 shrink-0">
                         <button 
                             onClick={toggleTheme}
-                            className="p-1.5 rounded hover:bg-white/10 text-zinc-500 hover:text-zinc-200 transition-colors"
+                            className="p-1.5 rounded hover:bg-white/10 text-zinc-500 hover:text-zinc-200 transition-colors shrink-0"
                             title={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
                         >
                             {theme === "dark" ? (
@@ -679,7 +679,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                                 <Moon className="h-3.5 w-3.5" />
                             )}
                         </button>
-                        <button onClick={signOut} className="text-[11px] text-zinc-500 hover:text-red-400 transition-colors p-1" title="Sign out">
+                        <button onClick={signOut} className="text-[11px] text-zinc-400 hover:text-red-400 transition-colors px-1.5 py-1 shrink-0" title="Sign out">
                             Logout
                         </button>
                     </div>

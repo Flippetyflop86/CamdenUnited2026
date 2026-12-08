@@ -2,21 +2,24 @@ import { NextResponse } from "next/server";
 import { getServerSupabase } from "@/lib/supabase";
 import Stripe from "stripe";
 
-type BillingTier = "Low" | "Medium" | "High";
+type BillingTier = "Low" | "Medium" | "High" | "Lifetime";
 
 const TIER_PRICE_PENCE: Record<BillingTier, number> = {
     Low: 499,
     Medium: 999,
     High: 1999,
+    Lifetime: 14900,
 };
 
 const TIER_LABELS: Record<BillingTier, string> = {
     Low: "ClubFlow Grassroots Plan",
     Medium: "ClubFlow Pro Club Plan",
     High: "ClubFlow Elite Academy Plan",
+    Lifetime: "ClubFlow Founding 50 Clubs — Lifetime Pass",
 };
 
 function inferTierFromAmount(amountGbp: number): BillingTier {
+    if (amountGbp >= 99) return "Lifetime";
     if (amountGbp >= 19) return "High";
     if (amountGbp >= 9) return "Medium";
     return "Low";
@@ -178,7 +181,10 @@ export async function POST(request: Request) {
         const body = await request.json().catch(() => ({}));
         const requestedTier = (body?.tier as BillingTier) || "Medium";
         const validTier: BillingTier =
-            requestedTier === "Low" || requestedTier === "Medium" || requestedTier === "High"
+            requestedTier === "Low" ||
+            requestedTier === "Medium" ||
+            requestedTier === "High" ||
+            requestedTier === "Lifetime"
                 ? requestedTier
                 : "Medium";
 
@@ -193,6 +199,8 @@ export async function POST(request: Request) {
             process.env.NEXT_PUBLIC_SITE_URL ||
             "https://www.clubflow.org.uk";
 
+        const isLifetimePass = validTier === "Lifetime";
+
         const session = await getStripe().checkout.sessions.create({
             payment_method_types: ["card"],
             line_items: [
@@ -201,17 +209,23 @@ export async function POST(request: Request) {
                         currency: "gbp",
                         product_data: {
                             name: TIER_LABELS[validTier],
-                            description: `${club?.name || "Football Club"} — Monthly ClubFlow SaaS Subscription`,
+                            description: isLifetimePass
+                                ? `${club?.name || "Football Club"} — Founding 50 Clubs One-Time Lifetime Pass (All Features Forever)`
+                                : `${club?.name || "Football Club"} — Monthly ClubFlow SaaS Subscription`,
                         },
                         unit_amount: TIER_PRICE_PENCE[validTier],
-                        recurring: {
-                            interval: "month",
-                        },
+                        ...(isLifetimePass
+                            ? {}
+                            : {
+                                  recurring: {
+                                      interval: "month" as const,
+                                  },
+                              }),
                     },
                     quantity: 1,
                 },
             ],
-            mode: "subscription",
+            mode: isLifetimePass ? "payment" : "subscription",
             success_url: `${origin}/dashboard/billing?payment=success&session_id={CHECKOUT_SESSION_ID}`,
             cancel_url: `${origin}/dashboard/billing?payment=cancelled`,
             metadata: {

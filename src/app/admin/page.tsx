@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Upload, Save, Shield, Plus, Trash2, Copy, Check, UserCheck, Users2, KeyRound, Link2, Sparkles } from "lucide-react";
 import { ALL_PAGE_PERMISSIONS, PERMISSION_GROUPS, DEFAULT_GRANTED_PERMISSIONS } from "@/lib/permissions";
 import { DataExport } from "@/components/admin/data-export";
+import { ClaimablePreviewGenerator } from "@/components/admin/claimable-preview-generator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Switch } from "@/components/ui/switch";
 import { supabase } from "@/lib/supabase";
@@ -873,7 +874,7 @@ export default function AdminPage() {
             </div>
 
             <Tabs key={isManager ? "manager" : "admin"} defaultValue={isManager ? "identity" : "access"} className="w-full">
-                <TabsList className="flex w-full max-w-5xl overflow-x-auto whitespace-nowrap gap-1 md:grid md:grid-cols-9 md:gap-0 bg-slate-100 p-1 rounded-lg scrollbar-none">
+                <TabsList className="flex w-full max-w-6xl overflow-x-auto whitespace-nowrap gap-1 bg-slate-100 p-1 rounded-lg scrollbar-none">
                     {isManager && (
                         <>
                             <TabsTrigger value="identity" className="flex-shrink-0 px-4 py-2">Identity</TabsTrigger>
@@ -889,6 +890,7 @@ export default function AdminPage() {
                         <>
                             <TabsTrigger value="advanced" className="flex-shrink-0 px-4 py-2">Advanced</TabsTrigger>
                             <TabsTrigger value="activity" className="flex-shrink-0 px-4 py-2">Activity Log</TabsTrigger>
+                            <TabsTrigger value="previews" className="flex-shrink-0 px-4 py-2 font-semibold text-emerald-700">⚡ Club Previews</TabsTrigger>
                         </>
                     )}
                 </TabsList>
@@ -2151,6 +2153,11 @@ export default function AdminPage() {
                                 )}
                             </CardContent>
                         </Card>
+                    </TabsContent>
+                )}
+                {isManager && (
+                    <TabsContent value="previews" className="space-y-6 mt-6">
+                        <ClaimablePreviewGenerator />
                     </TabsContent>
                 )}
             </Tabs>

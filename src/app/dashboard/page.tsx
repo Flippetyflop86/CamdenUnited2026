@@ -1315,7 +1315,7 @@ export default function DashboardPage() {
     };
 
     // #9 Start-of-Week 1-Tap "Confirm This Week's Training" slot calculator (supports 1, 2, 3+ training days)
-    const nextRoutineTrainingSlot = useMemo(() => {
+    const upcomingRoutineTrainingSlots = useMemo(() => {
         const rawDays =
             Array.isArray(settings.normalTrainingDays) && settings.normalTrainingDays.length > 0
                 ? settings.normalTrainingDays
@@ -1333,32 +1333,33 @@ export default function DashboardPage() {
             Saturday: 6,
         };
         const validDays = rawDays.filter((d) => d !== "Flexible" && weekdayMap[d] !== undefined);
-        if (validDays.length === 0) return null;
+        if (validDays.length === 0) return [];
 
         const now = new Date();
         const currentWeekday = now.getDay();
-        let bestDayName = validDays[0];
-        let bestDelta = 8;
-        for (const d of validDays) {
-            const delta = (weekdayMap[d] - currentWeekday + 7) % 7;
-            if (delta < bestDelta) {
-                bestDelta = delta;
-                bestDayName = d;
-            }
-        }
+        const timeStr = settings.normalTrainingTime || "19:30";
 
-        const targetDate = new Date(now);
-        targetDate.setDate(now.getDate() + bestDelta);
-        const yyyy = targetDate.getFullYear();
-        const mm = String(targetDate.getMonth() + 1).padStart(2, "0");
-        const dd = String(targetDate.getDate()).padStart(2, "0");
+        const slots = validDays
+            .map((dayName) => {
+                const delta = (weekdayMap[dayName] - currentWeekday + 7) % 7;
+                const targetDate = new Date(now);
+                targetDate.setDate(now.getDate() + delta);
+                const yyyy = targetDate.getFullYear();
+                const mm = String(targetDate.getMonth() + 1).padStart(2, "0");
+                const dd = String(targetDate.getDate()).padStart(2, "0");
+                return {
+                    dayName,
+                    delta,
+                    dateStr: `${yyyy}-${mm}-${dd}`,
+                    timeStr,
+                };
+            })
+            .sort((a, b) => a.delta - b.delta);
 
-        return {
-            dayName: bestDayName,
-            dateStr: `${yyyy}-${mm}-${dd}`,
-            timeStr: settings.normalTrainingTime || "19:30",
-        };
+        return slots;
     }, [settings.normalTrainingDay, settings.normalTrainingDays, settings.normalTrainingTime]);
+
+    const nextRoutineTrainingSlot = upcomingRoutineTrainingSlots[0] || null;
 
     const handleConfirmWeeklyTraining = async () => {
         if (!nextRoutineTrainingSlot || isConfirmingWeeklyTraining) return;
@@ -1396,36 +1397,46 @@ export default function DashboardPage() {
         }
     };
 
-    // #15 "Set & Forget" Auto-Recurring Weekly Training — idempotent client safeguard alongside Monday cron
+    // #15 "Set & Forget" Auto-Recurring Weekly Training — creates ALL selected training days for the upcoming 7-day window
     useEffect(() => {
         if (
             !isInitialLoaded ||
             !clubId ||
             !settings.autoCreateWeeklyTraining ||
-            !nextRoutineTrainingSlot ||
-            nextTrainingSession ||
+            upcomingRoutineTrainingSlots.length === 0 ||
             typeof window === "undefined"
         ) {
             return;
         }
-        const guardKey = `clubflow_auto_train_${clubId}_${nextRoutineTrainingSlot.dateStr}`;
-        if (localStorage.getItem(guardKey) === "1") return;
-        localStorage.setItem(guardKey, "1");
+
+        const slotsToEnsure = upcomingRoutineTrainingSlots.filter((slot) => {
+            const guardKey = `clubflow_auto_train_${clubId}_${slot.dateStr}`;
+            return localStorage.getItem(guardKey) !== "1";
+        });
+        if (slotsToEnsure.length === 0) return;
+
+        slotsToEnsure.forEach((slot) => {
+            localStorage.setItem(`clubflow_auto_train_${clubId}_${slot.dateStr}`, "1");
+        });
 
         (async () => {
             try {
+                const candidateDates = slotsToEnsure.map((s) => s.dateStr);
                 const { data: existing } = await supabase
                     .from("training_sessions")
-                    .select("id")
+                    .select("date")
                     .eq("club_id", clubId)
-                    .eq("date", nextRoutineTrainingSlot.dateStr)
-                    .limit(1);
-                if (existing && existing.length > 0) return;
-                await supabase.from("training_sessions").insert([
-                    {
+                    .in("date", candidateDates);
+
+                const existingDateSet = new Set(
+                    (existing || []).map((r: any) => String(r.date || "").slice(0, 10))
+                );
+                const rowsToInsert = slotsToEnsure
+                    .filter((slot) => !existingDateSet.has(slot.dateStr))
+                    .map((slot) => ({
                         club_id: clubId,
-                        date: nextRoutineTrainingSlot.dateStr,
-                        time: nextRoutineTrainingSlot.timeStr,
+                        date: slot.dateStr,
+                        time: slot.timeStr,
                         location:
                             settings.trainingLocation ||
                             settings.homeGround ||
@@ -1434,9 +1445,12 @@ export default function DashboardPage() {
                         topic: "Team Training Session",
                         attendance: [],
                         notes: "",
-                    },
-                ]);
-                await fetchTrainingSessions();
+                    }));
+
+                if (rowsToInsert.length > 0) {
+                    await supabase.from("training_sessions").insert(rowsToInsert);
+                    await fetchTrainingSessions();
+                }
             } catch {}
         })();
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1444,8 +1458,7 @@ export default function DashboardPage() {
         isInitialLoaded,
         clubId,
         settings.autoCreateWeeklyTraining,
-        nextRoutineTrainingSlot,
-        nextTrainingSession,
+        upcomingRoutineTrainingSlots,
     ]);
 
     // #16 & #17 9:16 Social Graphic Modal launcher & payload
@@ -2187,8 +2200,11 @@ export default function DashboardPage() {
         !hideSetupChecklist &&
         (isWelcomeArrival || completedSetupCount < 4);
 
-    const welcomeClubDisplayName =
-        settings.name && settings.name !== "My Club" ? settings.name : "your club";
+    const welcomeClubDisplayName = (
+        settings.name && settings.name.trim() && settings.name.trim() !== "My Club"
+            ? settings.name.trim()
+            : "your club"
+    );
 
     const weeklyRoutineSummary = useMemo(() => {
         const parts: string[] = [];

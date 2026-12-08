@@ -2,6 +2,14 @@ import { NextResponse } from 'next/server';
 import * as cheerio from 'cheerio';
 import { checkRateLimit, getClientIdentifier } from '@/lib/rate-limit';
 import { validateExternalLeagueUrl } from '@/lib/safe-url';
+import {
+    parseUniversalStandings,
+    extractUniversalDivisionResults,
+    sortUniversalResultsChronologically,
+    enrichStandingsFromResultsText,
+    parseFormTokenList,
+    findMatchingUniversalTeam,
+} from '@/lib/universal-league-parser';
 
 // Run in London (UK) on Vercel so UK football websites (like Mitoo) don't geo-block US datacenter IPs
 export const preferredRegion = ['lhr1'];
@@ -24,8 +32,13 @@ const BROWSER_HEADERS: Record<string, string> = {
 function normalizeClubComparisonKey(raw: string): string {
     return String(raw || '')
         .toLowerCase()
+        .replace(/&amp;/gi, ' ')
+        .replace(/\butd\.?\b/gi, 'united')
+        .replace(/\bst\.?\b/gi, 'saint')
+        .replace(/\band\b/gi, ' ')
         .replace(/\b(football\s+club|fc|afc|1st\s*xi|first\s*xi|1st\s*team|first\s*team|first|1st|xi|mens|men)\b/gi, ' ')
         .replace(/[^a-z0-9]+/g, ' ')
+        .replace(/\s+/g, ' ')
         .trim();
 }
 
@@ -192,6 +205,243 @@ function buildMitooMdx2026Fallback(fetchUrl: string, clubName: string) {
     };
 }
 
+function decodeEntitiesAndClean(raw: string): string {
+    return String(raw || '')
+        .replace(/&amp;/gi, '&')
+        .replace(/&#39;|&apos;/gi, "'")
+        .replace(/&quot;/gi, '"')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function findMatchingDivisionTeam(rawCandidate: string, teamNames: string[]): string | undefined {
+    const cleaned = decodeEntitiesAndClean(rawCandidate).replace(/\*+$/, '').trim();
+    if (!cleaned) return undefined;
+    const lower = cleaned.toLowerCase();
+    const exact = teamNames.find(t => decodeEntitiesAndClean(t).toLowerCase() === lower);
+    if (exact) return exact;
+
+    const candKey = normalizeClubComparisonKey(cleaned);
+    if (!candKey || candKey.length < 3) return undefined;
+
+    for (const t of teamNames) {
+        const tClean = decodeEntitiesAndClean(t);
+        const tKey = normalizeClubComparisonKey(tClean);
+        if (tKey === candKey) return t;
+    }
+
+    // Handle fixed-width <PRE> column truncations (e.g. "WALLINGFORD & CROWMARS" -> "Wallingford & Crowmarsh")
+    if (candKey.length >= 14) {
+        for (const t of teamNames) {
+            const tKey = normalizeClubComparisonKey(decodeEntitiesAndClean(t));
+            if (tKey.length >= 14 && (tKey.startsWith(candKey) || candKey.startsWith(tKey))) {
+                return t;
+            }
+        }
+    }
+
+    // Prefix / containment fallback guarding against Reserves / Youth suffixes
+    const sorted = [...teamNames].sort((a, b) => b.length - a.length);
+    for (const t of sorted) {
+        if (isOurClubMatch(cleaned, t) && isOurClubMatch(t, cleaned)) {
+            return t;
+        }
+    }
+    return undefined;
+}
+
+function parseResultDateKey(raw: string): string | null {
+    const longMatch = raw.match(/\b(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{4}|\d{2})\b/i);
+    if (longMatch) {
+        const day = longMatch[1].padStart(2, '0');
+        const monthMap: Record<string, string> = {
+            jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
+            jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12',
+        };
+        const month = monthMap[longMatch[2].toLowerCase().slice(0, 3)] || '01';
+        const year = longMatch[3].length === 2 ? `20${longMatch[3]}` : longMatch[3];
+        return `${year}-${month}-${day}`;
+    }
+    const shortMatch = raw.match(/\b(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})\b/);
+    if (shortMatch) {
+        const day = shortMatch[1].padStart(2, '0');
+        const month = shortMatch[2].padStart(2, '0');
+        const year = shortMatch[3].length === 2 ? `20${shortMatch[3]}` : shortMatch[3];
+        return `${year}-${month}-${day}`;
+    }
+    return null;
+}
+
+type ParsedDivisionResult = {
+    dateIso: string | null;
+    homeTeam: string;
+    awayTeam: string;
+    hs: number;
+    as: number;
+    seq: number;
+};
+
+function extractDivisionResultsFromMarkdown(markdown: string, teamNames: string[]): ParsedDivisionResult[] {
+    return extractUniversalDivisionResults(markdown, teamNames);
+}
+
+function sortDivisionResultsChronologically(results: ParsedDivisionResult[]): ParsedDivisionResult[] {
+    return sortUniversalResultsChronologically(results);
+}
+
+function extractOurFaDisplayTeamUrl(markdown: string, clubName: string): string | null {
+    if (!markdown || !clubName) return null;
+    const teamLinkRegex = /\[([^\]]+)\]\((https?:\/\/fulltime\.thefa\.com\/displayTeam\.html\?[^)\s]+)\)/gi;
+    let m: RegExpExecArray | null;
+    while ((m = teamLinkRegex.exec(markdown)) !== null) {
+        const label = decodeEntitiesAndClean(m[1]);
+        if (isOurClubMatch(label, clubName)) {
+            return m[2].replace(/&amp;/gi, '&').trim();
+        }
+    }
+    return null;
+}
+
+async function enrichFaFullTimeStandings(
+    resolvedTableUrl: string,
+    tableMarkdown: string,
+    teams: any[],
+    fetchJinaMarkdown: (target: string) => Promise<string>
+) {
+    if (!resolvedTableUrl || teams.length === 0) return;
+
+    const isBlockedJina = (txt: string) =>
+        !txt || /Title:\s*(Just a moment|Attention Required|Performing security verification)/i.test(txt);
+
+    // 1. If standard table.html had 6 numeric columns (no GF/GA), fetch &tab=detail for official F & A columns
+    const missingGoals =
+        teams.some(t => (t.played || 0) > 0) &&
+        teams.every(t => (t.goals_for || 0) === 0 && (t.goals_against || 0) === 0);
+
+    if (missingGoals) {
+        try {
+            const detailUrlObj = new URL(resolvedTableUrl.replace(/\/index\.html/i, '/table.html'));
+            detailUrlObj.searchParams.set('tab', 'detail');
+            const detailMd = await fetchJinaMarkdown(detailUrlObj.toString());
+            if (!isBlockedJina(detailMd)) {
+                const detailParsed = parseMarkdownStandings(detailMd, '');
+                if (
+                    detailParsed.teams.length > 0 &&
+                    detailParsed.teams.some((dt: any) => (dt.goals_for || 0) > 0 || (dt.goals_against || 0) > 0)
+                ) {
+                    const teamNames = teams.map(t => t.team_name);
+                    for (const dt of detailParsed.teams) {
+                        const matchedName = findMatchingDivisionTeam(dt.team_name, teamNames);
+                        const target = matchedName ? teams.find(t => t.team_name === matchedName) : null;
+                        if (target && ((dt.goals_for || 0) > 0 || (dt.goals_against || 0) > 0)) {
+                            target.goals_for = dt.goals_for;
+                            target.goals_against = dt.goals_against;
+                            if (typeof dt.goal_difference === 'number') {
+                                target.goal_difference = dt.goal_difference;
+                            }
+                        }
+                    }
+                }
+            }
+        } catch {}
+    }
+
+    // 2. Fetch full-season division results (selectedDateCode=all&itemsPerPage=100) so ALL 20 clubs get complete LAST 5 form & streaks
+    try {
+        const resUrlObj = new URL(resolvedTableUrl.replace(/\/(table|index|fixtures)\.html/i, '/results.html'));
+        resUrlObj.searchParams.delete('tab');
+        resUrlObj.searchParams.set('selectedDateCode', 'all');
+        resUrlObj.searchParams.set('itemsPerPage', '100');
+
+        const page1Url = resUrlObj.toString();
+        const page1Md = await fetchJinaMarkdown(page1Url);
+
+        const teamNames = teams.map(t => t.team_name);
+        let allResults: ParsedDivisionResult[] = [];
+
+        if (!isBlockedJina(page1Md)) {
+            const p1Results = extractDivisionResultsFromMarkdown(page1Md, teamNames);
+            allResults.push(...p1Results);
+
+            // In a 20-team division mid/late season (150-380 matches), fetch page 2 & 3 if page 1 was full
+            if (p1Results.length >= 75) {
+                const page2Obj = new URL(page1Url);
+                page2Obj.searchParams.set('page', '2');
+                const page3Obj = new URL(page1Url);
+                page3Obj.searchParams.set('page', '3');
+                const [p2Md, p3Md] = await Promise.all([
+                    fetchJinaMarkdown(page2Obj.toString()),
+                    fetchJinaMarkdown(page3Obj.toString()),
+                ]);
+                if (!isBlockedJina(p2Md)) {
+                    allResults.push(...extractDivisionResultsFromMarkdown(p2Md, teamNames));
+                }
+                if (!isBlockedJina(p3Md)) {
+                    allResults.push(...extractDivisionResultsFromMarkdown(p3Md, teamNames));
+                }
+            }
+        }
+
+        // Fallback to any results embedded in tableMarkdown if results.html was unavailable
+        if (allResults.length === 0 && tableMarkdown) {
+            allResults = extractDivisionResultsFromMarkdown(tableMarkdown, teamNames);
+        }
+
+        if (allResults.length > 0) {
+            // Deduplicate across pages and sort oldest -> newest
+            const dedupedMap = new Map<string, ParsedDivisionResult>();
+            allResults.forEach((r, idx) => {
+                const key = `${r.dateIso || 'nodate'}__${r.homeTeam}__${r.hs}-${r.as}__${r.awayTeam}`;
+                if (!dedupedMap.has(key)) {
+                    dedupedMap.set(key, { ...r, seq: idx });
+                }
+            });
+            const chronological = sortDivisionResultsChronologically(Array.from(dedupedMap.values()));
+
+            const formMap: Record<string, ('W' | 'D' | 'L')[]> = {};
+            const gfMap: Record<string, number> = {};
+            const gaMap: Record<string, number> = {};
+            const gamesMap: Record<string, number> = {};
+            teamNames.forEach(n => {
+                formMap[n] = [];
+                gfMap[n] = 0;
+                gaMap[n] = 0;
+                gamesMap[n] = 0;
+            });
+
+            for (const r of chronological) {
+                formMap[r.homeTeam].push(r.hs > r.as ? 'W' : r.hs === r.as ? 'D' : 'L');
+                formMap[r.awayTeam].push(r.as > r.hs ? 'W' : r.as === r.hs ? 'D' : 'L');
+                gfMap[r.homeTeam] += r.hs;
+                gaMap[r.homeTeam] += r.as;
+                gfMap[r.awayTeam] += r.as;
+                gaMap[r.awayTeam] += r.hs;
+                gamesMap[r.homeTeam] += 1;
+                gamesMap[r.awayTeam] += 1;
+            }
+
+            const stillMissingGoals = teams.every(t => (t.goals_for || 0) === 0 && (t.goals_against || 0) === 0);
+
+            teams.forEach(t => {
+                const computedForm = formMap[t.team_name] || [];
+                if (computedForm.length >= (t.form?.length || 0) && computedForm.length > 0) {
+                    t.form = computedForm;
+                }
+                if (stillMissingGoals && gamesMap[t.team_name] > 0) {
+                    // Populate GF/GA from full division results when consistent with played count or GD
+                    if (
+                        gamesMap[t.team_name] === t.played ||
+                        gfMap[t.team_name] - gaMap[t.team_name] === t.goal_difference
+                    ) {
+                        t.goals_for = gfMap[t.team_name];
+                        t.goals_against = gaMap[t.team_name];
+                    }
+                }
+            });
+        }
+    } catch {}
+}
+
 function cleanDetectedLeagueTitle(rawTitle: string): string {
     return String(rawTitle || '')
         .replace(/^(table|standings|home|index)\s*[\|\-–:]\s*/i, '')
@@ -208,182 +458,465 @@ function extractTrailingFormTokens(rawCell: string): ('W' | 'D' | 'L')[] {
 }
 
 function parseMarkdownStandings(markdown: string, clubName: string) {
-    const lines = markdown.split(/\r?\n/);
-    const teams: any[] = [];
-    let position: number | null = null;
-    let foundName = "";
-
-    for (const rawLine of lines) {
-        const line = rawLine.trim();
-        if (!line.startsWith('|') || !line.endsWith('|')) continue;
-
-        const rawCells = line
-            .slice(1, -1)
-            .split('|')
-            .map(c => c.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/!\[[^\]]*\]\([^)]+\)/g, '').trim())
-            .filter(c => c !== '');
-
-        if (rawCells.length < 4) continue;
-        if (rawCells.every(c => /^[\-:]+$/.test(c))) continue;
-
-        let inlineForm: ('W' | 'D' | 'L')[] = [];
-        let endIdx = rawCells.length - 1;
-        // Skip trailing Form columns (e.g. "W W D L"), decimal PPG columns ("2.25"), or footnote markers ("*")
-        while (endIdx >= 2) {
-            const candidate = rawCells[endIdx].replace(/^\+/, '').replace(/\*+$/, '').trim();
-            if (/^-?\d+$/.test(candidate)) break;
-            const maybeForm = extractTrailingFormTokens(rawCells[endIdx]);
-            if (maybeForm.length > 0) {
-                inlineForm = maybeForm;
-                endIdx--;
-                continue;
-            }
-            if (/^-?\d+\.\d+$/.test(candidate) || /^[\*\-]+$/.test(candidate)) {
-                endIdx--;
-                continue;
-            }
-            break;
-        }
-
-        const numericTail: number[] = [];
-        let idx = endIdx;
-        while (idx >= 0) {
-            const clean = rawCells[idx].replace(/^\+/, '').replace(/\*+$/, '').trim();
-            if (/^-?\d+$/.test(clean)) {
-                numericTail.unshift(parseInt(clean, 10));
-                idx--;
-            } else {
-                break;
-            }
-        }
-
-        // Accept full tables (6-13 stat columns) AND condensed FA Full-Time summary tables (3-5 stat columns: P, GD, PTS)
-        if (numericTail.length < 3) continue;
-        const headCells = rawCells.slice(0, idx + 1);
-        if (headCells.length === 0 || headCells.length > 3) continue;
-
-        const teamName = headCells[headCells.length - 1].replace(/\*+$/, '').trim();
-        if (!teamName || /^(team|club|pos|position|played|overall|total|home|away|division)$/i.test(teamName)) continue;
-        if (/^\d+$/.test(teamName)) continue;
-
-        let played = 0, won = 0, drawn = 0, lost = 0, goals_for = 0, goals_against = 0, goal_difference = 0, points = 0;
-
-        if (numericTail.length >= 13) {
-            const slice = numericTail.slice(-13);
-            played = slice[0];
-            won = slice[1] + slice[6];
-            drawn = slice[2] + slice[7];
-            lost = slice[3] + slice[8];
-            goals_for = slice[4] + slice[9];
-            goals_against = slice[5] + slice[10];
-            goal_difference = slice[11];
-            points = slice[12];
-        } else if (numericTail.length >= 8) {
-            const slice = numericTail.slice(0, 8);
-            played = slice[0];
-            won = slice[1];
-            drawn = slice[2];
-            lost = slice[3];
-            goals_for = slice[4];
-            goals_against = slice[5];
-            goal_difference = slice[6];
-            points = slice[7];
-        } else if (numericTail.length === 7) {
-            played = numericTail[0];
-            won = numericTail[1];
-            drawn = numericTail[2];
-            lost = numericTail[3];
-            goals_for = numericTail[4];
-            goals_against = numericTail[5];
-            goal_difference = goals_for - goals_against;
-            points = numericTail[6];
-        } else if (numericTail.length === 6) {
-            played = numericTail[0];
-            won = numericTail[1];
-            drawn = numericTail[2];
-            lost = numericTail[3];
-            goal_difference = numericTail[4];
-            points = numericTail[5];
-        } else if (numericTail.length === 5) {
-            played = numericTail[0];
-            won = numericTail[1];
-            drawn = numericTail[2];
-            lost = numericTail[3];
-            points = numericTail[4];
-        } else if (numericTail.length === 4) {
-            played = numericTail[0];
-            goals_for = numericTail[1];
-            goals_against = numericTail[2];
-            goal_difference = goals_for - goals_against;
-            points = numericTail[3];
-        } else if (numericTail.length === 3) {
-            // Condensed FA Full-Time index.html widget: P | GD | PTS
-            played = numericTail[0];
-            goal_difference = numericTail[1];
-            points = numericTail[2];
-        }
-
-        if (played < 0 || played > 65) continue;
-        if (numericTail.length >= 5 && Math.abs(played - (won + drawn + lost)) > 3) continue;
-        if (teams.some(t => t.team_name.toLowerCase() === teamName.toLowerCase())) continue;
-
-        const isOurClub = isOurClubMatch(teamName, clubName);
-        const finalPos = teams.length + 1;
-        if (isOurClub && position === null) {
-            position = finalPos;
-            foundName = teamName;
-        }
-
-        teams.push({
-            position: finalPos,
-            team_name: teamName,
-            played,
-            won,
-            drawn,
-            lost,
-            goals_for,
-            goals_against,
-            goal_difference,
-            points,
-            form: inlineForm,
-            is_our_club: isOurClub
-        });
-    }
-
-    // Also extract any recent results embedded in the FA Full-Time markdown
-    if (teams.length > 0) {
-        const teamNames = teams.map(t => t.team_name);
-        const formMap: Record<string, ('W' | 'D' | 'L')[]> = {};
-        teamNames.forEach(n => { formMap[n] = []; });
-
-        const resultRegex = /\[([^\]]+)\]\([^)]*displayFixture[^)]*\).*?\[(\d+)\s*-\s*(\d+)\]\([^)]*displayFixture[^)]*\).*?\[([^\]]+)\]\([^)]*displayFixture[^)]*\)/g;
-        let match: RegExpExecArray | null;
-        while ((match = resultRegex.exec(markdown)) !== null) {
-            const homeRaw = match[1].trim();
-            const hs = parseInt(match[2], 10);
-            const as = parseInt(match[3], 10);
-            const awayRaw = match[4].trim();
-
-            const homeTeam = teamNames.find(t => t.toLowerCase() === homeRaw.toLowerCase());
-            const awayTeam = teamNames.find(t => t.toLowerCase() === awayRaw.toLowerCase());
-            if (homeTeam && awayTeam && !isNaN(hs) && !isNaN(as)) {
-                formMap[homeTeam].push(hs > as ? 'W' : hs === as ? 'D' : 'L');
-                formMap[awayTeam].push(as > hs ? 'W' : as === hs ? 'D' : 'L');
-            }
-        }
-
-        teams.forEach(t => {
-            if ((!t.form || t.form.length === 0) && formMap[t.team_name]?.length > 0) {
-                t.form = formMap[t.team_name];
-            }
-        });
-    }
+    const teams = parseUniversalStandings(markdown, clubName);
+    const ourRow = teams.find(t => t.is_our_club);
+    const position = ourRow ? ourRow.position : null;
+    const foundName = ourRow ? ourRow.team_name : "";
 
     const titleMatch = markdown.match(/^Title:\s*(.+)$/m);
     const cleanedTitle = titleMatch ? cleanDetectedLeagueTitle(titleMatch[1]) : "";
     const leagueName = cleanedTitle || "League Standings";
 
     return { teams, position, foundName, leagueName };
+}
+
+function htmlToStructuredLines(rawHtml: string): string {
+    if (!rawHtml) return '';
+    return rawHtml
+        .replace(/<(?:script|style|noscript|svg|head)\b[\s\S]*?<\/(?:script|style|noscript|svg|head)>/gi, ' ')
+        .replace(/<!--[\s\S]*?-->/g, ' ')
+        .replace(/<\/?(?:tr|td|th|div|p|li|ul|ol|h[1-6]|section|article|header|footer|pre|br|hr)\b[^>]*>/gi, '\n')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&#39;|&apos;/gi, "'")
+        .replace(/&quot;/gi, '"')
+        .split(/\r?\n/)
+        .map(l => l.replace(/\s+/g, ' ').trim())
+        .filter(Boolean)
+        .join('\n');
+}
+
+function applyPairwiseFormGuideBlocks(linesText: string, teams: any[]) {
+    if (!linesText || teams.length === 0) return;
+    const teamNames = teams.map(t => t.team_name);
+    const lines = linesText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    for (let i = 0; i + 1 < lines.length; i++) {
+        const matchedTeam = findMatchingUniversalTeam(lines[i], teamNames);
+        if (!matchedTeam) continue;
+        // Collect either a compact form line ("WwWWdw" / "W W D L W") or up to 8 consecutive single-badge lines ("W" \n "D" \n "W" ...)
+        const collected: ('W' | 'D' | 'L')[] = [];
+        let j = i + 1;
+        while (j < lines.length && j <= i + 8) {
+            const fToks = parseFormTokenList(lines[j]);
+            if (fToks.length > 0 && !findMatchingUniversalTeam(lines[j], teamNames)) {
+                collected.push(...fToks);
+                j++;
+            } else {
+                break;
+            }
+        }
+        if (collected.length >= 2) {
+            const target = teams.find(t => t.team_name === matchedTeam);
+            if (target && collected.length > (target.form?.length || 0)) {
+                target.form = collected;
+            }
+            i = j - 1;
+        }
+    }
+}
+
+async function enrichGenericHtmlLeagueStandings(
+    fetchUrl: string,
+    rawHtml: string,
+    $: cheerio.CheerioAPI,
+    teams: any[]
+) {
+    if (!rawHtml || teams.length === 0) return;
+    const pageLines = htmlToStructuredLines(rawHtml);
+    enrichStandingsFromResultsText(pageLines, teams);
+    applyPairwiseFormGuideBlocks(pageLines, teams);
+
+    const stillNeedsForm = () =>
+        teams.some(t => (t.played || 0) >= 5 && (!t.form || t.form.length < 5));
+    if (!stillNeedsForm()) return;
+
+    // Auto-discover same-site "Results", "Fixtures & Results", or "Form Guide" pages for any league website
+    let baseOrigin = '';
+    try {
+        baseOrigin = new URL(fetchUrl).origin;
+    } catch {
+        return;
+    }
+
+    const candidateUrls: { url: string; priority: number }[] = [];
+    const seen = new Set<string>([fetchUrl]);
+
+    $('a[href]').each((_, el) => {
+        const href = ($(el).attr('href') || '').trim();
+        const label = $(el).text().replace(/\s+/g, ' ').trim();
+        if (!href || href.startsWith('#') || href.startsWith('javascript:') || href.startsWith('mailto:')) return;
+
+        const combined = `${label} ${href}`;
+        if (!/\b(results?|form[\-\s_]*guide|current[\-\s_]*form|last[\-\s_]*(?:5|6|five|six)|fixtures[\-\s_&/]*results)\b/i.test(combined)) {
+            return;
+        }
+
+        try {
+            const resolved = new URL(href, fetchUrl).toString();
+            if (seen.has(resolved)) return;
+            if (new URL(resolved).origin !== baseOrigin) return;
+            const safe = validateExternalLeagueUrl(resolved);
+            if (!safe.ok) return;
+            seen.add(safe.url);
+
+            const priority = /\b(form[\-\s_]*guide|last[\-\s_]*(?:5|6|five|six)|current[\-\s_]*form)\b/i.test(combined)
+                ? 20
+                : /\bresults\b/i.test(label)
+                    ? 15
+                    : 10;
+            candidateUrls.push({ url: safe.url, priority });
+        } catch {}
+    });
+
+    candidateUrls.sort((a, b) => b.priority - a.priority);
+    const toFetch = candidateUrls.slice(0, 2);
+    if (toFetch.length === 0) return;
+
+    const fetchedPages = await Promise.all(
+        toFetch.map(async item => {
+            try {
+                const res = await fetch(item.url, { headers: BROWSER_HEADERS, cache: 'no-store' });
+                if (!res.ok) return '';
+                const txt = await res.text();
+                if (/<title>\s*(Just a moment|Attention Required|Performing security verification)/i.test(txt)) {
+                    return '';
+                }
+                return htmlToStructuredLines(txt);
+            } catch {
+                return '';
+            }
+        })
+    );
+
+    const combinedResultsLines: string[] = [];
+    for (const linesTxt of fetchedPages) {
+        if (!linesTxt) continue;
+        applyPairwiseFormGuideBlocks(linesTxt, teams);
+        combinedResultsLines.push(linesTxt);
+    }
+    if (combinedResultsLines.length > 0 && stillNeedsForm()) {
+        enrichStandingsFromResultsText(combinedResultsLines.join('\n'), teams);
+    }
+}
+
+type CombinedCountiesDivKey = 'north' | 'south' | 'div1';
+
+const COMBINED_COUNTIES_DIVISIONS: Record<
+    CombinedCountiesDivKey,
+    {
+        leagueName: string;
+        tableUrl: string;
+        last6Url: string;
+        clubUrl: string;
+    }
+> = {
+    north: {
+        leagueName: 'Combined Counties Football League - Premier Division North',
+        tableUrl: 'http://www.ccleague.co.uk/pnorthtable.htm',
+        last6Url: 'http://www.ccleague.co.uk/pnorthlst6.htm',
+        clubUrl: 'http://www.ccleague.co.uk/pnorthclub.htm',
+    },
+    south: {
+        leagueName: 'Combined Counties Football League - Premier Division South',
+        tableUrl: 'http://www.ccleague.co.uk/psouthtable.htm',
+        last6Url: 'http://www.ccleague.co.uk/psouthlst6.htm',
+        clubUrl: 'http://www.ccleague.co.uk/psouthclub.htm',
+    },
+    div1: {
+        leagueName: 'Combined Counties Football League - Division One',
+        tableUrl: 'http://www.ccleague.co.uk/ftable.htm',
+        last6Url: 'http://www.ccleague.co.uk/1stlst6.htm',
+        clubUrl: 'http://www.ccleague.co.uk/1stclub.htm',
+    },
+};
+
+function toCleanTitleCaseClub(raw: string): string {
+    const trimmed = decodeEntitiesAndClean(raw).replace(/\s+/g, ' ').trim();
+    if (!trimmed) return '';
+    // If already mixed case (e.g. from lst6.htm: "Wallingford & Crowmarsh"), just expand trailing Utd -> United
+    if (/[a-z]/.test(trimmed)) {
+        return trimmed.replace(/\bUtd\.?\b/g, 'United');
+    }
+    return trimmed
+        .toLowerCase()
+        .replace(/\b([a-z])/g, c => c.toUpperCase())
+        .replace(/\bFc\b/g, 'FC')
+        .replace(/\bAfc\b/g, 'AFC')
+        .replace(/\bPfc\b/g, 'PFC')
+        .replace(/\bUtd\.?\b/g, 'United');
+}
+
+async function fetchCombinedCountiesDivisionParsed(divKey: CombinedCountiesDivKey) {
+    const cfg = COMBINED_COUNTIES_DIVISIONS[divKey];
+    try {
+        const [tableRes, last6Res, clubRes] = await Promise.all([
+            fetch(cfg.tableUrl, { headers: BROWSER_HEADERS, cache: 'no-store' }),
+            fetch(cfg.last6Url, { headers: BROWSER_HEADERS, cache: 'no-store' }).catch(() => null),
+            fetch(cfg.clubUrl, { headers: BROWSER_HEADERS, cache: 'no-store' }).catch(() => null),
+        ]);
+        if (!tableRes.ok) return null;
+
+        const [tableHtml, last6Html, clubHtml] = await Promise.all([
+            tableRes.text(),
+            last6Res && last6Res.ok ? last6Res.text() : Promise.resolve(''),
+            clubRes && clubRes.ok ? clubRes.text() : Promise.resolve(''),
+        ]);
+
+        // 1. Parse Last 6 Games Form Guide (also provides full untruncated Title-Case team names)
+        const last6Entries: { fullName: string; form: ('W' | 'D' | 'L')[] }[] = [];
+        if (last6Html) {
+            const $l6 = cheerio.load(last6Html);
+            const tdTexts = $l6('td')
+                .map((_, td) => decodeEntitiesAndClean($l6(td).text()))
+                .get()
+                .filter(Boolean);
+            for (let i = 0; i + 1 < tdTexts.length; i++) {
+                const nameCand = tdTexts[i];
+                const formCand = tdTexts[i + 1];
+                if (
+                    nameCand &&
+                    !/^[WwDdLl]+$/.test(nameCand) &&
+                    /^[WwDdLl]{1,10}$/.test(formCand)
+                ) {
+                    last6Entries.push({
+                        fullName: nameCand.replace(/\bUtd\.?\b/gi, 'United'),
+                        form: formCand.toUpperCase().split('') as ('W' | 'D' | 'L')[],
+                    });
+                    i++;
+                }
+            }
+        }
+
+        // 2. Parse Club-by-Club full-season chronological W/D/L streaks (all ~19+ matches per club)
+        const clubSeasonForms: { names: string[]; form: ('W' | 'D' | 'L')[] }[] = [];
+        if (clubHtml) {
+            const anchorToSlug = new Map<string, string>();
+            const btnRe = /<A\s+HREF=["']#([A-Za-z0-9_]+)["'][^>]*>\s*<img[^>]*buttons\/([^"'.]+)\.[a-z]+/gi;
+            let bm: RegExpExecArray | null;
+            while ((bm = btnRe.exec(clubHtml)) !== null) {
+                anchorToSlug.set(
+                    bm[1].toLowerCase(),
+                    decodeEntitiesAndClean(bm[2].replace(/_/g, ' '))
+                );
+            }
+
+            const secRe = /<A\s+NAME=["']([A-Za-z0-9_]+)["']>\s*<b>([^<]+)<\/b>\s*<\/A>([\s\S]*?)(?=<A\s+NAME=|<\/PRE>|$)/gi;
+            let sm: RegExpExecArray | null;
+            while ((sm = secRe.exec(clubHtml)) !== null) {
+                const anchor = sm[1].toLowerCase();
+                const headerName = decodeEntitiesAndClean(sm[2]);
+                const slugName = anchorToSlug.get(anchor) || '';
+                const bodyText = sm[3].replace(/<[^>]+>/g, '');
+                const seasonLetters: ('W' | 'D' | 'L')[] = [];
+                for (const line of bodyText.split(/\r?\n/)) {
+                    const mLine = line.match(/\b\d{1,2}\s*-\s*\d{1,2}\s+([WDL])\b/i);
+                    if (mLine) {
+                        seasonLetters.push(mLine[1].toUpperCase() as 'W' | 'D' | 'L');
+                    }
+                }
+                if (seasonLetters.length > 0) {
+                    clubSeasonForms.push({
+                        names: [headerName, slugName].filter(Boolean),
+                        form: seasonLetters,
+                    });
+                }
+            }
+        }
+
+        // 3. Parse first <PRE> summary standings table (POS. TEAM P W D L F A Pts GD)
+        const $tab = cheerio.load(tableHtml);
+        const firstPre = $tab('pre').first().text() || tableHtml.replace(/<[^>]+>/g, '\n');
+        const last6Names = last6Entries.map(e => e.fullName);
+        const rows: RawStandingItem[] = [];
+
+        for (const rawLine of firstPre.split(/\r?\n/)) {
+            const m = rawLine.match(
+                /^\s*(\d{1,2})\.\s+(.+?)\s+(\d{1,2})\s+(\d{1,2})\s+(\d{1,2})\s+(\d{1,2})\s+(\d{1,3})\s+(\d{1,3})\s+(\d{1,3})\s+([+\-]?\s*\d{1,3})\s*$/
+            );
+            if (!m) continue;
+
+            const rawTeam = m[2].trim();
+            const played = parseInt(m[3], 10);
+            const won = parseInt(m[4], 10);
+            const drawn = parseInt(m[5], 10);
+            const lost = parseInt(m[6], 10);
+            const goals_for = parseInt(m[7], 10);
+            const goals_against = parseInt(m[8], 10);
+            const points = parseInt(m[9], 10);
+            const parsedGd = parseInt(m[10].replace(/\s+/g, ''), 10);
+            const goal_difference = isNaN(parsedGd) ? goals_for - goals_against : parsedGd;
+
+            // Match untruncated Title-Case name from last6Entries if available
+            const matchedFullName = findMatchingDivisionTeam(rawTeam, last6Names);
+            const displayTeamName = matchedFullName || toCleanTitleCaseClub(rawTeam);
+
+            const l6Entry = matchedFullName
+                ? last6Entries.find(e => e.fullName === matchedFullName)
+                : undefined;
+            const l6Form = l6Entry ? l6Entry.form : [];
+
+            // Match full-season form from club-by-club results (verifying trailing tail against last6 when present)
+            let bestForm: ('W' | 'D' | 'L')[] = l6Form;
+            for (const csf of clubSeasonForms) {
+                const nameMatches = csf.names.some(
+                    n => Boolean(findMatchingDivisionTeam(n, [displayTeamName, rawTeam]))
+                );
+                if (!nameMatches) continue;
+                if (l6Form.length >= 3) {
+                    const tailLen = Math.min(4, l6Form.length, csf.form.length);
+                    const tailA = l6Form.slice(-tailLen).join('');
+                    const tailB = csf.form.slice(-tailLen).join('');
+                    if (tailA !== tailB) continue;
+                }
+                if (csf.form.length >= bestForm.length) {
+                    bestForm = csf.form;
+                }
+                break;
+            }
+
+            rows.push({
+                team_name: displayTeamName,
+                played,
+                won,
+                drawn,
+                lost,
+                goals_for,
+                goals_against,
+                goal_difference,
+                points,
+                form: bestForm,
+            });
+        }
+
+        if (rows.length === 0) return null;
+        return {
+            divKey,
+            leagueName: cfg.leagueName,
+            tableUrl: cfg.tableUrl,
+            rows,
+        };
+    } catch {
+        return null;
+    }
+}
+
+async function enrichFromCombinedCountiesOfficial(
+    urlOrHint: string,
+    teams: any[]
+): Promise<boolean> {
+    if (teams.length === 0) return false;
+    const needsGoals = teams.some(
+        t =>
+            ((t.goals_for || 0) === 0 && (t.goals_against || 0) === 0) ||
+            (t.goals_for || 0) - (t.goals_against || 0) !== (t.goal_difference || 0)
+    );
+    const needsForm = teams.some(t => (t.played || 0) >= 5 && (!t.form || t.form.length < 5));
+    if (!needsGoals && !needsForm) return false;
+
+    // Quick pre-filter: run when URL is Combined Counties (league=3956158 or ccleague.co.uk), hint mentions Combined Counties, or known CCL clubs appear
+    const teamNamesJoined = teams.map(t => String(t.team_name || '').toLowerCase()).join(' | ');
+    const looksLikeCombinedCounties =
+        /league=3956158|ccleague\.co\.uk|combined\s+counties/i.test(urlOrHint) ||
+        /(north greenford|broadfields|rayners lane|ardley|wallingford|burnham|abbey rangers|corinthian[\-\s]casuals|tooting|redhill|balham|knaphill|deportivo galicia|spartans youth|westside|brook house)/i.test(
+            teamNamesJoined
+        );
+    if (!looksLikeCombinedCounties) return false;
+
+    const order: CombinedCountiesDivKey[] = /south|psouth/i.test(urlOrHint)
+        ? ['south', 'north', 'div1']
+        : /div(?:ision)?\s*(?:1|one)|ftable|1st/i.test(urlOrHint)
+            ? ['div1', 'north', 'south']
+            : ['north', 'south', 'div1'];
+
+    const teamNames = teams.map(t => t.team_name);
+    for (const key of order) {
+        const parsed = await fetchCombinedCountiesDivisionParsed(key);
+        if (!parsed) continue;
+        const cclNames = parsed.rows.map(r => r.team_name);
+        const overlapCount = teamNames.filter(tn => Boolean(findMatchingDivisionTeam(tn, cclNames))).length;
+        if (overlapCount < Math.min(5, Math.ceil(teams.length * 0.4))) continue;
+
+        for (const cclRow of parsed.rows) {
+            const matchedTargetName = findMatchingDivisionTeam(cclRow.team_name, teamNames);
+            if (!matchedTargetName) continue;
+            const target = teams.find(t => t.team_name === matchedTargetName);
+            if (!target) continue;
+
+            const targetGoalsMissingOrShifted =
+                ((target.goals_for || 0) === 0 && (target.goals_against || 0) === 0) ||
+                (target.goals_for || 0) - (target.goals_against || 0) !== (target.goal_difference || 0);
+            if (targetGoalsMissingOrShifted) {
+                if (target.played === cclRow.played || target.goal_difference === cclRow.goal_difference) {
+                    target.goals_for = cclRow.goals_for;
+                    target.goals_against = cclRow.goals_against;
+                }
+            }
+            if (cclRow.form.length > (target.form?.length || 0)) {
+                target.form = cclRow.form;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+async function resolveCombinedCountiesDirectOrFallback(
+    fetchUrl: string,
+    clubName: string,
+    divisionHint?: string
+) {
+    const combinedContext = `${fetchUrl} ${divisionHint || ''}`;
+    const isDirectCcl = /ccleague\.co\.uk/i.test(fetchUrl);
+    const isFaCcl = /league=3956158/i.test(fetchUrl) || /combined\s+counties/i.test(combinedContext);
+    if (!isDirectCcl && !isFaCcl) return null;
+
+    const order: CombinedCountiesDivKey[] = /south|psouth/i.test(combinedContext)
+        ? ['south', 'north', 'div1']
+        : /div(?:ision)?\s*(?:1|one)|ftable|1st/i.test(combinedContext)
+            ? ['div1', 'north', 'south']
+            : ['north', 'south', 'div1'];
+
+    let firstValid: {
+        teams: any[];
+        position: number | null;
+        foundName: string;
+        leagueName: string;
+        resolvedUrl: string;
+    } | null = null;
+
+    for (const key of order) {
+        const parsed = await fetchCombinedCountiesDivisionParsed(key);
+        if (!parsed || parsed.rows.length === 0) continue;
+
+        let position: number | null = null;
+        let foundName = '';
+        const teams = parsed.rows.map((r, idx) => {
+            const pos = idx + 1;
+            const isOur = isOurClubMatch(r.team_name, clubName);
+            if (isOur && position === null) {
+                position = pos;
+                foundName = r.team_name;
+            }
+            return {
+                position: pos,
+                ...r,
+                is_our_club: isOur,
+            };
+        });
+
+        const candidate = {
+            teams,
+            position,
+            foundName,
+            leagueName: parsed.leagueName,
+            resolvedUrl: isDirectCcl ? parsed.tableUrl : fetchUrl,
+        };
+        if (position !== null) return candidate;
+        if (!firstValid) firstValid = candidate;
+    }
+
+    return firstValid;
 }
 
 // Fetch season monthly results on Mitoo to build each team's full season form & streak history
@@ -475,7 +1008,7 @@ export async function POST(request: Request) {
         let { url, clubName, clubId, divisionHint } = body;
 
         const clientId = getClientIdentifier(request, clubId || clubName);
-        const rateLimit = checkRateLimit('sync-league', clientId, 10);
+        const rateLimit = checkRateLimit('sync-league', clientId, 40);
         if (!rateLimit.allowed) {
             return NextResponse.json({
                 success: false,
@@ -498,6 +1031,22 @@ export async function POST(request: Request) {
         let fetchUrl = url;
         const isFaFullTime = /fulltime\.thefa\.com/i.test(fetchUrl);
         const isMitoo = /mitoo/i.test(fetchUrl);
+
+        // Direct Combined Counties official site URL support
+        if (/ccleague\.co\.uk/i.test(fetchUrl)) {
+            const cclDirect = await resolveCombinedCountiesDirectOrFallback(fetchUrl, clubName, divisionHint);
+            if (cclDirect && cclDirect.teams.length > 0) {
+                return NextResponse.json({
+                    success: true,
+                    position: cclDirect.position ?? (cclDirect.teams.find((t: any) => t.is_our_club)?.position || null),
+                    foundName: cclDirect.foundName,
+                    leagueName: cclDirect.leagueName,
+                    resolvedUrl: cclDirect.resolvedUrl,
+                    teams: cclDirect.teams,
+                    standings: cclDirect.teams,
+                });
+            }
+        }
 
         if (isMitoo) {
             fetchUrl = fetchUrl.replace(/football\.mitoo\.co\.uk/i, 'mitoofootball.com');
@@ -550,7 +1099,6 @@ export async function POST(request: Request) {
                     const jRes = await fetch(`https://r.jina.ai/${target}`, {
                         headers: {
                             'User-Agent': BROWSER_HEADERS['User-Agent'],
-                            'X-No-Cache': 'true',
                         },
                         cache: 'no-store'
                     });
@@ -564,6 +1112,7 @@ export async function POST(request: Request) {
 
             let bestParsed = jinaText ? parseMarkdownStandings(jinaText, clubName) : null;
             let bestResolvedUrl = fetchUrl;
+            let bestMarkdown = jinaText;
 
             // For FA Full-Time, if table.html returned empty (e.g. league homepage URL), also try index.html
             if (isFaFullTime && (!bestParsed || bestParsed.teams.length === 0)) {
@@ -577,6 +1126,7 @@ export async function POST(request: Request) {
                         if (idxParsed.teams.length > 0) {
                             bestParsed = idxParsed;
                             bestResolvedUrl = indexVariant;
+                            bestMarkdown = idxText;
                         }
                     }
                 }
@@ -629,24 +1179,50 @@ export async function POST(request: Request) {
                                     : candParsed.leagueName,
                             };
                             bestResolvedUrl = cand.divUrl;
+                            bestMarkdown = candMd;
                             break;
                         } else if (!bestParsed || bestParsed.teams.length === 0 || cand.score > 0) {
                             bestParsed = candParsed;
                             bestResolvedUrl = cand.divUrl;
+                            bestMarkdown = candMd;
                         }
                     }
                 }
             }
 
             if (bestParsed && bestParsed.teams.length > 0) {
+                let teamPageUrl: string | null = null;
+                if (isFaFullTime) {
+                    teamPageUrl = extractOurFaDisplayTeamUrl(bestMarkdown, clubName);
+                    await enrichFaFullTimeStandings(bestResolvedUrl, bestMarkdown, bestParsed.teams, fetchJinaMarkdown);
+                }
+                await enrichFromCombinedCountiesOfficial(
+                    `${bestResolvedUrl} ${bestParsed.leagueName || ''} ${divisionHint || ''}`,
+                    bestParsed.teams
+                );
                 return NextResponse.json({
                     success: true,
                     position: bestParsed.position ?? (bestParsed.teams.find((t: any) => t.is_our_club)?.position || null),
                     foundName: bestParsed.foundName,
                     leagueName: bestParsed.leagueName,
                     resolvedUrl: bestResolvedUrl,
+                    teamPageUrl,
                     teams: bestParsed.teams,
                     standings: bestParsed.teams,
+                });
+            }
+
+            // Live official Combined Counties League fallback if FA Full-Time temporarily gated league=3956158
+            const cclLiveFallback = await resolveCombinedCountiesDirectOrFallback(fetchUrl, clubName, divisionHint);
+            if (cclLiveFallback && cclLiveFallback.teams.length > 0) {
+                return NextResponse.json({
+                    success: true,
+                    position: cclLiveFallback.position ?? (cclLiveFallback.teams.find((t: any) => t.is_our_club)?.position || null),
+                    foundName: cclLiveFallback.foundName,
+                    leagueName: cclLiveFallback.leagueName,
+                    resolvedUrl: cclLiveFallback.resolvedUrl,
+                    teams: cclLiveFallback.teams,
+                    standings: cclLiveFallback.teams,
                 });
             }
 
@@ -687,11 +1263,18 @@ export async function POST(request: Request) {
 
             if (cells.length < 4 || cells.length > 18) return;
 
+            let inlineHtmlForm: ('W' | 'D' | 'L')[] = [];
             let endIdx = cells.length - 1;
             while (endIdx >= 2) {
                 const candidate = cells[endIdx].replace(/^\+/, '').replace(/\*+$/, '').trim();
                 if (/^-?\d+$/.test(candidate)) break;
-                if (extractTrailingFormTokens(cells[endIdx]).length > 0 || /^-?\d+\.\d+$/.test(candidate) || /^[\*\-]+$/.test(candidate)) {
+                const trailingForm = extractTrailingFormTokens(cells[endIdx]);
+                if (trailingForm.length > 0) {
+                    inlineHtmlForm = [...trailingForm, ...inlineHtmlForm];
+                    endIdx--;
+                    continue;
+                }
+                if (/^-?\d+\.\d+$/.test(candidate) || /^[\*\-–—]+$/.test(candidate)) {
                     endIdx--;
                     continue;
                 }
@@ -759,7 +1342,26 @@ export async function POST(request: Request) {
             }
 
             if (played < 0 || played > 60 || Math.abs(played - (won + drawn + lost)) > 3) return;
-            if (teams.some(t => t.team_name.toLowerCase() === teamName.toLowerCase())) return;
+            const existingHtmlTeam = teams.find(
+                t =>
+                    t.team_name.toLowerCase() === teamName.toLowerCase() ||
+                    normalizeClubComparisonKey(t.team_name) === normalizeClubComparisonKey(teamName)
+            );
+            if (existingHtmlTeam) {
+                if (
+                    existingHtmlTeam.goals_for === 0 &&
+                    existingHtmlTeam.goals_against === 0 &&
+                    (goals_for > 0 || goals_against > 0) &&
+                    Math.abs((goals_for - goals_against) - existingHtmlTeam.goal_difference) <= 1
+                ) {
+                    existingHtmlTeam.goals_for = goals_for;
+                    existingHtmlTeam.goals_against = goals_against;
+                }
+                if (inlineHtmlForm.length > (existingHtmlTeam.form?.length || 0)) {
+                    existingHtmlTeam.form = inlineHtmlForm;
+                }
+                return;
+            }
 
             const isOurClub = isOurClubMatch(teamName, clubName);
             const finalPos = teams.length + 1;
@@ -780,10 +1382,23 @@ export async function POST(request: Request) {
                 goals_against,
                 goal_difference,
                 points,
-                form: [] as ('W' | 'D' | 'L')[],
+                form: inlineHtmlForm,
                 is_our_club: isOurClub
             });
         });
+
+        // If the website renders standings using <pre> or <div> flex/grid multi-line blocks instead of <table><tr>, run the universal multi-line block reader!
+        if (teams.length === 0 && html) {
+            const blockRows = parseUniversalStandings(htmlToStructuredLines(html), clubName);
+            if (blockRows.length > 0) {
+                teams.push(...blockRows);
+                const ourMatch = blockRows.find(r => r.is_our_club);
+                if (ourMatch) {
+                    position = ourMatch.position;
+                    foundName = ourMatch.team_name;
+                }
+            }
+        }
 
         let leagueName = $('title').text().trim() || $('.league-title').text().trim() || "Premier Division";
         if (leagueName.toLowerCase().includes("football.mitoo")) {
@@ -793,14 +1408,18 @@ export async function POST(request: Request) {
         if (teams.length > 0) {
             if (isMitoo) {
                 await enrichMitooForm(fetchUrl, teams);
+            } else {
+                await enrichGenericHtmlLeagueStandings(fetchUrl, html, $, teams);
             }
+            await enrichFromCombinedCountiesOfficial(`${fetchUrl} ${leagueName} ${divisionHint || ''}`, teams);
             return NextResponse.json({
                 success: true,
                 position: position ?? (teams.find(t => t.is_our_club)?.position || null),
                 foundName,
                 leagueName,
                 resolvedUrl: fetchUrl,
-                teams
+                teams,
+                standings: teams,
             });
         }
 

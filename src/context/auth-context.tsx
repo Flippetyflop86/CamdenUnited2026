@@ -26,7 +26,9 @@ const DEVICE_UI_PREF_KEYS = new Set([
     "clubflow_squad_display_layout",
     "clubflow_calendar_collapsed",
     "clubflow_remembered_email",
-    "clubflow_remember_me"
+    "clubflow_remember_me",
+    "clubflow_claimed_preview",
+    "clubflow_selected_plan"
 ]);
 
 export function purgeUserAndClubStorage() {
@@ -115,6 +117,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                cleanPath.startsWith("/match-checkin") || 
                cleanPath.startsWith("/respond") ||
                cleanPath.startsWith("/pay") ||
+               cleanPath.startsWith("/claim") ||
                cleanPath.startsWith("/squad-onboarding");
     };
 

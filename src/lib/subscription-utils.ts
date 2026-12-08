@@ -1,4 +1,4 @@
-export type SubscriptionTier = "Low" | "Medium" | "High";
+export type SubscriptionTier = "Low" | "Medium" | "High" | "Lifetime";
 
 export interface UserSubscription {
     tier: SubscriptionTier;

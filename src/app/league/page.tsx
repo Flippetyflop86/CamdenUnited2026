@@ -18,6 +18,7 @@ import {
     ArrowUp,
     ArrowDown,
     Minus,
+    SlidersHorizontal,
     X
 } from "lucide-react";
 import { useClub } from "@/context/club-context";
@@ -25,6 +26,7 @@ import { useAuth } from "@/context/auth-context";
 import { supabase } from "@/lib/supabase";
 import { Textarea } from "@/components/ui/textarea";
 import { parseMatchScoreline } from "@/lib/match-stats-sync";
+import { parseUniversalStandings } from "@/lib/universal-league-parser";
 
 type FormResult = 'W' | 'D' | 'L';
 
@@ -50,6 +52,20 @@ type NextOpponentInfo = {
     is_home: boolean;
     competition: string;
 };
+
+type LeagueZoneConfig = {
+    promotionSpots: number;
+    playoffSpots: number;
+    relegationSpots: number;
+};
+
+function getDefaultLeagueZones(totalTeams: number): LeagueZoneConfig {
+    if (totalTeams >= 22) return { promotionSpots: 1, playoffSpots: 4, relegationSpots: 3 };
+    if (totalTeams >= 12) return { promotionSpots: 1, playoffSpots: 4, relegationSpots: 2 };
+    if (totalTeams >= 8) return { promotionSpots: 1, playoffSpots: 2, relegationSpots: 2 };
+    if (totalTeams >= 4) return { promotionSpots: 1, playoffSpots: 0, relegationSpots: 1 };
+    return { promotionSpots: 0, playoffSpots: 0, relegationSpots: 0 };
+}
 
 export default function LeagueTablePage() {
     const { settings, updateSettings } = useClub();
@@ -99,6 +115,8 @@ export default function LeagueTablePage() {
     const [copiedGraphic, setCopiedGraphic] = useState(false);
     const [mobileTableView, setMobileTableView] = useState<'overview' | 'full' | 'form'>('overview');
     const [expandedMobileTeam, setExpandedMobileTeam] = useState<string | null>(null);
+    const [customZones, setCustomZones] = useState<LeagueZoneConfig | null>(null);
+    const [showZoneEditor, setShowZoneEditor] = useState(false);
     const shareCanvasRef = useRef<HTMLCanvasElement>(null);
 
     const storageKey = clubId ? `clubflow_league_table_${clubId}` : "clubflow_league_table";
@@ -106,6 +124,7 @@ export default function LeagueTablePage() {
     const appliedFixturesKey = `${storageKey}_applied_fixtures`;
     const faLrCodeKey = `${storageKey}_fa_lrcode`;
     const prevPositionsKey = `${storageKey}_prev_positions`;
+    const zonesStorageKey = `${storageKey}_zones`;
 
     const isOurClubName = (teamName?: string): boolean => {
         if (!teamName) return false;
@@ -267,7 +286,10 @@ export default function LeagueTablePage() {
     const sortStandings = (rows: LeagueRow[]): LeagueRow[] => {
         const copy = [...rows].map(r => ({
             ...r,
-            goal_difference: (r.goals_for || 0) - (r.goals_against || 0),
+            goal_difference:
+                (r.goals_for || 0) > 0 || (r.goals_against || 0) > 0
+                    ? (r.goals_for || 0) - (r.goals_against || 0)
+                    : (r.goal_difference || 0),
             is_our_club: r.is_our_club || isOurClubName(r.team_name)
         }));
         copy.sort((a, b) => {
@@ -510,6 +532,7 @@ export default function LeagueTablePage() {
                 const payloadStr = JSON.stringify({
                     teams: rowsWithMovement,
                     connectedUrl: connectedUrl || settings.leagueUrl || urlInput || undefined,
+                    zones: customZones || settings.lastImportHistory?.leagueZones || undefined,
                     updatedAt: nowIso
                 });
                 const { data: existingCache } = await supabase
@@ -541,6 +564,136 @@ export default function LeagueTablePage() {
         }
     };
 
+    const saveLeagueZones = async (nextZones: LeagueZoneConfig | null) => {
+        setCustomZones(nextZones);
+        try {
+            if (nextZones) {
+                localStorage.setItem(zonesStorageKey, JSON.stringify(nextZones));
+            } else {
+                localStorage.removeItem(zonesStorageKey);
+            }
+        } catch {}
+
+        updateSettings({
+            lastImportHistory: {
+                ...(settings.lastImportHistory || {}),
+                leagueZones: nextZones,
+            },
+        }).catch(() => {});
+
+        if (clubId && currentTable && currentTable.length > 0) {
+            try {
+                const payloadStr = JSON.stringify({
+                    teams: currentTable,
+                    connectedUrl: settings.leagueUrl || urlInput || undefined,
+                    zones: nextZones || undefined,
+                    updatedAt: lastSyncedAt || new Date().toISOString(),
+                });
+                const { data: existingCache } = await supabase
+                    .from('documents')
+                    .select('id')
+                    .eq('club_id', clubId)
+                    .eq('category', 'LEAGUE_TABLE_CACHE')
+                    .maybeSingle();
+                if (existingCache?.id) {
+                    await supabase
+                        .from('documents')
+                        .update({ url: payloadStr, name: 'League Standings Cache' })
+                        .eq('id', existingCache.id);
+                }
+            } catch {}
+        }
+    };
+
+    const syncFixturesFromLeagueUrl = async (
+        resolvedLeagueUrl: string,
+        teamPageUrl?: string | null,
+        detectedLeagueName?: string
+    ) => {
+        if (!resolvedLeagueUrl || !clubId) return;
+        try {
+            const fixRes = await fetch('/api/sync-fixtures', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    url: resolvedLeagueUrl,
+                    teamPageUrl: teamPageUrl || undefined,
+                    clubName: settings.name || 'ClubFlow',
+                    clubId,
+                }),
+            });
+            const fixData = await fixRes.json().catch(() => null);
+            if (!fixData?.success || !Array.isArray(fixData.matches) || fixData.matches.length === 0) {
+                return;
+            }
+
+            const { data: existingMatches } = await supabase
+                .from('matches')
+                .select('id, date, opponent, result, scoreline')
+                .eq('club_id', clubId);
+
+            const existingByKey = new Map<string, any>();
+            for (const em of existingMatches || []) {
+                const key = `${em.date}__${normalizeTeamKey(em.opponent) || String(em.opponent || '').toLowerCase().trim()}`;
+                existingByKey.set(key, em);
+            }
+
+            const compFallback = settings.defaultCompetition || detectedLeagueName || 'League';
+            const toInsert: any[] = [];
+            const toUpdateCompleted: Array<{ id: string; result: string; scoreline: string }> = [];
+
+            for (const m of fixData.matches) {
+                if (!m?.date || !m?.opponent) continue;
+                const key = `${m.date}__${normalizeTeamKey(m.opponent) || String(m.opponent).toLowerCase().trim()}`;
+                const existing = existingByKey.get(key);
+                if (!existing) {
+                    existingByKey.set(key, m);
+                    toInsert.push({
+                        club_id: clubId,
+                        date: m.date,
+                        time: m.time || '15:00',
+                        opponent: m.opponent,
+                        is_home: Boolean(m.is_home),
+                        result: m.result || 'Pending',
+                        scoreline: m.scoreline || null,
+                        competition:
+                            m.competition === 'League' && compFallback
+                                ? compFallback
+                                : m.competition || compFallback,
+                        notes: m.notes || null,
+                    });
+                } else if (
+                    m.scoreline &&
+                    m.result &&
+                    m.result !== 'Pending' &&
+                    (!existing.scoreline || existing.result === 'Pending')
+                ) {
+                    toUpdateCompleted.push({
+                        id: existing.id,
+                        result: m.result,
+                        scoreline: m.scoreline,
+                    });
+                }
+            }
+
+            if (toInsert.length > 0) {
+                await supabase.from('matches').insert(toInsert);
+            }
+            for (const upd of toUpdateCompleted) {
+                await supabase
+                    .from('matches')
+                    .update({ result: upd.result, scoreline: upd.scoreline })
+                    .eq('id', upd.id);
+            }
+            if (toInsert.length > 0 || toUpdateCompleted.length > 0) {
+                await snapshotBaselineFixtures();
+                loadNextOpponent();
+            }
+        } catch {
+            // Non-fatal background fixture sync
+        }
+    };
+
     const autoSyncFromUrl = async (targetUrl: string, silent = true): Promise<boolean> => {
         if (!targetUrl) return false;
         if (silent) setIsAutoSyncing(true);
@@ -554,7 +707,12 @@ export default function LeagueTablePage() {
             const res = await fetch('/api/sync-league', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ url: targetUrl, clubName: settings.name || "ClubFlow", clubId })
+                body: JSON.stringify({
+                    url: targetUrl,
+                    clubName: settings.name || "ClubFlow",
+                    clubId,
+                    divisionHint: settings.defaultCompetition || undefined,
+                })
             });
             const data = await res.json();
             if (data.success && Array.isArray(data.teams) && data.teams.length > 0) {
@@ -563,7 +721,7 @@ export default function LeagueTablePage() {
 
                 // Never overwrite a newer locally-reconciled table with an older static fallback
                 const incomingTotalPlayed = data.teams.reduce((sum: number, r: any) => sum + Number(r.played || 0), 0);
-                const currentTotalPlayed = (currentTable || []).reduce((sum, r) => sum + Number(r.played || 0), 0);
+                const currentTotalPlayed = (currentTable || []).reduce((sum, r: any) => sum + Number(r.played || 0), 0);
                 if (data.isFallback && currentTable && currentTable.length > 0 && incomingTotalPlayed < currentTotalPlayed) {
                     const mergedFormTable = currentTable.map(row => {
                         const matchIncoming = data.teams.find((t: any) => isMatchingTeamName(t.team_name, row.team_name));
@@ -581,6 +739,8 @@ export default function LeagueTablePage() {
                 }
 
                 await persistStandingsDirectly(data.teams, resolved);
+                // Also sync full-season fixtures & results in the background so /matches and Next Opponent stay populated
+                syncFixturesFromLeagueUrl(resolved, data.teamPageUrl, data.leagueName);
                 setShowImporter(false);
                 return true;
             } else if (!silent) {
@@ -654,6 +814,19 @@ export default function LeagueTablePage() {
         let loadedRows: LeagueRow[] | null = null;
 
         try {
+            const savedZones = localStorage.getItem(zonesStorageKey);
+            if (savedZones) {
+                const parsedZones = JSON.parse(savedZones);
+                if (parsedZones && typeof parsedZones.promotionSpots === 'number') {
+                    setCustomZones(parsedZones);
+                }
+            } else if (
+                settings.lastImportHistory?.leagueZones &&
+                typeof settings.lastImportHistory.leagueZones.promotionSpots === 'number'
+            ) {
+                setCustomZones(settings.lastImportHistory.leagueZones);
+            }
+
             const savedLr = localStorage.getItem(faLrCodeKey);
             if (savedLr) setFaLrCode(savedLr);
 
@@ -689,7 +862,13 @@ export default function LeagueTablePage() {
         // Force an immediate re-sync if a cached MDX2026 Division 64 table is still showing the pre-31 Oct 11-game snapshot
         // or if cached form arrays were truncated to 5 games when teams have played more than 5 games
         if (loadedRows) {
-            if (loadedRows.some(r => r.played > 5 && (!r.form || r.form.length <= 5))) {
+            if (loadedRows.some(r => (r.played >= 5 && (!r.form || r.form.length < 5)) || (r.played > 6 && (!r.form || r.form.length <= 5)))) {
+                isCacheFresh = false;
+            }
+            if (
+                loadedRows.some(r => r.played > 0) &&
+                loadedRows.every(r => (r.goals_for || 0) === 0 && (r.goals_against || 0) === 0)
+            ) {
                 isCacheFresh = false;
             }
             if (/DivisionID=64/i.test(activeUrl)) {
@@ -933,10 +1112,23 @@ export default function LeagueTablePage() {
             ];
             cols.forEach(c => ctx.fillText(c.label, c.x, tableTop + 36));
 
+            const graphicZones = customZones || getDefaultLeagueZones(currentTable.length);
+            const gPromo = Math.max(0, Math.min(currentTable.length, graphicZones.promotionSpots));
+            const gPlayoff = Math.max(0, Math.min(Math.max(0, currentTable.length - gPromo), graphicZones.playoffSpots));
+            const gReleg = Math.max(0, Math.min(Math.max(0, currentTable.length - gPromo - gPlayoff), graphicZones.relegationSpots));
+
             rowsToDraw.forEach((row, idx) => {
                 const y = Math.round(tableTop + tableHeaderHeight + idx * rowHeight);
                 const isOurs = row.is_our_club;
                 const isNextOpp = nextOpponentInfo && !isOurs && isMatchingTeamName(row.team_name, nextOpponentInfo.opponent);
+                const gZone =
+                    gPromo > 0 && row.position <= gPromo
+                        ? 'promotion'
+                        : gPlayoff > 0 && row.position > gPromo && row.position <= gPromo + gPlayoff
+                            ? 'playoff'
+                            : gReleg > 0 && row.position > currentTable.length - gReleg
+                                ? 'relegation'
+                                : null;
 
                 ctx.fillStyle = isOurs
                     ? `rgba(${pRgb.r}, ${pRgb.g}, ${pRgb.b}, 0.42)`
@@ -951,6 +1143,15 @@ export default function LeagueTablePage() {
                 } else if (isNextOpp) {
                     ctx.fillStyle = "#f59e0b";
                     ctx.fillRect(64, y, 6, rowHeight);
+                } else if (gZone === 'promotion') {
+                    ctx.fillStyle = "#10b981";
+                    ctx.fillRect(64, y, 5, rowHeight);
+                } else if (gZone === 'playoff') {
+                    ctx.fillStyle = "#0ea5e9";
+                    ctx.fillRect(64, y, 5, rowHeight);
+                } else if (gZone === 'relegation') {
+                    ctx.fillStyle = "#f43f5e";
+                    ctx.fillRect(64, y, 5, rowHeight);
                 }
 
                 ctx.fillStyle = "rgba(255,255,255,0.09)";
@@ -1027,7 +1228,7 @@ export default function LeagueTablePage() {
         } else {
             drawGraphic();
         }
-    }, [showShareModal, graphicFormat, graphicScope, currentTable, settings.name, settings.primaryColor, settings.secondaryColor, settings.homeKitShirt, settings.logo, nextOpponentInfo]);
+    }, [showShareModal, graphicFormat, graphicScope, currentTable, settings.name, settings.primaryColor, settings.secondaryColor, settings.homeKitShirt, settings.logo, nextOpponentInfo, customZones]);
 
     const handleDownloadGraphic = () => {
         if (!shareCanvasRef.current) return;
@@ -1066,145 +1267,20 @@ export default function LeagueTablePage() {
     };
 
     const parseLeagueStandingsText = (raw: string): LeagueRow[] => {
-        const lines = raw
-            .split(/\r?\n/)
-            .map(l => l.trim())
-            .filter(Boolean);
-
-        const rows: LeagueRow[] = [];
-
-        for (const line of lines) {
-            if (/^(pos|position|rank|#)?\s*(team|club|played|p\s+w\s+d\s+l|overall|home|away)\b/i.test(line) && !/\d+\s+\d+\s+\d+/.test(line)) {
-                continue;
-            }
-            if (/^(fa full-time|premier division|division\s+\d+|standings|table|key|legend|last updated)/i.test(line) && !/\d+\s+\d+\s+\d+/.test(line)) {
-                continue;
-            }
-
-            const tokens = line.split(/\t+|\s{2,}|\s+/).filter(Boolean);
-            if (tokens.length < 5) continue;
-
-            const nums: number[] = [];
-            const extractedForm: FormResult[] = [];
-            let idx = tokens.length - 1;
-            while (idx >= 0) {
-                const tok = tokens[idx].replace(/^\+/, '');
-                if (/^\d+[\-:]\d+$/.test(tok)) {
-                    const [f, a] = tok.split(/[\-:]/).map(Number);
-                    nums.unshift(f, a);
-                    idx--;
-                    continue;
-                }
-                if (/^-?\d+$/.test(tok)) {
-                    nums.unshift(parseInt(tok, 10));
-                    idx--;
-                } else {
-                    if (nums.length === 0 && /^[WDL\-]{1,6}$/i.test(tok)) {
-                        const chars = tok.toUpperCase().replace(/[^WDL]/g, '').split('') as FormResult[];
-                        extractedForm.unshift(...chars);
-                        idx--;
-                        continue;
-                    }
-                    break;
-                }
-            }
-
-            if (nums.length < 4) continue;
-
-            const leftTokens = tokens.slice(0, idx + 1);
-            let position = rows.length + 1;
-            let nameTokens = leftTokens;
-
-            if (leftTokens.length > 1 && /^\d+\.?$/.test(leftTokens[0])) {
-                position = parseInt(leftTokens[0], 10);
-                nameTokens = leftTokens.slice(1);
-            } else if (leftTokens.length === 0 && nums.length >= 7) {
-                continue;
-            }
-
-            const teamName = nameTokens
-                .join(" ")
-                .replace(/^[\-\d\.\)]+\s*/, "")
-                .trim();
-
-            if (!teamName || teamName.length < 2 || /^(total|overall|home|away|pos|team|club|p|w|d|l|pts)$/i.test(teamName)) {
-                continue;
-            }
-
-            let played = 0, won = 0, drawn = 0, lost = 0, goals_for = 0, goals_against = 0, goal_difference = 0, points = 0;
-
-            if (nums.length >= 13) {
-                const slice = nums.slice(-13);
-                played = slice[0];
-                won = slice[1] + slice[6];
-                drawn = slice[2] + slice[7];
-                lost = slice[3] + slice[8];
-                goals_for = slice[4] + slice[9];
-                goals_against = slice[5] + slice[10];
-                goal_difference = slice[11];
-                points = slice[12];
-            } else if (nums.length === 11) {
-                played = nums[0];
-                won = nums[1] + nums[4];
-                drawn = nums[2] + nums[5];
-                lost = nums[3] + nums[6];
-                goals_for = nums[7];
-                goals_against = nums[8];
-                goal_difference = nums[9];
-                points = nums[10];
-            } else if (nums.length >= 8) {
-                const slice = nums.slice(0, 8);
-                played = slice[0];
-                won = slice[1];
-                drawn = slice[2];
-                lost = slice[3];
-                goals_for = slice[4];
-                goals_against = slice[5];
-                goal_difference = slice[6];
-                points = slice[7];
-            } else if (nums.length === 7) {
-                played = nums[0];
-                won = nums[1];
-                drawn = nums[2];
-                lost = nums[3];
-                goals_for = nums[4];
-                goals_against = nums[5];
-                goal_difference = goals_for - goals_against;
-                points = nums[6];
-            } else if (nums.length === 6) {
-                played = nums[0];
-                won = nums[1];
-                drawn = nums[2];
-                lost = nums[3];
-                goal_difference = nums[4];
-                points = nums[5];
-            } else if (nums.length >= 4) {
-                played = nums[0];
-                won = nums[1];
-                drawn = nums[2];
-                lost = nums[3] ?? 0;
-                points = nums[nums.length - 1];
-            }
-
-            rows.push({
-                position: position || rows.length + 1,
-                team_name: teamName,
-                played,
-                won,
-                drawn,
-                lost,
-                goals_for,
-                goals_against,
-                goal_difference,
-                points,
-                form: extractedForm,
-                is_our_club: isOurClubName(teamName)
-            });
-        }
-
-        return rows.map((r, i) => ({
-            ...r,
-            position: r.position || i + 1
+        const parsed = parseUniversalStandings(raw, settings.name || "ClubFlow");
+        return parsed.map((r, i) => ({
+            position: r.position || i + 1,
+            team_name: r.team_name,
+            played: r.played,
+            won: r.won,
+            drawn: r.drawn,
+            lost: r.lost,
+            goals_for: r.goals_for,
+            goals_against: r.goals_against,
+            goal_difference: r.goal_difference,
+            points: r.points,
+            form: r.form,
+            is_our_club: r.is_our_club || isOurClubName(r.team_name),
         }));
     };
 
@@ -1518,11 +1594,195 @@ export default function LeagueTablePage() {
             return n + (s[(v - 20) % 10] || s[v] || s[0]);
         };
 
+        const rawZones = customZones || getDefaultLeagueZones(totalTeams);
+        const promoSpots = Math.max(0, Math.min(totalTeams, rawZones.promotionSpots));
+        const playoffSpots = Math.max(0, Math.min(Math.max(0, totalTeams - promoSpots), rawZones.playoffSpots));
+        const relegationSpots = Math.max(
+            0,
+            Math.min(Math.max(0, totalTeams - promoSpots - playoffSpots), rawZones.relegationSpots)
+        );
+        const activeZones: LeagueZoneConfig = {
+            promotionSpots: promoSpots,
+            playoffSpots,
+            relegationSpots,
+        };
+
+        const getZoneForPosition = (pos: number): 'promotion' | 'playoff' | 'relegation' | null => {
+            if (promoSpots > 0 && pos <= promoSpots) return 'promotion';
+            if (playoffSpots > 0 && pos > promoSpots && pos <= promoSpots + playoffSpots) return 'playoff';
+            if (relegationSpots > 0 && pos > totalTeams - relegationSpots) return 'relegation';
+            return null;
+        };
+
+        const isSortedByDefaultPos = sortField === 'position' && sortDir === 'asc';
+        const getZoneCutoffBorderClass = (pos: number): string => {
+            if (!isSortedByDefaultPos) return 'border-b border-border';
+            const classes: string[] = ['border-b border-border'];
+            if (promoSpots > 0 && pos === promoSpots && promoSpots < totalTeams) {
+                classes.push('border-b-2 !border-b-emerald-500/55');
+            } else if (playoffSpots > 0 && pos === promoSpots + playoffSpots && promoSpots + playoffSpots < totalTeams) {
+                classes.push('border-b-2 !border-b-sky-500/55');
+            }
+            if (relegationSpots > 0 && pos === totalTeams - relegationSpots + 1 && pos > 1) {
+                classes.push('border-t-2 !border-t-rose-500/60');
+            }
+            return classes.join(' ');
+        };
+
+        const getZoneRowHighlightClass = (zone: 'promotion' | 'playoff' | 'relegation' | null): string => {
+            if (zone === 'promotion') return 'bg-emerald-500/[0.045] border-l-4 border-l-emerald-500';
+            if (zone === 'playoff') return 'bg-sky-500/[0.04] border-l-4 border-l-sky-500';
+            if (zone === 'relegation') return 'bg-rose-500/[0.045] border-l-4 border-l-rose-500';
+            return '';
+        };
+
+        const getZonePosBadgeClass = (zone: 'promotion' | 'playoff' | 'relegation' | null): string => {
+            if (zone === 'promotion') return 'bg-emerald-500 text-white shadow-2xs';
+            if (zone === 'playoff') return 'bg-sky-500 text-white shadow-2xs';
+            if (zone === 'relegation') return 'bg-rose-500 text-white shadow-2xs';
+            return 'text-foreground';
+        };
+
+        const formatSpotRange = (start: number, end: number) =>
+            start === end ? ordinal(start) : `${ordinal(start)}–${ordinal(end)}`;
+
+        const renderZonesLegendAndEditor = (compactMobile = false) => (
+            <div className="rounded-xl border border-border bg-surface-1 px-3.5 py-2.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-3 text-xs">
+                        {promoSpots > 0 && (
+                            <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+                                <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500 shrink-0" />
+                                <span>Promotion</span>
+                                <span className="text-muted-foreground font-normal">
+                                    ({formatSpotRange(1, promoSpots)})
+                                </span>
+                            </span>
+                        )}
+                        {playoffSpots > 0 && (
+                            <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+                                <span className="h-2.5 w-2.5 rounded-sm bg-sky-500 shrink-0" />
+                                <span>Play-Offs</span>
+                                <span className="text-muted-foreground font-normal">
+                                    ({formatSpotRange(promoSpots + 1, promoSpots + playoffSpots)})
+                                </span>
+                            </span>
+                        )}
+                        {relegationSpots > 0 && (
+                            <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+                                <span className="h-2.5 w-2.5 rounded-sm bg-rose-500 shrink-0" />
+                                <span>Relegation</span>
+                                <span className="text-muted-foreground font-normal">
+                                    ({formatSpotRange(totalTeams - relegationSpots + 1, totalTeams)})
+                                </span>
+                            </span>
+                        )}
+                        {promoSpots === 0 && playoffSpots === 0 && relegationSpots === 0 && (
+                            <span className="text-muted-foreground">No promotion or relegation zones configured</span>
+                        )}
+                    </div>
+
+                    <button
+                        type="button"
+                        onClick={() => setShowZoneEditor(prev => !prev)}
+                        className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-lg border border-border bg-surface-2/80 text-muted-foreground hover:text-foreground transition-colors"
+                    >
+                        <SlidersHorizontal className="h-3 w-3" />
+                        <span>{showZoneEditor ? "Done" : compactMobile ? "Zones" : "Customise zones"}</span>
+                    </button>
+                </div>
+
+                {showZoneEditor && (
+                    <div className="pt-2 border-t border-border flex flex-wrap items-center justify-between gap-3 text-xs">
+                        <div className="flex flex-wrap items-center gap-3">
+                            {([
+                                { key: 'promotionSpots' as const, label: 'Promotion', dot: 'bg-emerald-500', val: promoSpots },
+                                { key: 'playoffSpots' as const, label: 'Play-Offs', dot: 'bg-sky-500', val: playoffSpots },
+                                { key: 'relegationSpots' as const, label: 'Relegation', dot: 'bg-rose-500', val: relegationSpots },
+                            ]).map((item) => (
+                                <div key={item.key} className="inline-flex items-center gap-1.5 bg-surface-2 px-2.5 py-1 rounded-lg border border-border">
+                                    <span className={`h-2 w-2 rounded-full ${item.dot}`} />
+                                    <span className="font-semibold text-foreground">{item.label}:</span>
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            saveLeagueZones({
+                                                ...activeZones,
+                                                [item.key]: Math.max(0, item.val - 1),
+                                            })
+                                        }
+                                        className="w-5 h-5 rounded bg-background border border-border font-bold text-foreground hover:bg-surface-1 flex items-center justify-center"
+                                    >
+                                        −
+                                    </button>
+                                    <span className="w-4 text-center font-bold text-foreground">{item.val}</span>
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            saveLeagueZones({
+                                                ...activeZones,
+                                                [item.key]: Math.min(8, item.val + 1),
+                                            })
+                                        }
+                                        className="w-5 h-5 rounded bg-background border border-border font-bold text-foreground hover:bg-surface-1 flex items-center justify-center"
+                                    >
+                                        +
+                                    </button>
+                                </div>
+                            ))}
+                        </div>
+
+                        {customZones && (
+                            <button
+                                type="button"
+                                onClick={() => saveLeagueZones(null)}
+                                className="text-[11px] font-semibold text-muted-foreground hover:text-foreground underline"
+                            >
+                                Reset default
+                            </button>
+                        )}
+                    </div>
+                )}
+            </div>
+        );
+
+        const ourZone = getZoneForPosition(ourRow.position);
         const secondRow = currentTable[1];
-        const standingSubtext =
-            ourRow.position === 1 && secondRow
-                ? `+${ourRow.points - secondRow.points} pt${ourRow.points - secondRow.points === 1 ? "" : "s"} clear of 2nd (${secondRow.team_name})`
-                : `${currentTable[0].points - ourRow.points} pts off 1st (${currentTable[0].team_name})`;
+        const safetyRow = relegationSpots > 0 ? currentTable[totalTeams - relegationSpots - 1] : undefined;
+        const lastPlayoffRow = playoffSpots > 0 ? currentTable[promoSpots + playoffSpots - 1] : undefined;
+        const firstOutsidePlayoffRow =
+            playoffSpots > 0 ? currentTable[promoSpots + playoffSpots] : currentTable[promoSpots];
+
+        const standingSubtext = (() => {
+            if (ourRow.position === 1 && secondRow) {
+                const gap = ourRow.points - secondRow.points;
+                return `+${gap} pt${gap === 1 ? "" : "s"} clear of 2nd (${secondRow.team_name})`;
+            }
+            if (ourZone === 'promotion' && firstOutsidePlayoffRow) {
+                const gap = Math.max(0, ourRow.points - (currentTable[promoSpots]?.points ?? ourRow.points));
+                return `In Promotion Zone • +${gap} pt${gap === 1 ? "" : "s"} inside top ${promoSpots}`;
+            }
+            if (ourZone === 'playoff') {
+                const buffer = firstOutsidePlayoffRow ? Math.max(0, ourRow.points - firstOutsidePlayoffRow.points) : 0;
+                return `In Play-Offs • +${buffer} pt${buffer === 1 ? "" : "s"} clear of ${ordinal(promoSpots + playoffSpots + 1)}`;
+            }
+            if (ourZone === 'relegation' && safetyRow) {
+                const diffToSafety = Math.max(0, safetyRow.points - ourRow.points);
+                return diffToSafety === 0
+                    ? `In Relegation Zone on GD (${ordinal(safetyRow.position)} ${safetyRow.team_name})`
+                    : `${diffToSafety} pt${diffToSafety === 1 ? "" : "s"} from safety (${ordinal(safetyRow.position)} ${safetyRow.team_name})`;
+            }
+            if (lastPlayoffRow && ourRow.position > lastPlayoffRow.position) {
+                const diffToPlayoffs = Math.max(0, lastPlayoffRow.points - ourRow.points);
+                return `${diffToPlayoffs} pt${diffToPlayoffs === 1 ? "" : "s"} off Play-Offs (${ordinal(lastPlayoffRow.position)} ${lastPlayoffRow.team_name})`;
+            }
+            return `${currentTable[0].points - ourRow.points} pts off 1st (${currentTable[0].team_name})`;
+        })();
+
+        const hasGoalsData = currentTable.some(r => (r.goals_for || 0) > 0 || (r.goals_against || 0) > 0);
+        const gdSorted = [...currentTable].sort((a, b) => (b.goal_difference || 0) - (a.goal_difference || 0));
+        const gdRank = Math.max(1, gdSorted.findIndex(r => r.team_name === ourRow.team_name) + 1);
+        const winPct = ourRow.played > 0 ? Math.round((ourRow.won / ourRow.played) * 100) : 0;
 
         // Compute Division Attack Rank (highest GF, tie-break GF/game) & Defence Rank (lowest GA/game)
         const attackSorted = [...currentTable].sort((a, b) => (b.goals_for || 0) - (a.goals_for || 0));
@@ -1722,35 +1982,39 @@ export default function LeagueTablePage() {
 
                     <div className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface-1 p-2.5">
                         <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground truncate">
-                            Attack Rank
+                            {hasGoalsData ? "Attack Rank" : "Goal Diff Rank"}
                         </p>
                         <div className="flex items-baseline gap-1.5 mt-0.5">
                             <span className="text-xl font-black text-foreground leading-tight">
-                                #{attackRank}
+                                #{hasGoalsData ? attackRank : gdRank}
                             </span>
                             <span className="text-[11px] font-medium text-muted-foreground truncate">
-                                ({ourRow.goals_for ?? 0} GF)
+                                ({hasGoalsData
+                                    ? `${ourRow.goals_for ?? 0} GF`
+                                    : `${ourRow.goal_difference > 0 ? `+${ourRow.goal_difference}` : ourRow.goal_difference} GD`})
                             </span>
                         </div>
                         <p className="text-[10px] text-muted-foreground mt-0.5 truncate">
-                            {gfPerGame} goals / game
+                            {hasGoalsData ? `${gfPerGame} goals / game` : `${ourRow.won}W ${ourRow.drawn}D ${ourRow.lost}L record`}
                         </p>
                     </div>
 
                     <div className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface-1 p-2.5">
                         <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground truncate">
-                            Defence Rank
+                            {hasGoalsData ? "Defence Rank" : "Win Rate"}
                         </p>
                         <div className="flex items-baseline gap-1.5 mt-0.5">
                             <span className="text-xl font-black text-foreground leading-tight">
-                                #{defenceRank}
+                                {hasGoalsData ? `#${defenceRank}` : `${winPct}%`}
                             </span>
                             <span className="text-[11px] font-medium text-muted-foreground truncate">
-                                ({ourRow.goals_against ?? 0} GA)
+                                ({hasGoalsData ? `${ourRow.goals_against ?? 0} GA` : `${ourRow.won}/${ourRow.played} won`})
                             </span>
                         </div>
                         <p className="text-[10px] text-muted-foreground mt-0.5 truncate">
-                            {gaPerGame}/gm • {ourRow.goal_difference > 0 ? `+${ourRow.goal_difference}` : ourRow.goal_difference} GD
+                            {hasGoalsData
+                                ? `${gaPerGame}/gm • ${ourRow.goal_difference > 0 ? `+${ourRow.goal_difference}` : ourRow.goal_difference} GD`
+                                : `${ourRow.played} played • ${ourRow.points} pts`}
                         </p>
                     </div>
                 </div>
@@ -1800,18 +2064,22 @@ export default function LeagueTablePage() {
                     <Card className="border-border bg-surface-1 shadow-xs">
                         <CardContent className="p-4">
                             <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                                League Attack Rank
+                                {hasGoalsData ? "League Attack Rank" : "Goal Difference Rank"}
                             </p>
                             <div className="flex items-baseline gap-2 mt-1">
                                 <span className="text-2xl font-black text-foreground">
-                                    #{attackRank}
+                                    #{hasGoalsData ? attackRank : gdRank}
                                 </span>
                                 <span className="text-xs font-medium text-muted-foreground">
-                                    ({ourRow.goals_for ?? 0} GF)
+                                    ({hasGoalsData
+                                        ? `${ourRow.goals_for ?? 0} GF`
+                                        : `${ourRow.goal_difference > 0 ? `+${ourRow.goal_difference}` : ourRow.goal_difference} GD`})
                                 </span>
                             </div>
                             <p className="text-xs text-muted-foreground mt-1">
-                                {gfPerGame} goals scored per game
+                                {hasGoalsData
+                                    ? `${gfPerGame} goals scored per game`
+                                    : `${ourRow.won}W • ${ourRow.drawn}D • ${ourRow.lost}L season record`}
                             </p>
                         </CardContent>
                     </Card>
@@ -1819,18 +2087,20 @@ export default function LeagueTablePage() {
                     <Card className="border-border bg-surface-1 shadow-xs">
                         <CardContent className="p-4">
                             <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                                League Defence Rank
+                                {hasGoalsData ? "League Defence Rank" : "Season Win Rate"}
                             </p>
                             <div className="flex items-baseline gap-2 mt-1">
                                 <span className="text-2xl font-black text-foreground">
-                                    #{defenceRank}
+                                    {hasGoalsData ? `#${defenceRank}` : `${winPct}%`}
                                 </span>
                                 <span className="text-xs font-medium text-muted-foreground">
-                                    ({ourRow.goals_against ?? 0} GA)
+                                    ({hasGoalsData ? `${ourRow.goals_against ?? 0} GA` : `${ourRow.won} of ${ourRow.played} won`})
                                 </span>
                             </div>
                             <p className="text-xs text-muted-foreground mt-1">
-                                {gaPerGame} conceded/game • {ourRow.goal_difference > 0 ? `+${ourRow.goal_difference}` : ourRow.goal_difference} GD
+                                {hasGoalsData
+                                    ? `${gaPerGame} conceded/game • ${ourRow.goal_difference > 0 ? `+${ourRow.goal_difference}` : ourRow.goal_difference} GD`
+                                    : `${ourRow.goal_difference > 0 ? `+${ourRow.goal_difference}` : ourRow.goal_difference} GD • ${ourRow.points} total pts`}
                             </p>
                         </CardContent>
                     </Card>
@@ -1881,6 +2151,9 @@ export default function LeagueTablePage() {
                             Tap any club row to expand full stats
                         </p>
                     </div>
+
+                    {/* Mobile Zone Legend & Customiser */}
+                    {renderZonesLegendAndEditor(true)}
 
                     {/* Mobile Standings Card */}
                     <Card className="border-border bg-surface-1 overflow-hidden w-full">
@@ -1998,23 +2271,31 @@ export default function LeagueTablePage() {
 
                                         const isExpanded = expandedMobileTeam === row.team_name;
                                         const colSpanCount = mobileTableView === 'overview' ? 6 : mobileTableView === 'full' ? 8 : 4;
+                                        const rowZone = getZoneForPosition(row.position);
+                                        const cutoffBorderCls = getZoneCutoffBorderClass(row.position);
 
                                         return (
                                             <React.Fragment key={idx}>
                                                 <tr
                                                     onClick={() => setExpandedMobileTeam(prev => prev === row.team_name ? null : row.team_name)}
-                                                    className={`border-b border-border transition-colors cursor-pointer active:bg-surface-2/70 ${
+                                                    className={`${cutoffBorderCls} transition-colors cursor-pointer active:bg-surface-2/70 ${
                                                         row.is_our_club
                                                             ? 'bg-primary/10 border-l-4 border-l-primary'
                                                             : isNextOpp
                                                                 ? 'bg-amber-500/5 border-l-4 border-l-amber-500/80'
-                                                                : ''
+                                                                : getZoneRowHighlightClass(rowZone)
                                                     }`}
                                                 >
                                                     {/* Position cell */}
                                                     <td className="pl-2 pr-0.5 py-2.5 font-bold whitespace-nowrap">
                                                         <div className="flex items-center gap-0.5">
-                                                            <span className="w-4 text-right text-[11px]">{row.position}</span>
+                                                            <span
+                                                                className={`inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded text-[10px] font-extrabold leading-none ${getZonePosBadgeClass(
+                                                                    rowZone
+                                                                )}`}
+                                                            >
+                                                                {row.position}
+                                                            </span>
                                                             {mobileTableView !== 'full' && (
                                                                 posDiff > 0 ? (
                                                                     <ArrowUp className="h-2.5 w-2.5 text-emerald-500 stroke-[3] shrink-0" />
@@ -2151,7 +2432,7 @@ export default function LeagueTablePage() {
                                                                     <div className="bg-surface-1 rounded-lg p-1.5 border border-border">
                                                                         <div className="text-[9px] uppercase text-muted-foreground font-bold">GF : GA</div>
                                                                         <div className="text-xs font-extrabold text-foreground mt-0.5">
-                                                                            {row.goals_for ?? 0}:{row.goals_against ?? 0}
+                                                                            {hasGoalsData ? `${row.goals_for ?? 0}:${row.goals_against ?? 0}` : "— : —"}
                                                                         </div>
                                                                     </div>
                                                                     <div className="bg-surface-1 rounded-lg p-1.5 border border-border">
@@ -2189,6 +2470,11 @@ export default function LeagueTablePage() {
                 {/* ================================================================= */}
                 {/* DESKTOP STANDINGS TABLE (>= 768px) — 100% UNTOUCHED               */}
                 {/* ================================================================= */}
+                {/* Desktop Promotion / Play-Off / Relegation Legend & Customiser */}
+                <div className="hidden md:block">
+                    {renderZonesLegendAndEditor(false)}
+                </div>
+
                 <Card className="hidden md:block border-border bg-surface-1">
                     <CardContent className="p-0">
                         <div className="overflow-x-auto">
@@ -2197,67 +2483,67 @@ export default function LeagueTablePage() {
                                     <tr>
                                         <th
                                             onClick={() => handleSortColumn('position')}
-                                            className="px-2.5 sm:px-4 py-3 font-medium cursor-pointer hover:text-foreground transition-colors whitespace-nowrap"
+                                            className="pl-2.5 pr-1.5 lg:px-3.5 py-2.5 font-medium cursor-pointer hover:text-foreground transition-colors whitespace-nowrap"
                                         >
                                             Pos {sortField === 'position' && (sortDir === 'asc' ? '▲' : '▼')}
                                         </th>
-                                        <th className="px-2.5 sm:px-4 py-3 font-medium">Club</th>
+                                        <th className="px-2 lg:px-3.5 py-2.5 font-medium min-w-[155px] lg:min-w-[205px]">Club</th>
                                         <th
                                             onClick={() => handleSortColumn('played')}
-                                            className="px-2 sm:px-4 py-3 font-medium text-center cursor-pointer hover:text-foreground transition-colors whitespace-nowrap"
+                                            className="px-1.5 lg:px-3 py-2.5 font-medium text-center cursor-pointer hover:text-foreground transition-colors whitespace-nowrap"
                                         >
                                             P {sortField === 'played' && (sortDir === 'asc' ? '▲' : '▼')}
                                         </th>
                                         <th
                                             onClick={() => handleSortColumn('won')}
-                                            className="hidden md:table-cell px-4 py-3 font-medium text-center cursor-pointer hover:text-foreground transition-colors whitespace-nowrap"
+                                            className="hidden md:table-cell px-1.5 lg:px-3 py-2.5 font-medium text-center cursor-pointer hover:text-foreground transition-colors whitespace-nowrap"
                                         >
                                             W {sortField === 'won' && (sortDir === 'asc' ? '▲' : '▼')}
                                         </th>
                                         <th
                                             onClick={() => handleSortColumn('drawn')}
-                                            className="hidden md:table-cell px-4 py-3 font-medium text-center cursor-pointer hover:text-foreground transition-colors whitespace-nowrap"
+                                            className="hidden md:table-cell px-1.5 lg:px-3 py-2.5 font-medium text-center cursor-pointer hover:text-foreground transition-colors whitespace-nowrap"
                                         >
                                             D {sortField === 'drawn' && (sortDir === 'asc' ? '▲' : '▼')}
                                         </th>
                                         <th
                                             onClick={() => handleSortColumn('lost')}
-                                            className="hidden md:table-cell px-4 py-3 font-medium text-center cursor-pointer hover:text-foreground transition-colors whitespace-nowrap"
+                                            className="hidden md:table-cell px-1.5 lg:px-3 py-2.5 font-medium text-center cursor-pointer hover:text-foreground transition-colors whitespace-nowrap"
                                         >
                                             L {sortField === 'lost' && (sortDir === 'asc' ? '▲' : '▼')}
                                         </th>
                                         <th
                                             onClick={() => handleSortColumn('goals_for')}
-                                            className="hidden md:table-cell px-4 py-3 font-medium text-center cursor-pointer hover:text-foreground transition-colors whitespace-nowrap"
+                                            className="hidden md:table-cell px-1.5 lg:px-3 py-2.5 font-medium text-center cursor-pointer hover:text-foreground transition-colors whitespace-nowrap"
                                         >
                                             GF {sortField === 'goals_for' && (sortDir === 'asc' ? '▲' : '▼')}
                                         </th>
                                         <th
                                             onClick={() => handleSortColumn('goals_against')}
-                                            className="hidden md:table-cell px-4 py-3 font-medium text-center cursor-pointer hover:text-foreground transition-colors whitespace-nowrap"
+                                            className="hidden md:table-cell px-1.5 lg:px-3 py-2.5 font-medium text-center cursor-pointer hover:text-foreground transition-colors whitespace-nowrap"
                                         >
                                             GA {sortField === 'goals_against' && (sortDir === 'asc' ? '▲' : '▼')}
                                         </th>
                                         <th
                                             onClick={() => handleSortColumn('goal_difference')}
-                                            className="px-2 sm:px-4 py-3 font-medium text-center cursor-pointer hover:text-foreground transition-colors whitespace-nowrap"
+                                            className="px-1.5 lg:px-3 py-2.5 font-medium text-center cursor-pointer hover:text-foreground transition-colors whitespace-nowrap"
                                         >
                                             GD {sortField === 'goal_difference' && (sortDir === 'asc' ? '▲' : '▼')}
                                         </th>
                                         <th
                                             onClick={() => handleSortColumn('points')}
-                                            className="px-2.5 sm:px-4 py-3 font-medium text-center cursor-pointer hover:text-foreground transition-colors whitespace-nowrap"
+                                            className="px-2 lg:px-3 py-2.5 font-medium text-center cursor-pointer hover:text-foreground transition-colors whitespace-nowrap"
                                         >
                                             Pts {sortField === 'points' && (sortDir === 'asc' ? '▲' : '▼')}
                                         </th>
                                         <th
                                             onClick={() => handleSortColumn('ppg')}
-                                            className="hidden md:table-cell px-4 py-3 font-medium text-center cursor-pointer hover:text-foreground transition-colors whitespace-nowrap"
+                                            className="hidden md:table-cell px-1.5 lg:px-3 py-2.5 font-medium text-center cursor-pointer hover:text-foreground transition-colors whitespace-nowrap"
                                             title="Click to sort by Points Per Game"
                                         >
                                             PPG {sortField === 'ppg' && (sortDir === 'asc' ? '▲' : '▼')}
                                         </th>
-                                        <th className="px-2.5 sm:px-4 py-3 font-medium text-center">Last 5</th>
+                                        <th className="pl-1.5 pr-2.5 lg:px-3.5 py-2.5 font-medium text-center whitespace-nowrap">Last 5</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -2308,20 +2594,38 @@ export default function LeagueTablePage() {
                                                         ? 'text-rose-600 dark:text-rose-400 font-semibold'
                                                         : 'text-muted-foreground';
 
+                                            const rowZone = getZoneForPosition(row.position);
+                                            const cutoffBorderCls = getZoneCutoffBorderClass(row.position);
+
                                             return (
                                                 <tr
                                                     key={idx}
-                                                    className={`border-b border-border transition-colors ${
+                                                    className={`${cutoffBorderCls} transition-colors ${
                                                         row.is_our_club
                                                             ? 'bg-primary/10 border-l-4 border-l-primary'
                                                             : isNextOpp
                                                                 ? 'bg-amber-500/5 border-l-4 border-l-amber-500/80'
-                                                                : ''
+                                                                : getZoneRowHighlightClass(rowZone)
                                                     }`}
                                                 >
-                                                    <td className="px-2.5 sm:px-4 py-3 font-semibold whitespace-nowrap">
-                                                        <div className="flex items-center gap-1.5 sm:gap-2">
-                                                            <span className="w-5 text-right">{row.position}</span>
+                                                    <td className="pl-2.5 pr-1.5 lg:px-3.5 py-2.5 font-semibold whitespace-nowrap">
+                                                        <div className="flex items-center gap-1.5">
+                                                            <span
+                                                                className={`inline-flex items-center justify-center min-w-[22px] h-[22px] px-1.5 rounded-md text-xs font-extrabold leading-none ${getZonePosBadgeClass(
+                                                                    rowZone
+                                                                )}`}
+                                                                title={
+                                                                    rowZone === 'promotion'
+                                                                        ? 'Promotion Zone'
+                                                                        : rowZone === 'playoff'
+                                                                            ? 'Play-Off Zone'
+                                                                            : rowZone === 'relegation'
+                                                                                ? 'Relegation Zone'
+                                                                                : undefined
+                                                                }
+                                                            >
+                                                                {row.position}
+                                                            </span>
                                                             {posDiff > 0 ? (
                                                                 <span
                                                                     className="inline-flex items-center text-[10px] font-bold text-white bg-emerald-600 px-1.5 py-0.5 rounded shadow-xs"
@@ -2345,46 +2649,63 @@ export default function LeagueTablePage() {
                                                             )}
                                                         </div>
                                                     </td>
-                                                    <td className={`px-2.5 sm:px-4 py-3 ${row.is_our_club ? 'font-bold text-primary' : 'font-medium text-foreground'}`}>
-                                                        <div className="flex items-center gap-2 flex-wrap">
-                                                            <span>{row.team_name}</span>
+                                                    <td className={`px-2 lg:px-3.5 py-2.5 min-w-[155px] lg:min-w-[205px] ${row.is_our_club ? 'font-bold text-primary' : 'font-medium text-foreground'}`}>
+                                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                                            <span className="whitespace-nowrap">{row.team_name}</span>
+                                                            {row.is_our_club && rowZone && (
+                                                                <span
+                                                                    className={`inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide border ${
+                                                                        rowZone === 'promotion'
+                                                                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35'
+                                                                            : rowZone === 'playoff'
+                                                                                ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/35'
+                                                                                : 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/35'
+                                                                    }`}
+                                                                >
+                                                                    {rowZone === 'promotion'
+                                                                        ? 'Promotion'
+                                                                        : rowZone === 'playoff'
+                                                                            ? 'Play-Offs'
+                                                                            : 'Relegation Zone'}
+                                                                </span>
+                                                            )}
                                                             {/* Feature #2: Next Opponent Spotlight Pill */}
                                                             {isNextOpp && (
-                                                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500 text-white px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide shadow-xs">
-                                                                    <Zap className="h-3 w-3 fill-white text-white" />
+                                                                <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-amber-500 text-white px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide shadow-xs">
+                                                                    <Zap className="h-3 w-3 fill-white text-white shrink-0" />
                                                                     Next Up {formattedNextDate ? `• ${formattedNextDate}` : ""} ({nextOpponentInfo?.is_home ? "H" : "A"})
                                                                 </span>
                                                             )}
                                                             {/* Feature #8: Unbeaten / Winning Streak Pill */}
                                                             {streakLabel && (
-                                                                <span className="inline-flex items-center rounded-full bg-orange-500/15 text-orange-700 dark:text-orange-300 border border-orange-500/35 px-2 py-0.5 text-[10px] font-bold tracking-tight">
+                                                                <span className="inline-flex items-center whitespace-nowrap rounded-full bg-orange-500/15 text-orange-700 dark:text-orange-300 border border-orange-500/35 px-2 py-0.5 text-[10px] font-bold tracking-tight">
                                                                     {streakLabel}
                                                                 </span>
                                                             )}
                                                             {unbeatenLabel && (
-                                                                <span className="inline-flex items-center rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35 px-2 py-0.5 text-[10px] font-bold tracking-tight">
+                                                                <span className="inline-flex items-center whitespace-nowrap rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35 px-2 py-0.5 text-[10px] font-bold tracking-tight">
                                                                     {unbeatenLabel}
                                                                 </span>
                                                             )}
                                                         </div>
                                                     </td>
-                                                    <td className="px-2 sm:px-4 py-3 text-center">{row.played}</td>
-                                                    <td className="hidden md:table-cell px-4 py-3 text-center">{row.won}</td>
-                                                    <td className="hidden md:table-cell px-4 py-3 text-center">{row.drawn}</td>
-                                                    <td className="hidden md:table-cell px-4 py-3 text-center">{row.lost}</td>
-                                                    <td className="hidden md:table-cell px-4 py-3 text-center text-muted-foreground">{row.goals_for ?? "-"}</td>
-                                                    <td className="hidden md:table-cell px-4 py-3 text-center text-muted-foreground">{row.goals_against ?? "-"}</td>
-                                                    <td className={`px-2 sm:px-4 py-3 text-center font-mono text-xs ${gdColorClass}`}>
+                                                    <td className="px-1.5 lg:px-3 py-2.5 text-center">{row.played}</td>
+                                                    <td className="hidden md:table-cell px-1.5 lg:px-3 py-2.5 text-center">{row.won}</td>
+                                                    <td className="hidden md:table-cell px-1.5 lg:px-3 py-2.5 text-center">{row.drawn}</td>
+                                                    <td className="hidden md:table-cell px-1.5 lg:px-3 py-2.5 text-center">{row.lost}</td>
+                                                    <td className="hidden md:table-cell px-1.5 lg:px-3 py-2.5 text-center text-muted-foreground">{hasGoalsData ? (row.goals_for ?? "-") : "—"}</td>
+                                                    <td className="hidden md:table-cell px-1.5 lg:px-3 py-2.5 text-center text-muted-foreground">{hasGoalsData ? (row.goals_against ?? "-") : "—"}</td>
+                                                    <td className={`px-1.5 lg:px-3 py-2.5 text-center font-mono text-xs ${gdColorClass}`}>
                                                         {row.goal_difference > 0 ? '+' + row.goal_difference : row.goal_difference}
                                                     </td>
-                                                    <td className="px-2.5 sm:px-4 py-3 text-center font-bold text-foreground whitespace-nowrap">
+                                                    <td className="px-2 lg:px-3 py-2.5 text-center font-bold text-foreground whitespace-nowrap">
                                                         {row.points}
                                                     </td>
-                                                    <td className="hidden md:table-cell px-4 py-3 text-center font-mono text-xs font-semibold text-muted-foreground whitespace-nowrap">
+                                                    <td className="hidden md:table-cell px-1.5 lg:px-3 py-2.5 text-center font-mono text-xs font-semibold text-muted-foreground whitespace-nowrap">
                                                         {rowPpg}
                                                     </td>
                                                     {/* Feature #6: Last 5 Form Pills */}
-                                                    <td className="px-2.5 sm:px-4 py-3 text-center whitespace-nowrap">
+                                                    <td className="pl-1.5 pr-2.5 lg:px-3.5 py-2.5 text-center whitespace-nowrap">
                                                         {formItems.length > 0 ? (
                                                             <div className="inline-flex items-center gap-1">
                                                                 {formItems.map((res, fIdx) => {

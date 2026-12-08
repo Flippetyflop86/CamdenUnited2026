@@ -81,6 +81,14 @@ export default function BillingPage() {
             setErrorMessage("Stripe checkout was cancelled. No charges were made.");
         }
 
+        try {
+            const preselected = localStorage.getItem("clubflow_selected_plan");
+            if (preselected === "Lifetime") {
+                setSelectedTier("Lifetime");
+                localStorage.removeItem("clubflow_selected_plan");
+            }
+        } catch {}
+
         loadBillingState(paymentParam === "success" ? sessionIdParam : null);
     }, [loadBillingState]);
 
@@ -221,6 +229,22 @@ export default function BillingPage() {
             color: "border-purple-600 bg-purple-50/10 ring-2 ring-purple-500/20",
             badge: "Full Access",
         },
+        {
+            id: "Lifetime" as SubscriptionTier,
+            name: "Founding 50 Lifetime Pass",
+            price: "149",
+            isOneTime: true,
+            description: "Limited to our first 50 clubs — pay once, own every Elite feature forever (£0/month).",
+            features: [
+                "Every Pro & Elite feature unlocked for life",
+                "Zero monthly fees — pay once, keep forever",
+                "Multi-squads, live FA Full-Time & Mitoo sync",
+                "Stripe Match Subs & Fines + Scouting & Analytics",
+                "Founding 50 Club status & priority feature requests",
+            ],
+            color: "border-amber-500 bg-amber-50/25 ring-2 ring-amber-500/30",
+            badge: "Founding 50 Only",
+        },
     ];
 
     return (
@@ -304,20 +328,30 @@ export default function BillingPage() {
                                 </p>
                                 <p className="text-2xl font-black mt-0.5">
                                     {sub.isPaymentConfigured
-                                        ? `${sub.tier} Plan`
+                                        ? sub.tier === "Lifetime"
+                                            ? "Founding 50 Lifetime Pass"
+                                            : `${sub.tier} Plan`
+                                        : selectedTier === "Lifetime"
+                                        ? "Founding 50 Lifetime Pass (Selected)"
                                         : `${selectedTier} Plan (Selected)`}
                                 </p>
                             </div>
 
                             {sub.isPaymentConfigured ? (
-                                <Button
-                                    onClick={handleCancel}
-                                    disabled={isCancelling}
-                                    variant="outline"
-                                    className="border-red-900/60 bg-red-950/20 text-red-400 hover:bg-red-950/40 hover:text-red-300 font-medium"
-                                >
-                                    {isCancelling ? "Cancelling..." : "Cancel Subscription"}
-                                </Button>
+                                sub.tier === "Lifetime" ? (
+                                    <span className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500/20 border border-amber-400/35 text-amber-300 text-xs font-bold">
+                                        🏆 Founding 50 Lifetime Member
+                                    </span>
+                                ) : (
+                                    <Button
+                                        onClick={handleCancel}
+                                        disabled={isCancelling}
+                                        variant="outline"
+                                        className="border-red-900/60 bg-red-950/20 text-red-400 hover:bg-red-950/40 hover:text-red-300 font-medium"
+                                    >
+                                        {isCancelling ? "Cancelling..." : "Cancel Subscription"}
+                                    </Button>
+                                )
                             ) : (
                                 <Button
                                     onClick={() => startStripeSubscription(selectedTier)}
@@ -331,7 +365,10 @@ export default function BillingPage() {
                                         </>
                                     ) : (
                                         <>
-                                            Subscribe via Stripe <ArrowUpRight className="h-4 w-4" />
+                                            {selectedTier === "Lifetime"
+                                                ? "Claim Founding 50 Pass (£149)"
+                                                : "Subscribe via Stripe"}{" "}
+                                            <ArrowUpRight className="h-4 w-4" />
                                         </>
                                     )}
                                 </Button>
@@ -365,7 +402,7 @@ export default function BillingPage() {
                 <h3 className="text-xl font-bold text-foreground mb-6 text-center">
                     Select Your Subscription Plan
                 </h3>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
                     {plans.map((plan) => {
                         const isCurrent = sub.tier === plan.id && sub.isPaymentConfigured;
                         const isSelected = selectedTier === plan.id && !sub.isPaymentConfigured;
@@ -393,7 +430,9 @@ export default function BillingPage() {
                                 <CardContent className="flex-1 space-y-6">
                                     <div>
                                         <span className="text-3xl font-black text-slate-900">£{plan.price}</span>
-                                        <span className="text-xs text-slate-500 font-medium"> / month</span>
+                                        <span className="text-xs text-slate-500 font-medium">
+                                            {(plan as any).isOneTime ? " / once (forever)" : " / month"}
+                                        </span>
                                     </div>
                                     <ul className="space-y-2.5 text-xs text-slate-600">
                                         {plan.features.map((feature, i) => (

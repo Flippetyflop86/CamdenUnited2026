@@ -15,6 +15,7 @@ const TeamRowSchema = z.object({
     goals_against: z.number().int().optional().default(0),
     goal_difference: z.number().int().optional().default(0),
     points: z.number().int().optional().default(0),
+    form: z.array(z.enum(['W', 'D', 'L'])).optional().default([]),
     is_our_club: z.boolean().optional().default(false),
 });
 
@@ -98,11 +99,15 @@ Return a valid JSON object strictly matching this schema:
       "drawn": 2,
       "lost": 1,
       "goals_for": 25,
-      "goals_against": 10
+      "goals_against": 10,
+      "goal_difference": 15,
+      "points": 23,
+      "form": ["W", "D", "W", "L", "W"]
     }
   ]
 }
 
+If Goals For / Goals Against are not shown in the image (e.g. FA Full-Time summary tables), set goals_for and goals_against to 0 and still extract goal_difference and points accurately. If a Form / Last 5 column is visible, extract form as an array of "W", "D", "L" from oldest (left) to newest (right); otherwise use [].
 DO NOT wrap the response in markdown blocks (e.g. \`\`\`json). Just output the raw JSON object.
 Extract all teams visible in the image.`;
 
@@ -138,14 +143,17 @@ Extract all teams visible in the image.`;
 
         // Normalization & Calculations
         teams = teams.map((team, index) => {
-            // Ensure position is sequential if missing or 0
             if (!team.position) team.position = index + 1;
-            
-            // Calculate GD rather than trusting OCR
-            team.goal_difference = team.goals_for - team.goals_against;
-            
-            // Calculate Points (Standard 3 points for win, 1 for draw)
-            team.points = (team.won * 3) + team.drawn;
+
+            // Preserve extracted GD on 6-column tables without GF/GA; compute when GF/GA exist
+            if (team.goals_for > 0 || team.goals_against > 0) {
+                team.goal_difference = team.goals_for - team.goals_against;
+            }
+
+            // Preserve explicit points (including points deductions) when provided, else compute 3*W + D
+            if (!team.points && (team.won > 0 || team.drawn > 0)) {
+                team.points = (team.won * 3) + team.drawn;
+            }
 
             // Fuzzy match club name
             if (clubName && isFuzzyMatch(clubName, team.team_name)) {

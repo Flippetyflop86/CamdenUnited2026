@@ -31,3 +31,7 @@ ts-debug.log*
 # temporary scratch directory
 /scratch
 
+# standalone lineup builder repo (deployed as its own separate project)
+/clubflow-lineup-site
+
+

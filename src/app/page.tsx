@@ -2396,6 +2396,12 @@ export default function LandingPage() {
                         <a href="#features" className="hover:text-white transition-colors">
                             Features
                         </a>
+                        <a href="#pricing" className="hover:text-white transition-colors inline-flex items-center gap-1.5">
+                            <span>Pricing</span>
+                            <span className="px-1.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/35 text-amber-300 text-[10px] font-extrabold uppercase tracking-wide">
+                                Founding 50
+                            </span>
+                        </a>
                         <a href="#faq" className="hover:text-white transition-colors">
                             FAQ
                         </a>
@@ -2453,6 +2459,13 @@ export default function LandingPage() {
                                 className="py-1.5"
                             >
                                 Features
+                            </a>
+                            <a
+                                href="#pricing"
+                                onClick={() => setMobileMenuOpen(false)}
+                                className="py-1.5 text-amber-300"
+                            >
+                                Pricing (Founding 50 Pass)
                             </a>
                             <a
                                 href="#faq"
@@ -2531,6 +2544,13 @@ export default function LandingPage() {
                             <p className="text-xs text-neutral-500">
                                 30-day free full access • No card needed • Paste squad straight from WhatsApp
                             </p>
+                            <a
+                                href="#pricing"
+                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-amber-500/10 hover:bg-amber-500/15 border border-amber-400/30 text-amber-300 text-xs font-bold transition-colors"
+                            >
+                                <Trophy className="w-3.5 h-3.5 text-amber-400" />
+                                <span>Founding 50 Clubs Lifetime Pass available — pay once, £0/month forever →</span>
+                            </a>
                         </div>
                     </div>
 
@@ -3272,6 +3292,177 @@ export default function LandingPage() {
                 </section>
 
                 {/* =================================================================
+                    SECTION 3B: PRICING & FOUNDING 50 CLUBS LIFETIME PASS (#pricing)
+                ================================================================= */}
+                <section
+                    id="pricing"
+                    className="py-16 sm:py-24 border-t border-white/[0.07] px-4 sm:px-6 lg:px-8 scroll-mt-20"
+                >
+                    <div className="max-w-6xl mx-auto">
+                        <div className="text-center max-w-3xl mx-auto mb-12">
+                            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-400/30 text-amber-300 text-xs font-bold uppercase tracking-wider mb-3">
+                                <Trophy className="w-3.5 h-3.5 text-amber-400" />
+                                <span>Simple Club Pricing • Zero Per-Player Fees</span>
+                            </div>
+                            <h2 className="text-3xl sm:text-5xl font-black tracking-tight text-white">
+                                Lock in the Founding 50 Lifetime Pass — or pay monthly
+                            </h2>
+                            <p className="mt-3.5 text-sm sm:text-base text-neutral-400 leading-relaxed">
+                                Every workspace starts with 30 days of full access free (no card required). Our first 50 clubs can skip monthly bills forever with a single one-off Founding Pass.
+                            </p>
+                        </div>
+
+                        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
+                            {/* Plan 1: Grassroots Monthly */}
+                            <div className="rounded-3xl bg-[#0d1323] border border-white/10 p-6 sm:p-8 flex flex-col justify-between">
+                                <div className="space-y-5">
+                                    <div>
+                                        <h3 className="text-lg font-extrabold text-white">Grassroots Monthly</h3>
+                                        <p className="text-xs text-neutral-400 mt-1">
+                                            Core weekly tools for a single Saturday or Sunday squad.
+                                        </p>
+                                    </div>
+
+                                    <div className="flex items-baseline gap-1.5">
+                                        <span className="text-4xl font-black text-white">£4.99</span>
+                                        <span className="text-xs font-semibold text-neutral-400">/ month</span>
+                                    </div>
+
+                                    <ul className="space-y-2.5 text-xs sm:text-sm text-neutral-300">
+                                        {[
+                                            "30-day free trial (no card required)",
+                                            "Squad profiles, appearances, goals & cards",
+                                            "Training attendance & commitment streaks",
+                                            "Matchday Planner & 18+ formations",
+                                            "Live FA Full-Time & Mitoo table sync",
+                                            "1-click WhatsApp matchday & training polls",
+                                        ].map((feat) => (
+                                            <li key={feat} className="flex items-start gap-2.5">
+                                                <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                                                <span>{feat}</span>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                </div>
+
+                                <div className="pt-7">
+                                    <Link
+                                        href="/signup"
+                                        className="w-full py-3.5 px-5 rounded-xl bg-white/[0.06] hover:bg-white/10 border border-white/10 text-white font-bold text-sm inline-flex items-center justify-center gap-2 transition-colors"
+                                    >
+                                        <span>Start 30-Day Free Trial</span>
+                                        <ArrowRight className="w-4 h-4" />
+                                    </Link>
+                                </div>
+                            </div>
+
+                            {/* Plan 2: FEATURED FOUNDING 50 CLUBS LIFETIME PASS */}
+                            <div className="rounded-3xl bg-gradient-to-b from-[#1a150b] via-[#111729] to-[#0d1323] border-2 border-amber-400/70 p-6 sm:p-8 flex flex-col justify-between relative shadow-2xl shadow-amber-500/10 lg:-translate-y-2">
+                                <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 px-3.5 py-1 rounded-full bg-amber-400 text-slate-950 font-black text-[11px] uppercase tracking-wider shadow-lg whitespace-nowrap">
+                                    🏆 Founding 50 Clubs — Limited Offer
+                                </div>
+
+                                <div className="space-y-5 pt-1">
+                                    <div>
+                                        <div className="flex items-center justify-between gap-2">
+                                            <h3 className="text-xl font-black text-white">Founding Club Lifetime Pass</h3>
+                                        </div>
+                                        <p className="text-xs text-amber-200/80 mt-1">
+                                            Pay once — less than £8 per player once across a squad — and never pay a monthly subscription again.
+                                        </p>
+                                    </div>
+
+                                    <div>
+                                        <div className="flex items-baseline gap-2">
+                                            <span className="text-4xl sm:text-5xl font-black text-white">£149</span>
+                                            <span className="text-xs font-bold text-amber-300 uppercase tracking-wide">
+                                                one-time • £0/month forever
+                                            </span>
+                                        </div>
+                                        <p className="text-[11px] text-neutral-400 mt-1">
+                                            Closes permanently once 50 Founding Clubs join (reverts to £9.99–£19.99/mo).
+                                        </p>
+                                    </div>
+
+                                    <ul className="space-y-2.5 text-xs sm:text-sm text-neutral-100">
+                                        {[
+                                            "Every Pro & Elite feature unlocked for life",
+                                            "Multi-squad hub (First Team, Reserves, U18s, Vets)",
+                                            "Collect player match subs & fines (Apple Pay / Card)",
+                                            "Live FA Full-Time & Mitoo standings + fixture sync",
+                                            "Opposition scouting reports & player recruitment board",
+                                            "All future ClubFlow updates included at £0/month",
+                                            "Direct founder priority for new feature requests",
+                                        ].map((feat) => (
+                                            <li key={feat} className="flex items-start gap-2.5">
+                                                <Check className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                                                <span className="font-medium">{feat}</span>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                </div>
+
+                                <div className="pt-7 space-y-2">
+                                    <Link
+                                        href="/signup?plan=founding50"
+                                        className="w-full py-4 px-5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-sm inline-flex items-center justify-center gap-2 shadow-lg shadow-amber-400/20 transition-all"
+                                    >
+                                        <span>Claim Founding 50 Lifetime Pass</span>
+                                        <ArrowRight className="w-4 h-4" />
+                                    </Link>
+                                    <p className="text-[11px] text-center text-neutral-400">
+                                        Set up your workspace free first • Activate inside Billing anytime
+                                    </p>
+                                </div>
+                            </div>
+
+                            {/* Plan 3: Pro & Elite Club Monthly */}
+                            <div className="rounded-3xl bg-[#0d1323] border border-white/10 p-6 sm:p-8 flex flex-col justify-between">
+                                <div className="space-y-5">
+                                    <div>
+                                        <h3 className="text-lg font-extrabold text-white">Pro Club Monthly</h3>
+                                        <p className="text-xs text-neutral-400 mt-1">
+                                            Full financial, match subs, scouting &amp; multi-squad control billed monthly.
+                                        </p>
+                                    </div>
+
+                                    <div className="flex items-baseline gap-1.5">
+                                        <span className="text-4xl font-black text-white">£9.99</span>
+                                        <span className="text-xs font-semibold text-neutral-400">/ month</span>
+                                    </div>
+
+                                    <ul className="space-y-2.5 text-xs sm:text-sm text-neutral-300">
+                                        {[
+                                            "Everything in Grassroots Monthly",
+                                            "Match Subs & Fines (Apple Pay / Google Pay / Card)",
+                                            "Automatic unpaid subs reminders",
+                                            "Club Finance Ledger & Sponsorship tracker",
+                                            "Recruitment & trialist pipeline",
+                                            "Cancel anytime in 1 click",
+                                        ].map((feat) => (
+                                            <li key={feat} className="flex items-start gap-2.5">
+                                                <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                                                <span>{feat}</span>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                </div>
+
+                                <div className="pt-7">
+                                    <Link
+                                        href="/signup"
+                                        className="w-full py-3.5 px-5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-sm inline-flex items-center justify-center gap-2 shadow-lg shadow-red-600/20 transition-colors"
+                                    >
+                                        <span>Start 30-Day Free Trial</span>
+                                        <ArrowRight className="w-4 h-4" />
+                                    </Link>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                {/* =================================================================
                     SECTION 4: FREQUENTLY ASKED QUESTIONS (#faq)
                 ================================================================= */}
                 <section
@@ -3372,6 +3563,9 @@ export default function LandingPage() {
                         </a>
                         <a href="#features" className="hover:text-neutral-300">
                             Features
+                        </a>
+                        <a href="#pricing" className="hover:text-neutral-300 text-amber-300/90 font-semibold">
+                            Founding 50 Pass
                         </a>
                         <a href="#faq" className="hover:text-neutral-300">
                             FAQ

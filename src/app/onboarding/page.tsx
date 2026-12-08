@@ -205,7 +205,7 @@ const WORKSPACE_STEPS: { step: OnboardingStepId; shortLabel: string; required: b
     { step: 2, shortLabel: "Your Club", required: true },
     { step: 3, shortLabel: "Your Role", required: true },
     { step: 4, shortLabel: "Squad", required: false },
-    { step: 5, shortLabel: "Football Week", required: false },
+    { step: 5, shortLabel: "7-Day Flow", required: false },
     { step: 6, shortLabel: "Priorities", required: false },
     { step: 7, shortLabel: "Ready", required: true },
 ];
@@ -641,7 +641,7 @@ function MatchweekRhythmChart({
             return {
                 short: dayName.slice(0, 3),
                 heightPct: 100,
-                tag: "Matchday",
+                tag: compact ? "Match" : "Matchday",
                 detail: "Starting XI & Result",
                 color: accentHex,
                 active: true,
@@ -651,7 +651,7 @@ function MatchweekRhythmChart({
             return {
                 short: dayName.slice(0, 3),
                 heightPct: 84,
-                tag: "Train + XI",
+                tag: compact ? "Train+XI" : "Train + XI",
                 detail: "Session & Selection",
                 color: "#10b981",
                 active: true,
@@ -661,7 +661,7 @@ function MatchweekRhythmChart({
             return {
                 short: dayName.slice(0, 3),
                 heightPct: 76,
-                tag: "Training",
+                tag: compact ? "Train" : "Training",
                 detail: trainingTime || "Session",
                 color: "#10b981",
                 active: true,
@@ -671,7 +671,7 @@ function MatchweekRhythmChart({
             return {
                 short: dayName.slice(0, 3),
                 heightPct: 54,
-                tag: "Selection",
+                tag: compact ? "XI" : "Selection",
                 detail: "Availability & XI",
                 color: "#0ea5e9",
                 active: true,
@@ -1115,6 +1115,111 @@ function OnboardingFlowInner() {
 
         setStep(targetStep);
         setHasHydratedFromServer(true);
+
+        // If user claimed a pre-built club preview link (/claim/[id]), auto-apply its colours, standings & fixtures
+        if (typeof window !== "undefined" && !isRerun && clubId) {
+            try {
+                const claimedRaw = localStorage.getItem("clubflow_claimed_preview");
+                if (claimedRaw) {
+                    const claimed = JSON.parse(claimedRaw);
+                    localStorage.removeItem("clubflow_claimed_preview");
+                    if (claimed && claimed.clubName) {
+                        setClubName(claimed.clubName);
+                        if (claimed.primaryColor) {
+                            setPrimaryColor(claimed.primaryColor);
+                            setHomeKitShirt(claimed.primaryColor);
+                        }
+                        if (claimed.awayColor) {
+                            setAwayKitShirt(claimed.awayColor);
+                        }
+                        if (claimed.logoUrl) {
+                            setLogoPreview(claimed.logoUrl);
+                        }
+                        if (claimed.competition) {
+                            setCompetition(claimed.competition);
+                        }
+                        if (claimed.location) {
+                            setLocation(claimed.location);
+                        }
+                        if (claimed.leagueUrl) {
+                            setLeagueUrlInput(claimed.leagueUrl);
+                        }
+                        setStep(2);
+
+                        const claimedStandings = Array.isArray(claimed.standings) ? claimed.standings : [];
+                        const claimedFixtures = Array.isArray(claimed.fixtures) ? claimed.fixtures : [];
+
+                        (async () => {
+                            try {
+                                if (claimedStandings.length > 0) {
+                                    localStorage.setItem(
+                                        `clubflow_league_table_${clubId}`,
+                                        JSON.stringify(claimedStandings)
+                                    );
+                                    const cachePayload = JSON.stringify({
+                                        teams: claimedStandings,
+                                        connectedUrl: claimed.leagueUrl || undefined,
+                                        updatedAt: new Date().toISOString(),
+                                    });
+                                    await supabase.from("documents").insert({
+                                        club_id: clubId,
+                                        name: "League Standings Cache",
+                                        type: "JSON",
+                                        category: "LEAGUE_TABLE_CACHE",
+                                        url: cachePayload,
+                                    });
+                                    const teamInserts = claimedStandings
+                                        .map((r: any) => String(r.team_name || "").trim())
+                                        .filter(Boolean)
+                                        .map((name: string) => ({ club_id: clubId, name }));
+                                    if (teamInserts.length > 0) {
+                                        await supabase.from("league_teams").insert(teamInserts);
+                                    }
+                                }
+                                if (claimedFixtures.length > 0) {
+                                    const compFallback = claimed.competition || "League";
+                                    const matchRows = claimedFixtures.map((m: any) => ({
+                                        club_id: clubId,
+                                        date: m.date,
+                                        time: m.time || "15:00",
+                                        opponent: m.opponent,
+                                        is_home: Boolean(m.is_home),
+                                        result: m.result || "Pending",
+                                        scoreline: m.scoreline || null,
+                                        competition: m.competition || compFallback,
+                                        notes: m.notes || null,
+                                    }));
+                                    await supabase.from("matches").insert(matchRows);
+                                }
+                                await updateSettings({
+                                    name: claimed.clubName,
+                                    primaryColor: claimed.primaryColor || "#dc2626",
+                                    homeKitShirt: claimed.primaryColor || "#dc2626",
+                                    awayKitShirt: claimed.awayColor || "#1e293b",
+                                    ...(claimed.logoUrl ? { logo: claimed.logoUrl } : {}),
+                                    ...(claimed.leagueUrl ? { leagueUrl: claimed.leagueUrl } : {}),
+                                    ...(claimed.leaguePosition ? { leaguePosition: claimed.leaguePosition } : {}),
+                                    ...(claimed.competition ? { defaultCompetition: claimed.competition } : {}),
+                                    ...(claimed.location ? { location: claimed.location, homeGround: claimed.location } : {}),
+                                    ...(claimedStandings.length > 0
+                                        ? {
+                                              lastImportHistory: {
+                                                  leagueTable: claimedStandings,
+                                                  updatedAt: new Date().toISOString(),
+                                              },
+                                          }
+                                        : {}),
+                                });
+                                setLeagueSyncSummary({
+                                    type: "success",
+                                    text: `Pre-loaded ${claimed.clubName}'s settings${claimedStandings.length > 0 ? `, ${claimedStandings.length}-team league table` : ""}${claimedFixtures.length > 0 ? ` & ${claimedFixtures.length} fixtures` : ""} from your claimed preview!`,
+                                });
+                            } catch {}
+                        })();
+                    }
+                }
+            } catch {}
+        }
     }, [authLoading, isLoaded, user, clubId, settings, isRerun, stepParamRaw, hasHydratedFromServer]);
 
     // Load live players from `public.players` for this club so Step 4 & Step 7 always reflect genuine DB records
@@ -1351,7 +1456,12 @@ function OnboardingFlowInner() {
             const fixturesData = await fetch("/api/sync-fixtures", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ url: effectiveFixturesUrl, clubName: targetClub, clubId }),
+                body: JSON.stringify({
+                    url: effectiveFixturesUrl,
+                    teamPageUrl: leagueData?.teamPageUrl || undefined,
+                    clubName: targetClub,
+                    clubId,
+                }),
             })
                 .then((r) => r.json())
                 .catch(() => null);
@@ -2431,6 +2541,7 @@ function OnboardingFlowInner() {
                 normalTrainingTime: activeWeekdays.length > 0 ? normalTrainingTime || null : null,
                 normalMatchday: normalMatchday || null,
                 normalSelectionDay: normalSelectionDay || null,
+                autoCreateWeeklyTraining: Boolean(activeWeekdays.length > 0 && autoCreateWeeklyTraining),
                 selectedPriorities,
                 isOnboarded: true,
                 onboardingStep: 8,
@@ -3760,11 +3871,20 @@ function OnboardingFlowInner() {
                                                     setSquadEntryMode(tab.id);
                                                     setSquadFeedback(null);
                                                 }}
-                                                className={`flex items-center justify-center gap-1.5 h-10 px-2.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                                                style={
                                                     active
-                                                        ? "bg-zinc-900 text-white border-zinc-900"
-                                                        : "bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100"
-                                                }`}
+                                                        ? {
+                                                              backgroundColor: "#18181b",
+                                                              color: "#ffffff",
+                                                              borderColor: "#18181b",
+                                                          }
+                                                        : {
+                                                              backgroundColor: "#f8fafc",
+                                                              color: "#3f3f46",
+                                                              borderColor: "#e4e4e7",
+                                                          }
+                                                }
+                                                className="flex items-center justify-center gap-1.5 h-10 px-2.5 rounded-xl text-xs font-bold border transition-all cursor-pointer"
                                             >
                                                 <Icon className="h-3.5 w-3.5 shrink-0" />
                                                 <span className="truncate">{tab.label}</span>
@@ -3834,15 +3954,12 @@ function OnboardingFlowInner() {
                                     <div className="space-y-1.5">
                                         <div className="flex items-center justify-between">
                                             <span className="block text-xs font-bold text-zinc-800">
-                                                Position <span className="text-zinc-400 font-normal">(optional — tap to select &amp; filter)</span>
+                                                Position <span className="text-zinc-400 font-normal">(optional)</span>
                                             </span>
                                             {manualPosition !== "TBC" && (
                                                 <button
                                                     type="button"
-                                                    onClick={() => {
-                                                        setManualPosition("TBC");
-                                                        setRosterPositionFilter("ALL");
-                                                    }}
+                                                    onClick={() => setManualPosition("TBC")}
                                                     className="text-[11px] font-bold text-zinc-500 hover:text-zinc-900 cursor-pointer"
                                                 >
                                                     Clear ({manualPosition})
@@ -3856,15 +3973,9 @@ function OnboardingFlowInner() {
                                                     <button
                                                         key={pos.code}
                                                         type="button"
-                                                        onClick={() => {
-                                                            if (active) {
-                                                                setManualPosition("TBC");
-                                                                setRosterPositionFilter("ALL");
-                                                            } else {
-                                                                setManualPosition(pos.code);
-                                                                setRosterPositionFilter(pos.code);
-                                                            }
-                                                        }}
+                                                        onClick={() =>
+                                                            setManualPosition(active ? "TBC" : pos.code)
+                                                        }
                                                         className={`h-10 rounded-xl text-xs font-extrabold border transition-colors cursor-pointer ${
                                                             active
                                                                 ? "border-transparent shadow-2xs"
@@ -4148,15 +4259,21 @@ function OnboardingFlowInner() {
                                                 <button
                                                     key={f.key}
                                                     type="button"
-                                                    onClick={() => {
-                                                        setRosterPositionFilter(f.key);
-                                                        if (f.key === "ALL") setManualPosition("TBC");
-                                                    }}
-                                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                                                    onClick={() => setRosterPositionFilter(f.key)}
+                                                    style={
                                                         active
-                                                            ? "bg-zinc-900 text-white border-zinc-900"
-                                                            : "bg-zinc-50 text-zinc-600 border-zinc-200 hover:bg-zinc-100"
-                                                    }`}
+                                                            ? {
+                                                                  backgroundColor: "#18181b",
+                                                                  color: "#ffffff",
+                                                                  borderColor: "#18181b",
+                                                              }
+                                                            : {
+                                                                  backgroundColor: "#f8fafc",
+                                                                  color: "#52525b",
+                                                                  borderColor: "#e4e4e7",
+                                                              }
+                                                    }
+                                                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer"
                                                 >
                                                     {f.label}
                                                 </button>

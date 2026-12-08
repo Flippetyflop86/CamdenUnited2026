@@ -22,6 +22,8 @@ export default function SignupPage() {
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState("");
     const [hasTrackedStart, setHasTrackedStart] = useState(false);
+    const [claimBannerClub, setClaimBannerClub] = useState<string | null>(null);
+    const [selectedFoundingPlan, setSelectedFoundingPlan] = useState(false);
     const router = useRouter();
 
     useEffect(() => {
@@ -29,8 +31,34 @@ export default function SignupPage() {
         try {
             const params = new URLSearchParams(window.location.search);
             const prefillClub = params.get("club")?.trim();
+            const claimId = params.get("claim")?.trim();
+            const planParam = params.get("plan")?.trim().toLowerCase();
+
             if (prefillClub) {
                 setClubName(prefillClub);
+            }
+            if (planParam === "founding50" || planParam === "lifetime") {
+                setSelectedFoundingPlan(true);
+                localStorage.setItem("clubflow_selected_plan", "Lifetime");
+            }
+            if (claimId) {
+                setClaimBannerClub(prefillClub || "your club");
+                const cachedRaw = localStorage.getItem("clubflow_claimed_preview");
+                const cachedParsed = cachedRaw ? JSON.parse(cachedRaw) : null;
+                if (!cachedParsed || cachedParsed.id !== claimId) {
+                    fetch(`/api/public/club-preview/${encodeURIComponent(claimId)}`)
+                        .then((r) => r.json())
+                        .then((d) => {
+                            if (d?.success && d?.preview) {
+                                localStorage.setItem("clubflow_claimed_preview", JSON.stringify(d.preview));
+                                if (d.preview.clubName) {
+                                    setClubName(d.preview.clubName);
+                                    setClaimBannerClub(d.preview.clubName);
+                                }
+                            }
+                        })
+                        .catch(() => {});
+                }
             }
         } catch {}
     }, []);
@@ -250,6 +278,16 @@ export default function SignupPage() {
                     </CardHeader>
                     <form onSubmit={handleSignup} onFocusCapture={handleFormEngagement}>
                         <CardContent className="space-y-4">
+                            {claimBannerClub && (
+                                <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-300 font-semibold">
+                                    ✓ Claiming pre-built workspace for <strong className="text-white">{claimBannerClub}</strong> — your standings, kit colours &amp; fixtures will load automatically.
+                                </div>
+                            )}
+                            {selectedFoundingPlan && (
+                                <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200 font-semibold">
+                                    🏆 <strong className="text-white">Founding 50 Clubs Lifetime Pass (£149 once)</strong> selected — create your club hub first, then activate your Founding Pass anytime in Billing.
+                                </div>
+                            )}
                             {error && (
                                 <Alert variant="destructive" className="bg-red-950/50 border-red-900 text-red-400">
                                     <AlertCircle className="h-4 w-4" />

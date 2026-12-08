@@ -112,7 +112,7 @@ async function handleScheduledLeagueAndSquadSync(request: Request) {
         // 2. Sync League Table & Fixtures for clubs with a configured league_url (#22)
         let clubsQuery = supabase
             .from("clubs")
-            .select("id, name, league_url, league_position, last_import_history");
+            .select("id, name, league_url, league_position, default_competition, last_import_history");
         if (scopedClubId) {
             clubsQuery = clubsQuery.eq("id", scopedClubId);
         } else {
@@ -135,11 +135,15 @@ async function handleScheduledLeagueAndSquadSync(request: Request) {
                     body: JSON.stringify({
                         url: leagueUrl,
                         clubName: club.name || "Club",
+                        clubId: club.id,
+                        divisionHint: (club as any).default_competition || undefined,
                     }),
                 });
                 const syncData = await syncRes.json().catch(() => null);
                 const rawRows: any[] = Array.isArray(syncData?.standings)
                     ? syncData.standings
+                    : Array.isArray(syncData?.teams)
+                    ? syncData.teams
                     : Array.isArray(syncData?.table)
                     ? syncData.table
                     : [];
@@ -179,6 +183,7 @@ async function handleScheduledLeagueAndSquadSync(request: Request) {
                     });
 
                     const ourRow = normalizedRows.find((r) => r.is_our_club);
+                    const resolvedLeagueUrl = syncData?.resolvedUrl || leagueUrl;
                     const nextHistory = {
                         ...(club.last_import_history || {}),
                         leagueTable: normalizedRows,
@@ -193,7 +198,11 @@ async function handleScheduledLeagueAndSquadSync(request: Request) {
                         })
                         .eq("id", club.id);
 
-                    const tablePayload = JSON.stringify(normalizedRows);
+                    const tablePayload = JSON.stringify({
+                        teams: normalizedRows,
+                        connectedUrl: resolvedLeagueUrl,
+                        updatedAt: nowIso,
+                    });
                     const { data: existingCache } = await supabase
                         .from("documents")
                         .select("id")
@@ -224,8 +233,10 @@ async function handleScheduledLeagueAndSquadSync(request: Request) {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
-                        url: leagueUrl,
+                        url: syncData?.resolvedUrl || leagueUrl,
+                        teamPageUrl: syncData?.teamPageUrl || undefined,
                         clubName: club.name || "Club",
+                        clubId: club.id,
                     }),
                 });
                 const fixData = await fixRes.json().catch(() => null);
