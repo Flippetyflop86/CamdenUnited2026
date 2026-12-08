@@ -17,6 +17,7 @@ import {
     parsePlayerNoteDate,
     formatPlayerNoteDate,
     getLoanExpiryStatus,
+    evaluatePlayerAutoReturn,
 } from "@/lib/utils";
 import { useClub } from "@/context/club-context";
 import { useAuth } from "@/context/auth-context";
@@ -919,21 +920,28 @@ export default function SquadPage() {
                 let effectiveMedStatus = p.medical_status as MedicalStatus;
                 let effectiveAvailability = p.availability;
                 let effectiveNotes = p.notes || "";
+                let suspensionProgressLabel: string | undefined;
                 if (!dep.isFormer) {
-                    const injuryExpired =
-                        (effectiveMedStatus === "Injured" || effectiveMedStatus === "Doubtful") &&
-                        Boolean(rawReturnDate && rawReturnDate <= todayIso);
-                    const holidayExpired =
-                        effectiveMedStatus === "Holiday" &&
-                        Boolean(p.holiday_end && String(p.holiday_end).slice(0, 10) < todayIso);
-                    if (injuryExpired || holidayExpired) {
+                    const completedCompetitiveDates = (matches || [])
+                        .filter((m: any) => {
+                            if (!m.result || m.result === "Pending") return false;
+                            const comp = String(m.competition || "").toLowerCase();
+                            return !comp.includes("friendly") && !comp.includes("trial") && !comp.includes("pre-season");
+                        })
+                        .map((m: any) => String(m.date || "").slice(0, 10))
+                        .filter(Boolean);
+                    const autoEval = evaluatePlayerAutoReturn({
+                        medicalStatus: effectiveMedStatus,
+                        notes: effectiveNotes,
+                        holidayEnd: p.holiday_end,
+                        todayIso,
+                        completedCompetitiveMatchDates: completedCompetitiveDates,
+                    });
+                    suspensionProgressLabel = autoEval.suspensionProgressLabel;
+                    if (autoEval.shouldAutoClear) {
                         effectiveMedStatus = "Available";
                         effectiveAvailability = true;
-                        effectiveNotes = effectiveNotes
-                            .replace(/\[RETURN_DATE:[^\]]*\]\s*/g, "")
-                            .replace(/\[INJURY:[^\]]*\]\s*/g, "")
-                            .replace(/\[OUT_DURATION:[^\]]*\]\s*/g, "")
-                            .trim();
+                        effectiveNotes = autoEval.cleanedNotes;
                         autoHealedReturnPlayers.push({ id: p.id, cleanedNotes: effectiveNotes });
                     }
                 }
@@ -977,8 +985,8 @@ export default function SquadPage() {
                     injuryType: p.notes && p.notes.match(/\[INJURY:(.*?)\]/) ? p.notes.match(/\[INJURY:(.*?)\]/)![1] : undefined,
                     injuryDuration: effectiveNotes && effectiveNotes.match(/\[OUT_DURATION:(.*?)\]/) ? effectiveNotes.match(/\[OUT_DURATION:(.*?)\]/)![1] : undefined,
                     injuryReturnDate: effectiveMedStatus === "Injured" || effectiveMedStatus === "Doubtful" ? rawReturnDate : undefined,
-                    suspensionReason: p.notes && p.notes.match(/\[SUSPENSION_REASON:(.*?)\]/) ? p.notes.match(/\[SUSPENSION_REASON:(.*?)\]/)![1] : undefined,
-                    suspensionDuration: p.notes && p.notes.match(/\[SUSPENSION_DURATION:(.*?)\]/) ? p.notes.match(/\[SUSPENSION_DURATION:(.*?)\]/)![1] : undefined,
+                    suspensionReason: effectiveMedStatus === "Suspended" && effectiveNotes.match(/\[SUSPENSION_REASON:(.*?)\]/) ? effectiveNotes.match(/\[SUSPENSION_REASON:(.*?)\]/)![1] : undefined,
+                    suspensionDuration: effectiveMedStatus === "Suspended" ? (suspensionProgressLabel || (effectiveNotes.match(/\[SUSPENSION_DURATION:(.*?)\]/) ? effectiveNotes.match(/\[SUSPENSION_DURATION:(.*?)\]/)![1] : undefined)) : undefined,
                     isInTrainingSquad: p.is_in_training_squad,
                     isInMatchdayTracker: p.is_in_matchday_tracker,
                     secondaryPositions: p.secondary_position ? p.secondary_position.split(",").map((s: string) => s.trim() as Position) : [],
@@ -1634,8 +1642,18 @@ export default function SquadPage() {
             if (updatedPlayer.injuryReturnDate) finalNotes = `${finalNotes} [RETURN_DATE:${updatedPlayer.injuryReturnDate.trim()}]`.trim();
         }
         if (updatedPlayer.medicalStatus === "Suspended") {
+            const existingSuspStart = originalPlayer?.notes?.match(/\[SUSPENSION_START:([^\]]+)\]/)?.[1]?.trim();
+            const cleanDuration = (updatedPlayer.suspensionDuration || "")
+                .replace(/\(\d+\s*games?\s*left\)/i, "")
+                .replace(/^\d+\/(\d+)\s*served/i, "$1 matches")
+                .trim();
             if (updatedPlayer.suspensionReason) finalNotes = `${finalNotes} [SUSPENSION_REASON:${updatedPlayer.suspensionReason}]`.trim();
-            if (updatedPlayer.suspensionDuration) finalNotes = `${finalNotes} [SUSPENSION_DURATION:${updatedPlayer.suspensionDuration}]`.trim();
+            if (cleanDuration) finalNotes = `${finalNotes} [SUSPENSION_DURATION:${cleanDuration}]`.trim();
+            const startTagDate =
+                originalPlayer?.medicalStatus === "Suspended" && existingSuspStart
+                    ? existingSuspStart
+                    : new Date().toISOString().split("T")[0];
+            finalNotes = `${finalNotes} [SUSPENSION_START:${startTagDate}]`.trim();
         }
 
         if (origDep.isFormer) {
@@ -3743,12 +3761,24 @@ export default function SquadPage() {
                                             className="h-8 text-sm bg-white"
                                         />
                                     </div>
-                                    <div className="space-y-1">
-                                        <label className="block text-xs font-medium text-slate-600">Suspension Duration (matches/days)</label>
+                                    <div className="space-y-1.5">
+                                        <label className="block text-xs font-medium text-slate-600">Suspension Ban Length (Auto-Counts Matches &amp; Restores Available)</label>
+                                        <div className="flex flex-wrap gap-1.5">
+                                            {["1 match", "2 matches", "3 matches"].map((preset) => (
+                                                <button
+                                                    key={preset}
+                                                    type="button"
+                                                    onClick={() => setEditingPlayer({ ...editingPlayer, suspensionDuration: preset })}
+                                                    className={`px-2.5 py-1 rounded text-[11px] font-bold border ${(editingPlayer.suspensionDuration || "").toLowerCase().startsWith(preset.slice(0, 1)) ? "bg-red-600 text-white border-red-600" : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"}`}
+                                                >
+                                                    {preset}
+                                                </button>
+                                            ))}
+                                        </div>
                                         <Input
                                             value={editingPlayer.suspensionDuration || ""}
                                             onChange={(e) => setEditingPlayer({ ...editingPlayer, suspensionDuration: e.target.value })}
-                                            placeholder="e.g. 3 matches"
+                                            placeholder="e.g. 3 matches (or 14 days)"
                                             className="h-8 text-sm bg-white"
                                         />
                                     </div>

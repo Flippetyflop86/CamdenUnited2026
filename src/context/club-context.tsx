@@ -80,6 +80,14 @@ export interface ClubSettings {
     equalPlayTimeEnabled: boolean;
     defaultMatchDuration: number;
     matchdayConfirmDefaults?: MatchdayConfirmDefaults;
+    gkKitColor?: string;
+    clubMode?: "adult" | "youth";
+    autoCreateWeeklyTraining?: boolean;
+    homeMeetOffsetMinutes?: number;
+    awayMeetOffsetMinutes?: number;
+    matchdayRulesNote?: string;
+    defaultMatchSubsAmount?: number;
+    pinnedNavHrefs?: string[];
 }
 
 interface ClubContextType {
@@ -151,7 +159,15 @@ const defaultSettings: ClubSettings = {
     enabledMatchFormats: ["11v11"],
     equalPlayTimeEnabled: false,
     defaultMatchDuration: 90,
-    matchdayConfirmDefaults: {}
+    matchdayConfirmDefaults: {},
+    gkKitColor: "#10b981",
+    clubMode: "adult",
+    autoCreateWeeklyTraining: false,
+    homeMeetOffsetMinutes: 60,
+    awayMeetOffsetMinutes: 75,
+    matchdayRulesNote: "",
+    defaultMatchSubsAmount: 5,
+    pinnedNavHrefs: [],
 };
 
 const ClubContext = createContext<ClubContextType | undefined>(undefined);
@@ -459,7 +475,29 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
                         enabledMatchFormats: parsedEnabledFormats,
                         equalPlayTimeEnabled: parsedEqualPlayTime,
                         defaultMatchDuration: parsedDefaultDuration,
-                        matchdayConfirmDefaults: parsedConfirmDefaults
+                        matchdayConfirmDefaults: parsedConfirmDefaults,
+                        gkKitColor: parsedOnboardingState.gkKitColor || "#10b981",
+                        clubMode: parsedOnboardingState.clubMode === "youth" ? "youth" : "adult",
+                        autoCreateWeeklyTraining: Boolean(parsedOnboardingState.autoCreateWeeklyTraining),
+                        homeMeetOffsetMinutes:
+                            typeof parsedOnboardingState.homeMeetOffsetMinutes === "number"
+                                ? parsedOnboardingState.homeMeetOffsetMinutes
+                                : 60,
+                        awayMeetOffsetMinutes:
+                            typeof parsedOnboardingState.awayMeetOffsetMinutes === "number"
+                                ? parsedOnboardingState.awayMeetOffsetMinutes
+                                : 75,
+                        matchdayRulesNote:
+                            typeof parsedOnboardingState.matchdayRulesNote === "string"
+                                ? parsedOnboardingState.matchdayRulesNote
+                                : parsedConfirmDefaults.pollAdditionalNotes || "",
+                        defaultMatchSubsAmount:
+                            typeof parsedOnboardingState.defaultMatchSubsAmount === "number"
+                                ? parsedOnboardingState.defaultMatchSubsAmount
+                                : 5,
+                        pinnedNavHrefs: Array.isArray(parsedOnboardingState.pinnedNavHrefs)
+                            ? parsedOnboardingState.pinnedNavHrefs
+                            : [],
                     };
                     setSettings(loadedSettings);
                     if (typeof window !== 'undefined' && clubId) {
@@ -623,6 +661,38 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
                 newSettings.defaultHomeKickOff !== undefined
                     ? newSettings.defaultHomeKickOff
                     : settings.defaultHomeKickOff ?? "15:00",
+            gkKitColor:
+                newSettings.gkKitColor !== undefined
+                    ? newSettings.gkKitColor
+                    : settings.gkKitColor ?? "#10b981",
+            clubMode:
+                newSettings.clubMode !== undefined
+                    ? newSettings.clubMode
+                    : settings.clubMode ?? "adult",
+            autoCreateWeeklyTraining:
+                newSettings.autoCreateWeeklyTraining !== undefined
+                    ? newSettings.autoCreateWeeklyTraining
+                    : settings.autoCreateWeeklyTraining ?? false,
+            homeMeetOffsetMinutes:
+                newSettings.homeMeetOffsetMinutes !== undefined
+                    ? newSettings.homeMeetOffsetMinutes
+                    : settings.homeMeetOffsetMinutes ?? 60,
+            awayMeetOffsetMinutes:
+                newSettings.awayMeetOffsetMinutes !== undefined
+                    ? newSettings.awayMeetOffsetMinutes
+                    : settings.awayMeetOffsetMinutes ?? 75,
+            matchdayRulesNote:
+                newSettings.matchdayRulesNote !== undefined
+                    ? newSettings.matchdayRulesNote
+                    : settings.matchdayRulesNote ?? "",
+            defaultMatchSubsAmount:
+                newSettings.defaultMatchSubsAmount !== undefined
+                    ? newSettings.defaultMatchSubsAmount
+                    : settings.defaultMatchSubsAmount ?? 5,
+            pinnedNavHrefs:
+                newSettings.pinnedNavHrefs !== undefined
+                    ? newSettings.pinnedNavHrefs
+                    : settings.pinnedNavHrefs ?? [],
         };
 
         // Embed _matchdayConfig and _onboardingState into whatsapp_poll_message JSON so server-side state persists reliably across schema versions
@@ -836,6 +906,70 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.85;
     })();
 
+    // #2 Dynamic Full-Site Club Colour Theme (HSL CSS Variable Sync with Accessibility Clamping)
+    const dynamicBrandTokens = (() => {
+        const clean = primaryHex.replace("#", "").trim();
+        if (clean.length !== 6) return null;
+        const rRaw = parseInt(clean.slice(0, 2), 16);
+        const gRaw = parseInt(clean.slice(2, 4), 16);
+        const bRaw = parseInt(clean.slice(4, 6), 16);
+        if (isNaN(rRaw) || isNaN(gRaw) || isNaN(bRaw)) return null;
+
+        const lum = (0.299 * rRaw + 0.587 * gRaw + 0.114 * bRaw) / 255;
+        // If club kit is pure white / very pale grey, fall back to crisp royal slate navy so buttons & text stay 100% readable
+        if (lum > 0.88 && Math.max(rRaw, gRaw, bRaw) - Math.min(rRaw, gRaw, bRaw) < 35) {
+            return {
+                lightBrand: "222 47% 24%",
+                lightHover: "222 47% 18%",
+                lightSubtle: "222 35% 94%",
+                darkBrand: "217 85% 60%",
+                darkHover: "217 85% 53%",
+                darkSubtle: "217 45% 20%",
+            };
+        }
+
+        const r = rRaw / 255;
+        const g = gRaw / 255;
+        const b = bRaw / 255;
+        const max = Math.max(r, g, b);
+        const min = Math.min(r, g, b);
+        let h = 0;
+        let s = 0;
+        const l = (max + min) / 2;
+
+        if (max !== min) {
+            const d = max - min;
+            s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+            switch (max) {
+                case r:
+                    h = (g - b) / d + (g < b ? 6 : 0);
+                    break;
+                case g:
+                    h = (b - r) / d + 2;
+                    break;
+                case b:
+                    h = (r - g) / d + 4;
+                    break;
+            }
+            h /= 6;
+        }
+
+        const hDeg = Math.round(h * 360);
+        const sPct = Math.round(Math.max(s * 100, max === min ? 0 : 42));
+        // Clamp lightness so white text on buttons & coloured text on white cards always pass contrast
+        const lightL = Math.round(Math.min(48, Math.max(24, l * 100)));
+        const darkL = Math.round(Math.min(64, Math.max(48, l * 100)));
+
+        return {
+            lightBrand: `${hDeg} ${sPct}% ${lightL}%`,
+            lightHover: `${hDeg} ${sPct}% ${Math.max(16, lightL - 7)}%`,
+            lightSubtle: `${hDeg} ${Math.min(60, sPct)}% 95%`,
+            darkBrand: `${hDeg} ${Math.max(50, sPct)}% ${darkL}%`,
+            darkHover: `${hDeg} ${Math.max(50, sPct)}% ${Math.max(38, darkL - 7)}%`,
+            darkSubtle: `${hDeg} ${Math.min(50, sPct)}% 18%`,
+        };
+    })();
+
     const effectiveIsLoaded = clubId
         ? isLoaded && loadedClubId === clubId
         : !authLoading && isLoaded;
@@ -852,6 +986,22 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         >
             {isMounted && settings.primaryColor && (
                 <style dangerouslySetInnerHTML={{ __html: `
+                    ${dynamicBrandTokens ? `
+                    :root {
+                        --primary: ${dynamicBrandTokens.lightBrand};
+                        --cf-brand: ${dynamicBrandTokens.lightBrand};
+                        --cf-brand-hover: ${dynamicBrandTokens.lightHover};
+                        --cf-brand-subtle: ${dynamicBrandTokens.lightSubtle};
+                        --cf-brand-foreground: 0 0% 100%;
+                    }
+                    .dark {
+                        --primary: ${dynamicBrandTokens.darkBrand};
+                        --cf-brand: ${dynamicBrandTokens.darkBrand};
+                        --cf-brand-hover: ${dynamicBrandTokens.darkHover};
+                        --cf-brand-subtle: ${dynamicBrandTokens.darkSubtle};
+                        --cf-brand-foreground: 0 0% 100%;
+                    }
+                    ` : ""}
                     .bg-red-600 { background-color: ${settings.primaryColor} !important; color: ${isLightPrimary ? "#0f172a" : "#ffffff"} !important; ${isNearWhitePrimary ? "border: 1px solid #cbd5e1 !important;" : ""} }
                     .hover\\:bg-red-700:hover { background-color: ${getDarkerColor(settings.primaryColor, isNearWhitePrimary ? 8 : 15)} !important; color: ${isLightPrimary ? "#0f172a" : "#ffffff"} !important; }
                     .text-red-600, .text-red-500 { color: ${isNearWhitePrimary ? "#0f172a" : settings.primaryColor} !important; }

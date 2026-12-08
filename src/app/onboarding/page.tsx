@@ -238,6 +238,10 @@ const FORMATION_PRESETS: Record<
 };
 
 const TEAM_PRESETS = ["First Team", "Reserves", "Sunday XI", "U18s", "U16s", "U14s", "Women's First Team", "Vets"];
+const ADULT_TEAM_PRESETS = ["First Team", "Reserves", "Sunday XI", "U23s", "Women's First Team", "Vets"];
+const YOUTH_TEAM_PRESETS = ["U18s", "U16s", "U15s", "U14s", "U13s", "U12s", "U11s", "U10s", "U9s"];
+const AWAY_KIT_PRESETS = ["#0f172a", "#f8fafc", "#eab308", "#0284c7", "#dc2626", "#16a34a"];
+const GK_KIT_PRESETS = ["#10b981", "#eab308", "#f97316", "#8b5cf6", "#06b6d4", "#1e293b"];
 
 const QUICK_POSITIONS = [
     { code: "GK", label: "GK", group: "GK" },
@@ -770,6 +774,15 @@ function OnboardingFlowInner() {
     const [logoPreview, setLogoPreview] = useState<string | null>(null);
     const [primaryColor, setPrimaryColor] = useState("#e11d48");
     const [homeKitShirt, setHomeKitShirt] = useState("#dc2626");
+    const [awayKitShirt, setAwayKitShirt] = useState("#0f172a");
+    const [gkKitColor, setGkKitColor] = useState("#10b981");
+    const [clubMode, setClubMode] = useState<"adult" | "youth">("adult");
+    const [leagueUrlInput, setLeagueUrlInput] = useState("");
+    const [isSyncingLeagueUrl, setIsSyncingLeagueUrl] = useState(false);
+    const [leagueSyncSummary, setLeagueSyncSummary] = useState<{
+        type: "success" | "error";
+        text: string;
+    } | null>(null);
     const [extractedSwatches, setExtractedSwatches] = useState<string[]>([]);
     const [location, setLocation] = useState("");
     const [competition, setCompetition] = useState("");
@@ -799,10 +812,14 @@ function OnboardingFlowInner() {
     const [copiedPlayerLink, setCopiedPlayerLink] = useState(false);
     const [squadFeedback, setSquadFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-    // Step 5: Your Football Week
+    // Step 5: Your Football Week & Matchday Rules
     const [normalTrainingDay, setNormalTrainingDay] = useState<string>("");
     const [normalTrainingTime, setNormalTrainingTime] = useState<string>("19:30");
     const [normalMatchday, setNormalMatchday] = useState<string>("Saturday");
+    const [autoCreateWeeklyTraining, setAutoCreateWeeklyTraining] = useState<boolean>(false);
+    const [homeMeetOffsetMinutes, setHomeMeetOffsetMinutes] = useState<number>(60);
+    const [awayMeetOffsetMinutes, setAwayMeetOffsetMinutes] = useState<number>(75);
+    const [matchdayRulesNote, setMatchdayRulesNote] = useState<string>("");
 
     // Step 6: Your Priorities
     const [selectedPriorities, setSelectedPriorities] = useState<string[]>([]);
@@ -844,6 +861,20 @@ function OnboardingFlowInner() {
                 ? settings.homeKitShirt
                 : settings.primaryColor || "#dc2626"
         );
+        if (settings.awayKitShirt) {
+            setAwayKitShirt(settings.awayKitShirt);
+        }
+        if (settings.gkKitColor) {
+            setGkKitColor(settings.gkKitColor);
+        }
+        if (settings.clubMode === "youth" || settings.clubMode === "adult") {
+            setClubMode(settings.clubMode);
+        } else if ((settings.enabledMatchFormats || []).length > 1) {
+            setClubMode("youth");
+        }
+        if (settings.leagueUrl) {
+            setLeagueUrlInput(settings.leagueUrl);
+        }
         setLocation(settings.location || settings.homeGround || "");
         setCompetition(
             settings.defaultCompetition && settings.defaultCompetition !== "League"
@@ -880,6 +911,20 @@ function OnboardingFlowInner() {
         }
         if (settings.normalMatchday) {
             setNormalMatchday(settings.normalMatchday);
+        }
+        if (typeof settings.autoCreateWeeklyTraining === "boolean") {
+            setAutoCreateWeeklyTraining(settings.autoCreateWeeklyTraining);
+        }
+        if (typeof settings.homeMeetOffsetMinutes === "number") {
+            setHomeMeetOffsetMinutes(settings.homeMeetOffsetMinutes);
+        }
+        if (typeof settings.awayMeetOffsetMinutes === "number") {
+            setAwayMeetOffsetMinutes(settings.awayMeetOffsetMinutes);
+        }
+        if (settings.matchdayRulesNote) {
+            setMatchdayRulesNote(settings.matchdayRulesNote);
+        } else if (settings.matchdayConfirmDefaults?.pollAdditionalNotes) {
+            setMatchdayRulesNote(settings.matchdayConfirmDefaults.pollAdditionalNotes);
         }
         if (Array.isArray(settings.selectedPriorities) && settings.selectedPriorities.length > 0) {
             setSelectedPriorities(settings.selectedPriorities);
@@ -1099,6 +1144,173 @@ function OnboardingFlowInner() {
         }
     };
 
+    // #1 FA Full-Time / League URL Zero-Admin Auto-Setup inside Onboarding Step 2
+    const handleOnboardingLeagueSync = async () => {
+        const cleanUrl = leagueUrlInput.trim();
+        const targetClub = clubName.trim() || settings.name || "";
+        if (!cleanUrl) {
+            setLeagueSyncSummary({
+                type: "error",
+                text: "Paste your FA Full-Time or league table URL first.",
+            });
+            return;
+        }
+        if (!targetClub || targetClub === "My Club") {
+            setLeagueSyncSummary({
+                type: "error",
+                text: "Enter your club name above first so we can match your team in the table.",
+            });
+            return;
+        }
+
+        setIsSyncingLeagueUrl(true);
+        setLeagueSyncSummary(null);
+        try {
+            const [leagueRes, fixturesRes] = await Promise.allSettled([
+                fetch("/api/sync-league", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ url: cleanUrl, clubName: targetClub }),
+                }).then((r) => r.json()),
+                fetch("/api/sync-fixtures", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ url: cleanUrl, clubName: targetClub, clubId }),
+                }).then((r) => r.json()),
+            ]);
+
+            const leagueData = leagueRes.status === "fulfilled" ? leagueRes.value : null;
+            const fixturesData = fixturesRes.status === "fulfilled" ? fixturesRes.value : null;
+
+            let standingsRows: any[] = [];
+            let importedTeamsCount = 0;
+            let importedFixturesCount = 0;
+            let detectedLeagueName = "";
+            let detectedPos: number | null = null;
+
+            if (leagueData?.success && Array.isArray(leagueData.standings) && leagueData.standings.length > 0) {
+                standingsRows = leagueData.standings;
+                importedTeamsCount = standingsRows.length;
+                detectedPos = leagueData.position || null;
+                detectedLeagueName = String(leagueData.leagueName || "").trim();
+
+                if (detectedLeagueName && !competition.trim()) {
+                    setCompetition(detectedLeagueName);
+                }
+
+                if (typeof window !== "undefined" && clubId) {
+                    localStorage.setItem(
+                        `clubflow_league_table_${clubId}`,
+                        JSON.stringify(standingsRows)
+                    );
+                }
+
+                if (clubId) {
+                    const { data: existingTeams } = await supabase
+                        .from("league_teams")
+                        .select("name")
+                        .eq("club_id", clubId);
+                    const existingNames = new Set(
+                        (existingTeams || []).map((t: any) => String(t.name || "").toLowerCase().trim())
+                    );
+                    const newTeams = standingsRows
+                        .map((row: any) => String(row.team_name || row.team || "").trim())
+                        .filter((n: string) => n && !existingNames.has(n.toLowerCase()))
+                        .map((name: string) => ({ club_id: clubId, name }));
+                    if (newTeams.length > 0) {
+                        await supabase.from("league_teams").insert(newTeams);
+                    }
+                }
+            }
+
+            if (fixturesData?.success && Array.isArray(fixturesData.matches) && fixturesData.matches.length > 0 && clubId) {
+                const { data: existingMatches } = await supabase
+                    .from("matches")
+                    .select("date, opponent")
+                    .eq("club_id", clubId);
+                const existingKeySet = new Set(
+                    (existingMatches || []).map(
+                        (m: any) => `${m.date}__${String(m.opponent || "").toLowerCase().trim()}`
+                    )
+                );
+                const compFallback = detectedLeagueName || competition.trim() || "League";
+                const newFixtures = fixturesData.matches
+                    .filter((m: any) => {
+                        const key = `${m.date}__${String(m.opponent || "").toLowerCase().trim()}`;
+                        if (!m.date || !m.opponent || existingKeySet.has(key)) return false;
+                        existingKeySet.add(key);
+                        return true;
+                    })
+                    .map((m: any) => ({
+                        club_id: clubId,
+                        date: m.date,
+                        time: m.time || "15:00",
+                        opponent: m.opponent,
+                        is_home: Boolean(m.is_home),
+                        result: m.result || "Pending",
+                        scoreline: m.scoreline || null,
+                        competition: m.competition === "League" && compFallback ? compFallback : (m.competition || compFallback),
+                        notes: m.notes || null,
+                    }));
+
+                if (newFixtures.length > 0) {
+                    const { error: insErr } = await supabase.from("matches").insert(newFixtures);
+                    if (!insErr) {
+                        importedFixturesCount = newFixtures.length;
+                    }
+                }
+            }
+
+            if (importedTeamsCount === 0 && importedFixturesCount === 0) {
+                const errText =
+                    leagueData?.error ||
+                    fixturesData?.error ||
+                    "Could not auto-read standings from that URL (some FA Full-Time pages require a CAPTCHA). We saved the link so you can paste or screenshot-import on the League page.";
+                await updateSettings({ leagueUrl: cleanUrl }).catch(() => {});
+                setLeagueSyncSummary({ type: "error", text: errText });
+                return;
+            }
+
+            await updateSettings({
+                leagueUrl: cleanUrl,
+                ...(detectedPos ? { leaguePosition: detectedPos } : {}),
+                ...(detectedLeagueName && !competition.trim()
+                    ? { defaultCompetition: detectedLeagueName }
+                    : {}),
+                ...(standingsRows.length > 0
+                    ? {
+                          lastImportHistory: {
+                              ...(settings.lastImportHistory || {}),
+                              leagueTable: standingsRows,
+                              leagueTableSyncedAt: new Date().toISOString(),
+                          },
+                      }
+                    : {}),
+            });
+
+            const parts: string[] = [];
+            if (importedTeamsCount > 0) {
+                parts.push(
+                    `${importedTeamsCount} division teams${detectedPos ? ` (currently #${detectedPos})` : ""}`
+                );
+            }
+            if (importedFixturesCount > 0) {
+                parts.push(`${importedFixturesCount} fixtures`);
+            }
+            setLeagueSyncSummary({
+                type: "success",
+                text: `Synced ${parts.join(" & ")} into your ClubFlow workspace!`,
+            });
+        } catch (err: any) {
+            setLeagueSyncSummary({
+                type: "error",
+                text: err?.message || "Could not sync league URL right now.",
+            });
+        } finally {
+            setIsSyncingLeagueUrl(false);
+        }
+    };
+
     // STEP 2 -> STEP 3 (or Summary)
     const handleSaveClubProfile = async (e?: React.FormEvent) => {
         if (e) e.preventDefault();
@@ -1107,7 +1319,7 @@ function OnboardingFlowInner() {
             setStepError("Please enter your club name so we can personalise your workspace.");
             return;
         }
-        const trimmedTeam = teamName.trim() || "First Team";
+        const trimmedTeam = teamName.trim() || (clubMode === "youth" ? "U14s" : "First Team");
         const trimmedLoc = location.trim();
         const trimmedComp = competition.trim();
         const nextStep: OnboardingStepId = returnToSummary ? 7 : 3;
@@ -1121,6 +1333,14 @@ function OnboardingFlowInner() {
                 primaryColor,
                 homeKitShirt,
                 homeKitSocks: homeKitShirt,
+                awayKitShirt,
+                awayKitSocks: awayKitShirt,
+                gkKitColor,
+                clubMode,
+                enabledMatchFormats:
+                    clubMode === "youth" ? ["5v5", "7v7", "9v9", "11v11"] : ["11v11"],
+                equalPlayTimeEnabled: clubMode === "youth",
+                leagueUrl: leagueUrlInput.trim() || settings.leagueUrl || null,
                 location: trimmedLoc || null,
                 homeGround: settings.homeGround || trimmedLoc || null,
                 defaultCompetition: trimmedComp || "League",
@@ -1640,6 +1860,17 @@ function OnboardingFlowInner() {
                     normalTrainingTime:
                         normalTrainingDay && normalTrainingDay !== "Flexible" ? normalTrainingTime || null : null,
                     normalMatchday: normalMatchday || null,
+                    autoCreateWeeklyTraining: Boolean(
+                        normalTrainingDay && normalTrainingDay !== "Flexible" && autoCreateWeeklyTraining
+                    ),
+                    homeMeetOffsetMinutes,
+                    awayMeetOffsetMinutes,
+                    matchdayRulesNote: matchdayRulesNote.trim(),
+                    matchdayConfirmDefaults: {
+                        ...(settings.matchdayConfirmDefaults || {}),
+                        meetTimeOffset: String(homeMeetOffsetMinutes),
+                        pollAdditionalNotes: matchdayRulesNote.trim(),
+                    },
                     defaultCompetition: competition.trim() || settings.defaultCompetition || "League",
                     defaultHomeKickOff: inferredKo,
                     ...(!isRerun ? { onboardingStep: nextStep } : {}),
@@ -1884,13 +2115,6 @@ function OnboardingFlowInner() {
                         </div>
                         <span className="font-black text-lg tracking-tight text-white">ClubFlow</span>
                     </div>
-
-                    {displayClubName && (
-                        <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/5 border border-white/10 text-xs font-semibold text-slate-200 max-w-[210px] sm:max-w-xs truncate">
-                            <Shield className="h-3.5 w-3.5 text-[#e11d48] shrink-0" />
-                            <span className="truncate">{displayClubName}</span>
-                        </div>
-                    )}
                 </header>
 
                 {/* Centre Emotional Hook & Outcome Value */}
@@ -2263,9 +2487,7 @@ function OnboardingFlowInner() {
                                                 type="button"
                                                 onClick={() => {
                                                     setHomeKitShirt(preset.hex);
-                                                    if (getHexLuminance(preset.hex) <= 0.78) {
-                                                        setPrimaryColor(preset.hex);
-                                                    }
+                                                    setPrimaryColor(preset.hex);
                                                 }}
                                                 title={preset.name}
                                                 aria-label={`Select ${preset.name}`}
@@ -2278,6 +2500,168 @@ function OnboardingFlowInner() {
                                             />
                                         );
                                     })}
+                                    <label
+                                        title="Pick custom hex colour"
+                                        className="h-8 px-2.5 rounded-full border border-zinc-300 bg-zinc-50 hover:bg-zinc-100 text-[11px] font-bold text-zinc-700 inline-flex items-center gap-1.5 cursor-pointer"
+                                    >
+                                        <input
+                                            type="color"
+                                            value={homeKitShirt}
+                                            onChange={(e) => {
+                                                setHomeKitShirt(e.target.value);
+                                                setPrimaryColor(e.target.value);
+                                            }}
+                                            className="h-4 w-4 rounded border-0 bg-transparent p-0 cursor-pointer"
+                                        />
+                                        Custom
+                                    </label>
+                                </div>
+
+                                {/* #3 Away & GK Shirt Picker Strip */}
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                                    <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3 flex items-center justify-between gap-2.5">
+                                        <div className="flex items-center gap-2.5 min-w-0">
+                                            <div
+                                                className="h-8 w-8 rounded-lg border border-black/15 flex items-center justify-center shrink-0 shadow-2xs"
+                                                style={{
+                                                    backgroundColor: awayKitShirt,
+                                                    color: getHexLuminance(awayKitShirt) > 0.68 ? "#0f172a" : "#ffffff",
+                                                }}
+                                            >
+                                                <Shirt className="h-4 w-4" />
+                                            </div>
+                                            <div className="min-w-0">
+                                                <p className="text-xs font-bold text-zinc-800">Away shirt</p>
+                                                <p className="text-[10px] text-zinc-500 truncate">Auto-used on away fixtures</p>
+                                            </div>
+                                        </div>
+                                        <div className="flex items-center gap-1 shrink-0">
+                                            {AWAY_KIT_PRESETS.slice(0, 4).map((hex) => (
+                                                <button
+                                                    key={`away-${hex}`}
+                                                    type="button"
+                                                    onClick={() => setAwayKitShirt(hex)}
+                                                    className={`h-5 w-5 rounded-full border cursor-pointer ${
+                                                        awayKitShirt.toLowerCase() === hex.toLowerCase()
+                                                            ? "ring-2 ring-zinc-900 ring-offset-1"
+                                                            : "border-zinc-300"
+                                                    }`}
+                                                    style={{ backgroundColor: hex }}
+                                                    aria-label={`Away kit ${hex}`}
+                                                />
+                                            ))}
+                                            <input
+                                                type="color"
+                                                value={awayKitShirt}
+                                                onChange={(e) => setAwayKitShirt(e.target.value)}
+                                                title="Custom Away Shirt Colour"
+                                                className="h-5 w-5 rounded cursor-pointer border-0 bg-transparent p-0 ml-0.5"
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3 flex items-center justify-between gap-2.5">
+                                        <div className="flex items-center gap-2.5 min-w-0">
+                                            <div
+                                                className="h-8 w-8 rounded-lg border border-black/15 flex items-center justify-center shrink-0 shadow-2xs"
+                                                style={{
+                                                    backgroundColor: gkKitColor,
+                                                    color: getHexLuminance(gkKitColor) > 0.68 ? "#0f172a" : "#ffffff",
+                                                }}
+                                            >
+                                                <Shirt className="h-4 w-4" />
+                                            </div>
+                                            <div className="min-w-0">
+                                                <p className="text-xs font-bold text-zinc-800">GK shirt</p>
+                                                <p className="text-[10px] text-zinc-500 truncate">Goalkeeper #1 jersey</p>
+                                            </div>
+                                        </div>
+                                        <div className="flex items-center gap-1 shrink-0">
+                                            {GK_KIT_PRESETS.slice(0, 4).map((hex) => (
+                                                <button
+                                                    key={`gk-${hex}`}
+                                                    type="button"
+                                                    onClick={() => setGkKitColor(hex)}
+                                                    className={`h-5 w-5 rounded-full border cursor-pointer ${
+                                                        gkKitColor.toLowerCase() === hex.toLowerCase()
+                                                            ? "ring-2 ring-zinc-900 ring-offset-1"
+                                                            : "border-zinc-300"
+                                                    }`}
+                                                    style={{ backgroundColor: hex }}
+                                                    aria-label={`GK kit ${hex}`}
+                                                />
+                                            ))}
+                                            <input
+                                                type="color"
+                                                value={gkKitColor}
+                                                onChange={(e) => setGkKitColor(e.target.value)}
+                                                title="Custom GK Shirt Colour"
+                                                className="h-5 w-5 rounded cursor-pointer border-0 bg-transparent p-0 ml-0.5"
+                                            />
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* #6 Adult Open-Age vs Youth / Junior Football Mode Switch */}
+                            <div className="space-y-2">
+                                <label className="block text-xs font-bold text-zinc-800">
+                                    Club setup type
+                                </label>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setClubMode("adult");
+                                            if (YOUTH_TEAM_PRESETS.includes(teamName.trim()) && teamName.trim() !== "U18s") {
+                                                setTeamName("First Team");
+                                            }
+                                        }}
+                                        className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                                            clubMode === "adult"
+                                                ? "bg-white border-zinc-900 ring-2 ring-zinc-900/10"
+                                                : "bg-zinc-50 border-zinc-200 hover:bg-zinc-100"
+                                        }`}
+                                    >
+                                        <div className="flex items-center justify-between">
+                                            <span className="text-sm font-bold text-zinc-900">
+                                                Adult / Open-Age Football
+                                            </span>
+                                            {clubMode === "adult" && (
+                                                <Check className="h-4 w-4" style={{ color: accentHex }} />
+                                            )}
+                                        </div>
+                                        <p className="text-[11px] text-zinc-500 mt-0.5">
+                                            11v11 competitive setup, match subs &amp; full-season leaderboards.
+                                        </p>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setClubMode("youth");
+                                            if (teamName.trim() === "First Team") {
+                                                setTeamName("U14s");
+                                            }
+                                        }}
+                                        className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                                            clubMode === "youth"
+                                                ? "bg-white border-zinc-900 ring-2 ring-zinc-900/10"
+                                                : "bg-zinc-50 border-zinc-200 hover:bg-zinc-100"
+                                        }`}
+                                    >
+                                        <div className="flex items-center justify-between">
+                                            <span className="text-sm font-bold text-zinc-900">
+                                                Youth / Academy Football
+                                            </span>
+                                            {clubMode === "youth" && (
+                                                <Check className="h-4 w-4" style={{ color: accentHex }} />
+                                            )}
+                                        </div>
+                                        <p className="text-[11px] text-zinc-500 mt-0.5">
+                                            Unlocks 5v5 / 7v7 / 9v9 / 11v11 formats, equal game-time &amp; parent-friendly sheets.
+                                        </p>
+                                    </button>
                                 </div>
                             </div>
 
@@ -2296,7 +2680,7 @@ function OnboardingFlowInner() {
                                 />
                             </div>
 
-                            {/* Team Name + Quick Chips */}
+                            {/* Team Name + Mode-Aware Quick Chips */}
                             <div className="space-y-2">
                                 <label htmlFor="cf-team-name" className="block text-xs font-bold text-zinc-800">
                                     Team name
@@ -2305,11 +2689,15 @@ function OnboardingFlowInner() {
                                     id="cf-team-name"
                                     value={teamName}
                                     onChange={(e) => setTeamName(e.target.value)}
-                                    placeholder="e.g. First Team, U16 Reds, Sunday XI"
+                                    placeholder={
+                                        clubMode === "youth"
+                                            ? "e.g. U14 Reds, U12 Youth, U16 Academy"
+                                            : "e.g. First Team, Reserves, Sunday XI"
+                                    }
                                     className="h-12 rounded-xl bg-white border-zinc-300 text-zinc-900 text-sm font-medium placeholder:text-zinc-400"
                                 />
                                 <div className="flex flex-wrap gap-1.5 pt-0.5">
-                                    {TEAM_PRESETS.map((preset) => {
+                                    {(clubMode === "youth" ? YOUTH_TEAM_PRESETS : ADULT_TEAM_PRESETS).map((preset) => {
                                         const active = teamName.trim().toLowerCase() === preset.toLowerCase();
                                         return (
                                             <button
@@ -2356,6 +2744,65 @@ function OnboardingFlowInner() {
                                         className="h-12 rounded-xl bg-white border-zinc-300 text-zinc-900 text-sm placeholder:text-zinc-400"
                                     />
                                 </div>
+                            </div>
+
+                            {/* #1 FA Full-Time / League URL Zero-Admin Auto-Setup */}
+                            <div className="rounded-xl bg-zinc-50 border border-zinc-200 p-4 space-y-2.5">
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                    <div>
+                                        <p className="text-xs font-extrabold text-zinc-900 flex items-center gap-1.5">
+                                            <Sparkles className="h-3.5 w-3.5" style={{ color: accentHex }} />
+                                            Zero-Admin League &amp; Fixture Auto-Import (Optional)
+                                        </p>
+                                        <p className="text-[11px] text-zinc-500 mt-0.5">
+                                            Paste your FA Full-Time or league table URL to pull in your division standings, opponents and fixtures automatically.
+                                        </p>
+                                    </div>
+                                </div>
+                                <div className="flex flex-col sm:flex-row gap-2">
+                                    <Input
+                                        type="url"
+                                        value={leagueUrlInput}
+                                        onChange={(e) => setLeagueUrlInput(e.target.value)}
+                                        placeholder="https://fulltime.thefa.com/... or league table URL"
+                                        className="h-10 rounded-xl bg-white border-zinc-300 text-zinc-900 text-xs flex-1"
+                                    />
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        disabled={isSyncingLeagueUrl || !leagueUrlInput.trim()}
+                                        onClick={handleOnboardingLeagueSync}
+                                        className="h-10 px-4 rounded-xl border-zinc-300 bg-white text-zinc-900 hover:bg-zinc-100 font-bold text-xs shrink-0"
+                                    >
+                                        {isSyncingLeagueUrl ? (
+                                            <>
+                                                <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                                                Importing...
+                                            </>
+                                        ) : (
+                                            <>
+                                                <Trophy className="h-3.5 w-3.5 mr-1.5" style={{ color: accentHex }} />
+                                                Auto-Import League
+                                            </>
+                                        )}
+                                    </Button>
+                                </div>
+                                {leagueSyncSummary && (
+                                    <div
+                                        className={`rounded-lg px-3 py-2 text-xs font-semibold flex items-center gap-2 ${
+                                            leagueSyncSummary.type === "success"
+                                                ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                                                : "bg-amber-50 text-amber-800 border border-amber-200"
+                                        }`}
+                                    >
+                                        {leagueSyncSummary.type === "success" ? (
+                                            <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                                        ) : (
+                                            <Clock className="h-4 w-4 text-amber-600 shrink-0" />
+                                        )}
+                                        <span>{leagueSyncSummary.text}</span>
+                                    </div>
+                                )}
                             </div>
                         </div>
 
@@ -3107,6 +3554,35 @@ function OnboardingFlowInner() {
                                             className="h-10 w-32 rounded-xl bg-white border-zinc-300 text-zinc-900 text-xs font-semibold"
                                         />
                                     </div>
+
+                                    {/* #15 "Set & Forget" Auto-Recurring Weekly Training Toggle */}
+                                    <button
+                                        type="button"
+                                        onClick={() => setAutoCreateWeeklyTraining((v) => !v)}
+                                        className={`mt-2 w-full rounded-xl border p-3.5 text-left flex items-start justify-between gap-3 transition-all cursor-pointer ${
+                                            autoCreateWeeklyTraining
+                                                ? "bg-emerald-50/70 border-emerald-500 ring-1 ring-emerald-500/20"
+                                                : "bg-zinc-50 border-zinc-200 hover:bg-zinc-100"
+                                        }`}
+                                    >
+                                        <div className="space-y-0.5">
+                                            <p className="text-xs font-extrabold text-zinc-900">
+                                                &ldquo;Set &amp; Forget&rdquo; — Auto-create {normalTrainingDay} training each Monday
+                                            </p>
+                                            <p className="text-[11px] text-zinc-600">
+                                                Automatically puts your {normalTrainingDay} {normalTrainingTime} register &amp; 1-tap RSVP link live at the start of every week.
+                                            </p>
+                                        </div>
+                                        <div
+                                            className={`h-5 w-5 rounded-md border flex items-center justify-center shrink-0 mt-0.5 ${
+                                                autoCreateWeeklyTraining
+                                                    ? "bg-emerald-600 border-emerald-600 text-white"
+                                                    : "bg-white border-zinc-300"
+                                            }`}
+                                        >
+                                            {autoCreateWeeklyTraining && <Check className="h-3.5 w-3.5" />}
+                                        </div>
+                                    </button>
                                 </div>
                             )}
 
@@ -3139,6 +3615,81 @@ function OnboardingFlowInner() {
                                             </button>
                                         );
                                     })}
+                                </div>
+                            </div>
+
+                            {/* #9 Saved Club Matchday Rules & WhatsApp Voice */}
+                            <div className="rounded-xl bg-zinc-50 border border-zinc-200 p-4 space-y-3">
+                                <div>
+                                    <p className="text-xs font-extrabold text-zinc-900">
+                                        Saved Matchday Meet &amp; WhatsApp Rules (Optional)
+                                    </p>
+                                    <p className="text-[11px] text-zinc-500 mt-0.5">
+                                        Set once — automatically included whenever you copy a 1-tap fixture briefing for WhatsApp.
+                                    </p>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div className="space-y-1.5">
+                                        <span className="block text-[11px] font-bold text-zinc-700">
+                                            Home meet before KO
+                                        </span>
+                                        <div className="flex flex-wrap gap-1.5">
+                                            {[45, 60, 75, 90].map((mins) => (
+                                                <button
+                                                    key={`home-meet-${mins}`}
+                                                    type="button"
+                                                    onClick={() => setHomeMeetOffsetMinutes(mins)}
+                                                    className={`px-2.5 py-1 rounded-lg text-xs font-bold border cursor-pointer ${
+                                                        homeMeetOffsetMinutes === mins
+                                                            ? "bg-zinc-900 text-white border-zinc-900"
+                                                            : "bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-100"
+                                                    }`}
+                                                >
+                                                    {mins}m
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+
+                                    <div className="space-y-1.5">
+                                        <span className="block text-[11px] font-bold text-zinc-700">
+                                            Away meet before KO
+                                        </span>
+                                        <div className="flex flex-wrap gap-1.5">
+                                            {[60, 75, 90, 105].map((mins) => (
+                                                <button
+                                                    key={`away-meet-${mins}`}
+                                                    type="button"
+                                                    onClick={() => setAwayMeetOffsetMinutes(mins)}
+                                                    className={`px-2.5 py-1 rounded-lg text-xs font-bold border cursor-pointer ${
+                                                        awayMeetOffsetMinutes === mins
+                                                            ? "bg-zinc-900 text-white border-zinc-900"
+                                                            : "bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-100"
+                                                    }`}
+                                                >
+                                                    {mins}m
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="space-y-1">
+                                    <label htmlFor="cf-matchday-rules" className="block text-[11px] font-bold text-zinc-700">
+                                        Default WhatsApp kit / matchday note
+                                    </label>
+                                    <Input
+                                        id="cf-matchday-rules"
+                                        value={matchdayRulesNote}
+                                        onChange={(e) => setMatchdayRulesNote(e.target.value)}
+                                        placeholder={
+                                            clubMode === "youth"
+                                                ? "e.g. Bring shin pads, water bottle & moulded boots"
+                                                : "e.g. Bring moulded boots, club tracksuit & £5 match subs"
+                                        }
+                                        className="h-10 rounded-xl bg-white border-zinc-300 text-zinc-900 text-xs"
+                                    />
                                 </div>
                             </div>
 

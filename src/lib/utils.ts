@@ -210,11 +210,120 @@ export function stripInternalPlayerNoteTags(notes?: string): string {
         .replace(/\[RETURN_DATE:[^\]]*\]/g, "")
         .replace(/\[SUSPENSION_REASON:[^\]]*\]/g, "")
         .replace(/\[SUSPENSION_DURATION:[^\]]*\]/g, "")
+        .replace(/\[SUSPENSION_START:[^\]]*\]/g, "")
         .replace(/\[NOTE_DATE:[^\]]*\]/g, "")
         .replace(/\[PENDING_REG:[^\]]*\]/g, "")
         .replace(/\[REG_NONCE:[^\]]*\]/g, "")
         .replace(/\[PHONE:[^\]]*\]/g, "")
         .trim();
+}
+
+export function evaluatePlayerAutoReturn(params: {
+    medicalStatus?: string | null;
+    notes?: string | null;
+    holidayEnd?: string | null;
+    todayIso: string;
+    completedCompetitiveMatchDates?: string[];
+}): {
+    shouldAutoClear: boolean;
+    cleanedNotes: string;
+    suspensionProgressLabel?: string;
+} {
+    const rawNotes = params.notes || "";
+    const status = params.medicalStatus || "Available";
+    const todayIso = params.todayIso;
+
+    if (status === "Injured" || status === "Doubtful") {
+        const retMatch = rawNotes.match(/\[RETURN_DATE:([^\]]+)\]/);
+        const retDate = retMatch?.[1]?.trim();
+        if (retDate && retDate <= todayIso) {
+            return {
+                shouldAutoClear: true,
+                cleanedNotes: rawNotes
+                    .replace(/\[RETURN_DATE:[^\]]*\]\s*/g, "")
+                    .replace(/\[INJURY:[^\]]*\]\s*/g, "")
+                    .replace(/\[OUT_DURATION:[^\]]*\]\s*/g, "")
+                    .trim(),
+            };
+        }
+        return { shouldAutoClear: false, cleanedNotes: rawNotes };
+    }
+
+    if (status === "Holiday") {
+        if (params.holidayEnd && String(params.holidayEnd).slice(0, 10) < todayIso) {
+            return { shouldAutoClear: true, cleanedNotes: rawNotes };
+        }
+        return { shouldAutoClear: false, cleanedNotes: rawNotes };
+    }
+
+    if (status === "Suspended") {
+        const retMatch = rawNotes.match(/\[RETURN_DATE:([^\]]+)\]/);
+        const retDate = retMatch?.[1]?.trim();
+        if (retDate && retDate <= todayIso) {
+            return {
+                shouldAutoClear: true,
+                cleanedNotes: rawNotes
+                    .replace(/\[RETURN_DATE:[^\]]*\]\s*/g, "")
+                    .replace(/\[SUSPENSION_REASON:[^\]]*\]\s*/g, "")
+                    .replace(/\[SUSPENSION_DURATION:[^\]]*\]\s*/g, "")
+                    .replace(/\[SUSPENSION_START:[^\]]*\]\s*/g, "")
+                    .trim(),
+            };
+        }
+
+        const durMatch = rawNotes.match(/\[SUSPENSION_DURATION:([^\]]+)\]/);
+        const startMatch = rawNotes.match(/\[SUSPENSION_START:([^\]]+)\]/);
+        const durStr = durMatch?.[1]?.trim() || "";
+        const startIso = startMatch?.[1]?.trim() || "";
+
+        if (durStr) {
+            const daysMatch = durStr.match(/(\d+)\s*(day|week)/i);
+            if (daysMatch && startIso) {
+                const qty = parseInt(daysMatch[1], 10);
+                const mult = daysMatch[2].toLowerCase().startsWith("week") ? 7 : 1;
+                const d = new Date(`${startIso}T12:00:00Z`);
+                if (!isNaN(d.getTime()) && qty > 0) {
+                    d.setUTCDate(d.getUTCDate() + qty * mult);
+                    const endIso = d.toISOString().split("T")[0];
+                    if (endIso <= todayIso) {
+                        return {
+                            shouldAutoClear: true,
+                            cleanedNotes: rawNotes
+                                .replace(/\[SUSPENSION_REASON:[^\]]*\]\s*/g, "")
+                                .replace(/\[SUSPENSION_DURATION:[^\]]*\]\s*/g, "")
+                                .replace(/\[SUSPENSION_START:[^\]]*\]\s*/g, "")
+                                .trim(),
+                        };
+                    }
+                }
+            } else {
+                const gamesMatch = durStr.match(/(\d+)/);
+                const totalGames = gamesMatch ? parseInt(gamesMatch[1], 10) : 0;
+                if (totalGames > 0 && totalGames <= 20 && startIso) {
+                    const dates = params.completedCompetitiveMatchDates || [];
+                    const served = dates.filter((d) => d > startIso && d <= todayIso).length;
+                    if (served >= totalGames) {
+                        return {
+                            shouldAutoClear: true,
+                            cleanedNotes: rawNotes
+                                .replace(/\[SUSPENSION_REASON:[^\]]*\]\s*/g, "")
+                                .replace(/\[SUSPENSION_DURATION:[^\]]*\]\s*/g, "")
+                                .replace(/\[SUSPENSION_START:[^\]]*\]\s*/g, "")
+                                .trim(),
+                        };
+                    }
+                    const left = totalGames - served;
+                    return {
+                        shouldAutoClear: false,
+                        cleanedNotes: rawNotes,
+                        suspensionProgressLabel: `${served}/${totalGames} served (${left} ${left === 1 ? "game" : "games"} left)`,
+                    };
+                }
+            }
+        }
+    }
+
+    return { shouldAutoClear: false, cleanedNotes: rawNotes };
 }
 
 export function parsePlayerNoteDate(notes?: string): string | undefined {

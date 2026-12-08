@@ -47,7 +47,7 @@ import { canAccess } from "@/lib/permissions";
 import { SUBS_PAYMENTS_COMING_SOON, canAccessSubsPayments } from "@/lib/feature-flags";
 import { Button } from "@/components/ui/button";
 import { FeedbackDialog } from "@/components/feedback/feedback-dialog";
-import { MessageSquarePlus, Plus } from "lucide-react";
+import { MessageSquarePlus, Plus, Pin } from "lucide-react";
 
 
 type NavItem = {
@@ -141,6 +141,67 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
     const [newSquadNameInput, setNewSquadNameInput] = useState("");
 
     const availableSquads = settings.squads && settings.squads.length > 0 ? settings.squads : ["First Team"];
+
+    // #7 Role-Personalised Sidebar Pinning (auto-derived from Onboarding Role & Priorities, customisable per club)
+    const allPinnableItems: { label: string; href: string; icon: any }[] = [
+        { label: "Squad", href: "/squad", icon: Users },
+        { label: "Matchday Planner", href: "/matchday-xi", icon: ShieldHalf },
+        { label: "Training", href: "/training", icon: Activity },
+        { label: "Fixtures", href: "/matches", icon: CalendarDays },
+        { label: "League Table", href: "/league", icon: Trophy },
+        { label: "Opposition Reports", href: "/opposition", icon: Target },
+        { label: "Recruitment", href: "/recruitment", icon: UserPlus },
+        { label: "Documents", href: "/documents", icon: FileText },
+        { label: "Staff", href: "/staff", icon: Shield },
+        { label: "Inventory", href: "/inventory", icon: Briefcase },
+        { label: "Sponsorships", href: "/sponsors", icon: Coins },
+    ];
+
+    const defaultRolePins = (() => {
+        const roleLower = (settings.onboardingRole || "").toLowerCase();
+        if (roleLower.includes("secretary")) {
+            return ["/matches", "/league", "/documents"];
+        }
+        if (roleLower.includes("coach") && !roleLower.includes("manager")) {
+            return ["/training", "/matchday-xi", "/squad"];
+        }
+        if (roleLower.includes("administrator") || roleLower.includes("admin")) {
+            return ["/squad", "/staff", "/matches"];
+        }
+        const priorityToHref: Record<string, string> = {
+            starting_xi: "/matchday-xi",
+            availability: "/squad",
+            training: "/training",
+            performance: "/squad",
+            opposition: "/opposition",
+            club_management: "/staff",
+        };
+        const fromPriorities = (settings.selectedPriorities || [])
+            .map((p) => priorityToHref[p])
+            .filter(Boolean);
+        const merged = Array.from(
+            new Set([...fromPriorities, "/matchday-xi", "/squad", "/opposition"])
+        );
+        return merged.slice(0, 3);
+    })();
+
+    const effectivePinnedHrefs =
+        Array.isArray(settings.pinnedNavHrefs) && settings.pinnedNavHrefs.length > 0
+            ? settings.pinnedNavHrefs
+            : defaultRolePins;
+
+    const pinnedShortcutItems = effectivePinnedHrefs
+        .map((href) => allPinnableItems.find((i) => i.href === href))
+        .filter((i): i is { label: string; href: string; icon: any } =>
+            Boolean(i && canAccess(i.href, role, pagePermissions))
+        );
+
+    const handleTogglePinHref = (href: string) => {
+        const next = effectivePinnedHrefs.includes(href)
+            ? effectivePinnedHrefs.filter((h) => h !== href)
+            : [...effectivePinnedHrefs, href].slice(-4);
+        updateSettings({ pinnedNavHrefs: next }).catch(() => {});
+    };
 
     const handleQuickAddSquad = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -364,8 +425,65 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                         </button>
                     </div>
 
-                    
-                    <div className="space-y-1 mt-4">
+                    {/* #7 Role-Personalised Pinned Shortcuts */}
+                    {isManager && pinnedShortcutItems.length > 0 && (
+                        <div className="space-y-1">
+                            <div className="px-4 flex items-center justify-between">
+                                <span className="text-[10px] font-extrabold uppercase tracking-widest text-zinc-500">
+                                    Pinned for you
+                                </span>
+                                {Array.isArray(settings.pinnedNavHrefs) && settings.pinnedNavHrefs.length > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => updateSettings({ pinnedNavHrefs: [] }).catch(() => {})}
+                                        className="text-[10px] text-zinc-500 hover:text-zinc-300 cursor-pointer"
+                                        title="Reset pins to your role defaults"
+                                    >
+                                        Reset
+                                    </button>
+                                )}
+                            </div>
+                            {pinnedShortcutItems.map((pinItem) => {
+                                const isActivePin =
+                                    pathname === pinItem.href || pathname?.startsWith(`${pinItem.href}/`);
+                                const PinIcon = pinItem.icon;
+                                return (
+                                    <div key={`pin-${pinItem.href}`} className="flex items-center gap-1 group/pin">
+                                        <Link
+                                            href={pinItem.href}
+                                            onClick={(e) => handleItemClick(e, pinItem.href, false)}
+                                            className={cn(
+                                                "flex flex-1 items-center gap-3 rounded-md px-4 py-2 text-xs font-semibold transition-all outline-none",
+                                                isActivePin
+                                                    ? "bg-brand/15 text-brand border-l-2 border-brand rounded-l-none"
+                                                    : "text-zinc-300 hover:bg-white/5 hover:text-white"
+                                            )}
+                                        >
+                                            <PinIcon className="h-3.5 w-3.5 shrink-0 text-brand" />
+                                            <span className="truncate flex-1">{pinItem.label}</span>
+                                        </Link>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleTogglePinHref(pinItem.href)}
+                                            title="Unpin shortcut"
+                                            className="opacity-0 group-hover/pin:opacity-100 p-1.5 rounded text-zinc-500 hover:text-zinc-200 transition-opacity shrink-0 cursor-pointer"
+                                        >
+                                            <Pin className="h-3 w-3 fill-current" />
+                                        </button>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    )}
+
+                    <div className="space-y-1 mt-2">
+                        {isManager && pinnedShortcutItems.length > 0 && (
+                            <div className="px-4 pb-1">
+                                <span className="text-[10px] font-extrabold uppercase tracking-widest text-zinc-500">
+                                    Club Workspace
+                                </span>
+                            </div>
+                        )}
                         {navItems.map((item) => {
                             // Determine if this entire group or item should be visible based on permissions
                             const canAccessTop = item.href ? canAccess(item.href, role, pagePermissions) : false;
@@ -427,6 +545,39 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                                             {locked && <Lock className="h-3.5 w-3.5 text-slate-500 shrink-0" />}
                                         </Link>
                                         
+                                        {isManager &&
+                                            !isGroup &&
+                                            item.href &&
+                                            item.href !== "/dashboard" &&
+                                            item.href !== "/player-payments" && (
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                        e.preventDefault();
+                                                        e.stopPropagation();
+                                                        handleTogglePinHref(item.href!);
+                                                    }}
+                                                    title={
+                                                        effectivePinnedHrefs.includes(item.href)
+                                                            ? "Unpin from top"
+                                                            : "Pin to top of sidebar"
+                                                    }
+                                                    className={cn(
+                                                        "p-1.5 rounded transition-all shrink-0 cursor-pointer",
+                                                        effectivePinnedHrefs.includes(item.href)
+                                                            ? "text-brand opacity-80 hover:opacity-100"
+                                                            : "text-zinc-600 opacity-0 hover:opacity-100 hover:text-zinc-300"
+                                                    )}
+                                                >
+                                                    <Pin
+                                                        className={cn(
+                                                            "h-3 w-3",
+                                                            effectivePinnedHrefs.includes(item.href) && "fill-current"
+                                                        )}
+                                                    />
+                                                </button>
+                                            )}
+
                                         {isGroup && (
                                             <button
                                                 onClick={(e) => {

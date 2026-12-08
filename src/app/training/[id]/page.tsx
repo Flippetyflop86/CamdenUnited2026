@@ -6,7 +6,7 @@ import { useRouter, useParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { ArrowLeft, CalendarDays, MapPin, Clock, Download, Share2, Link2, MessageCircle, Bell, Pencil, Trash2, AlertTriangle } from "lucide-react";
+import { ArrowLeft, CalendarDays, MapPin, Clock, Download, Share2, Link2, MessageCircle, Bell, Pencil, Trash2, AlertTriangle, CheckCheck } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
@@ -244,6 +244,32 @@ export default function TrainingSessionPage() {
         } else {
             updated.push({ playerId, status: 'Present', notes: '' });
         }
+
+        setSession({ ...session, attendance: updated });
+        setUnsavedChanges(true);
+    };
+
+    // #16 4-Second Pitchside Register: Mark all fit squad players Present in 1 tap (coach then taps only absentees)
+    const handleMarkAllFitPresent = (targetIds: string[]) => {
+        if (!session || targetIds.length === 0) return;
+        const playerLookup = new Map(players.map((p) => [p.id, p]));
+        const updated = [...session.attendance];
+
+        targetIds.forEach((pid) => {
+            const pObj = playerLookup.get(pid);
+            const isMedInjured =
+                pObj?.medicalStatus === "Injured" || pObj?.medicalStatus === "Holiday";
+            const idx = updated.findIndex((a) => a.playerId === pid);
+            if (idx >= 0) {
+                if (updated[idx].status === "Injured" || updated[idx].status === "Late") return;
+                updated[idx] = {
+                    ...updated[idx],
+                    status: isMedInjured ? "Absent" : "Present",
+                };
+            } else if (!isMedInjured) {
+                updated.push({ playerId: pid, status: "Present", notes: "" });
+            }
+        });
 
         setSession({ ...session, attendance: updated });
         setUnsavedChanges(true);
@@ -669,11 +695,23 @@ export default function TrainingSessionPage() {
 
                 {/* Mobile Attendance Register Card */}
                 <div className="bg-surface-1 border border-border rounded-xl p-3 space-y-3 shadow-xs">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
                         <div>
                             <h2 className="text-xs font-extrabold uppercase tracking-wider text-foreground">Tap Player to Mark Present</h2>
                             <p className="text-[10px] text-muted-foreground">Tap again for Absent • Tap 🚑 for Injured</p>
                         </div>
+                        {eligiblePlayers.length > 0 && (
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => handleMarkAllFitPresent(eligiblePlayers.map((p) => p.id))}
+                                className="h-8 px-2.5 text-xs font-extrabold border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20"
+                            >
+                                <CheckCheck className="h-3.5 w-3.5 mr-1" />
+                                All Fit Present
+                            </Button>
+                        )}
                     </div>
 
                     {/* Add Guest Input Row */}
@@ -974,7 +1012,19 @@ export default function TrainingSessionPage() {
                             Tap a player to mark <strong>Present</strong> (green). Tap again to mark Absent. Use 🚑 for injuries.
                         </CardDescription>
                     </div>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
+                        {eligiblePlayers.length > 0 && (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => handleMarkAllFitPresent(eligiblePlayers.map((p) => p.id))}
+                                className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 font-bold"
+                            >
+                                <CheckCheck className="h-4 w-4 mr-1.5" />
+                                Mark All Fit Present
+                            </Button>
+                        )}
                         <Button variant="outline" size="sm" onClick={downloadSessionCSV}>
                             <Download className="h-4 w-4 mr-2" /> Export
                         </Button>

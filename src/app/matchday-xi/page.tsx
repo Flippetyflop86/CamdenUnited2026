@@ -48,12 +48,14 @@ import {
     Shirt,
     Star,
     Share2,
-    Printer
+    Printer,
+    Coins
 } from "lucide-react";
 import { useClub } from "@/context/club-context";
 import { useAuth } from "@/context/auth-context";
 import { supabase, fetchScopedMatchPlayerStats } from "@/lib/supabase";
-import { formatPlayerName, isFormerPlayer, parsePlayerDeparture } from "@/lib/utils";
+import { formatPlayerName, isFormerPlayer, parsePlayerDeparture, evaluatePlayerAutoReturn } from "@/lib/utils";
+import { encodePaymentDescription } from "@/lib/clubflow-pay";
 import { calculateMeetTime, resolveFixtureKickoffTime, resolveFullMatchAddress } from "@/lib/whatsapp-utils";
 import { assessMatchdayKitClash } from "@/lib/kit-clash";
 import { syncMatchGoalsAndAssistsEverywhere, ensureStatsHydratedFromMatchText, parseMatchScoreline, buildMatchScoreline, computeMatchOutcome, formatClubScoreline, extractLineupFromRawNotes, computeLineupParticipation } from "@/lib/match-stats-sync";
@@ -199,6 +201,10 @@ export default function MatchdayXIPage() {
     const [oppositionScoutList, setOppositionScoutList] = useState<any[]>([]);
     const [socialModalOpen, setSocialModalOpen] = useState<boolean>(false);
     const [socialModalVariant, setSocialModalVariant] = useState<SocialGraphicVariant>("starting_xi");
+    const [matchSubsModalOpen, setMatchSubsModalOpen] = useState<boolean>(false);
+    const [subsAmountInput, setSubsAmountInput] = useState<string>("5");
+    const [subsIncludeAllBench, setSubsIncludeAllBench] = useState<boolean>(false);
+    const [isIssuingMatchSubs, setIsIssuingMatchSubs] = useState<boolean>(false);
     const [toast, setToast] = useState<{ message: string; type: "success" | "error" | "info" } | null>(null);
     const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const notesDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -505,8 +511,21 @@ export default function MatchdayXIPage() {
 
     const fetchPlayers = async () => {
         let query = supabase.from('players').select('*');
-        if (clubId) query = query.eq('club_id', clubId);
-        const { data } = await query;
+        let mQuery = supabase.from('matches').select('date, result, competition');
+        if (clubId) {
+            query = query.eq('club_id', clubId);
+            mQuery = mQuery.eq('club_id', clubId);
+        }
+        const [{ data }, { data: mRows }] = await Promise.all([query, mQuery]);
+        const completedCompetitiveDates = (mRows || [])
+            .filter((m: any) => {
+                if (!m.result || m.result === "Pending") return false;
+                const comp = String(m.competition || "").toLowerCase();
+                return !comp.includes("friendly") && !comp.includes("trial") && !comp.includes("pre-season");
+            })
+            .map((m: any) => String(m.date || "").slice(0, 10))
+            .filter(Boolean);
+
         if (data) {
             const mapped = data.map((p: any) => {
                 const dep = parsePlayerDeparture(p);
@@ -516,13 +535,29 @@ export default function MatchdayXIPage() {
                 const returnDateMatch = notesStr.match(/\[RETURN_DATE:([^\]]+)\]/);
                 const todayIso = new Date().toISOString().split("T")[0];
                 const rawRetDate = returnDateMatch ? returnDateMatch[1].trim() : undefined;
-                const autoClearedMedStatus =
-                    !dep.isFormer &&
-                    (p.medical_status === "Injured" || p.medical_status === "Doubtful") &&
-                    rawRetDate &&
-                    rawRetDate <= todayIso
-                        ? "Available"
-                        : p.medical_status || "Available";
+                const autoEval = !dep.isFormer
+                    ? evaluatePlayerAutoReturn({
+                          medicalStatus: p.medical_status,
+                          notes: notesStr,
+                          holidayEnd: p.holiday_end,
+                          todayIso,
+                          completedCompetitiveMatchDates: completedCompetitiveDates,
+                      })
+                    : { shouldAutoClear: false, cleanedNotes: notesStr };
+                if (autoEval.shouldAutoClear) {
+                    supabase
+                        .from("players")
+                        .update({
+                            medical_status: "Available",
+                            availability: true,
+                            notes: autoEval.cleanedNotes,
+                        })
+                        .eq("id", p.id)
+                        .then(() => {});
+                }
+                const autoClearedMedStatus = autoEval.shouldAutoClear
+                    ? "Available"
+                    : p.medical_status || "Available";
                 const suspReasonMatch = notesStr.match(/\[SUSPENSION_REASON:(.*?)\]/);
                 return {
                     id: p.id,
@@ -2730,7 +2765,10 @@ export default function MatchdayXIPage() {
     };
 
     const getEffectiveGkKitColor = (): string => {
-        return lineup?.gkKitColor || "#10b981";
+        if (lineup?.gkKitColor && lineup.gkKitColor !== "#10b981") {
+            return lineup.gkKitColor;
+        }
+        return settings.gkKitColor || lineup?.gkKitColor || "#10b981";
     };
 
     const getContrastTextColor = (bgColor: string): string => {
@@ -2750,9 +2788,11 @@ export default function MatchdayXIPage() {
         if (!nextMatch || !nextMatch.time) return "TBD";
         const notesMeet = extractMeetTimeFromNotes(nextMatch.notes);
         if (notesMeet) return notesMeet;
+        const defaultHomeOff = settings.homeMeetOffsetMinutes || 60;
+        const defaultAwayOff = settings.awayMeetOffsetMinutes || 75;
         const offsetMins = typeof lineup?.meetOffsetMinutes === "number" && lineup.meetOffsetMinutes !== 0
             ? Math.abs(lineup.meetOffsetMinutes)
-            : (nextMatch.isHome ? 60 : 75);
+            : (nextMatch.isHome ? defaultHomeOff : defaultAwayOff);
         return calculateMeetTime(nextMatch.time, -offsetMins);
     };
 
@@ -3901,6 +3941,11 @@ export default function MatchdayXIPage() {
             msg += `\n📝 *${isParentMode ? "COACH'S NOTES" : "TACTICAL NOTES"}:*\n${lineup.tacticalNotes.trim()}\n`;
         }
 
+        const savedRulesNote = (settings.matchdayRulesNote || settings.matchdayConfirmDefaults?.pollAdditionalNotes || "").trim();
+        if (savedRulesNote) {
+            msg += `\n📌 *MATCHDAY REMINDER:* ${savedRulesNote}\n`;
+        }
+
         navigator.clipboard.writeText(msg).then(() => {
             showToast(isParentMode ? "Parent-Friendly Team Sheet copied & opening WhatsApp" : "Team Sheet copied & opening WhatsApp");
             const whatsappUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(msg)}`;
@@ -4680,6 +4725,21 @@ export default function MatchdayXIPage() {
                                             <Printer className="h-3.5 w-3.5 text-amber-500 shrink-0" />
                                             <span>Print Dressing Room Sheet (A4)</span>
                                         </button>
+                                        {settings.clubMode !== "youth" && (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setOpenActionDropdown(null);
+                                                    setSubsAmountInput(String(settings.defaultMatchSubsAmount ?? 5));
+                                                    setSubsIncludeAllBench((lineup.usedSubstitutes || []).filter(Boolean).length === 0);
+                                                    setMatchSubsModalOpen(true);
+                                                }}
+                                                className="w-full px-3 py-2 text-left text-xs font-bold text-foreground hover:bg-surface-2 flex items-center gap-2.5"
+                                            >
+                                                <Coins className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                                                <span>Request Match Subs (£) — Played Only</span>
+                                            </button>
+                                        )}
                                         <div className="my-1 border-t border-border" />
                                         <button
                                             type="button"
@@ -4917,6 +4977,21 @@ export default function MatchdayXIPage() {
                                             <Printer className="h-3.5 w-3.5 text-amber-500 shrink-0" />
                                             <span>Print Dressing Room Sheet (A4)</span>
                                         </button>
+                                        {settings.clubMode !== "youth" && (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setOpenActionDropdown(null);
+                                                    setSubsAmountInput(String(settings.defaultMatchSubsAmount ?? 5));
+                                                    setSubsIncludeAllBench((lineup.usedSubstitutes || []).filter(Boolean).length === 0);
+                                                    setMatchSubsModalOpen(true);
+                                                }}
+                                                className="w-full px-3 py-2 text-left text-xs font-bold text-foreground hover:bg-surface-2 flex items-center gap-2.5"
+                                            >
+                                                <Coins className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                                                <span>Request Match Subs (£) — Played Only</span>
+                                            </button>
+                                        )}
                                         <div className="my-1 border-t border-border" />
                                         <button
                                             type="button"
@@ -7638,6 +7713,223 @@ export default function MatchdayXIPage() {
                 allowedVariants={["starting_xi", "full_time", "motm"]}
                 data={socialModalData}
             />
+
+            {/* #18 1-Click Match Subs Requests from Played Squad Only */}
+            {matchSubsModalOpen && (() => {
+                const realStarterIds = Object.values(lineup.starters || {}).filter(
+                    (pid): pid is string => Boolean(pid && !pid.startsWith("trialist-"))
+                );
+                const realBenchIds = (
+                    subsIncludeAllBench ? lineup.substitutes : (lineup.usedSubstitutes || [])
+                ).filter(
+                    (pid): pid is string =>
+                        Boolean(pid && !pid.startsWith("trialist-") && !realStarterIds.includes(pid))
+                );
+                const playedPlayerIds = Array.from(new Set([...realStarterIds, ...realBenchIds]));
+                const playedPlayerObjs = playedPlayerIds
+                    .map((pid) => players.find((p) => p.id === pid))
+                    .filter((p): p is Player => Boolean(p));
+
+                const handleCreatePlayedSubsRequests = async () => {
+                    if (!clubId || playedPlayerObjs.length === 0 || isIssuingMatchSubs) return;
+                    const amt = parseFloat(subsAmountInput);
+                    if (isNaN(amt) || amt <= 0) {
+                        showToast("Enter a valid match subs amount (£)", "error");
+                        return;
+                    }
+                    setIsIssuingMatchSubs(true);
+                    try {
+                        if (amt !== settings.defaultMatchSubsAmount) {
+                            updateSettings({ defaultMatchSubsAmount: amt }).catch(() => {});
+                        }
+                        const matchKey = nextMatch?.id || new Date().toISOString().split("T")[0];
+                        const batchId = `match_subs_${matchKey}`;
+                        const title = nextMatch
+                            ? `Match Subs vs ${nextMatch.opponent} (${nextMatch.date})`
+                            : `Matchday Subs (${new Date().toLocaleDateString("en-GB")})`;
+
+                        const { data: existingRows } = await supabase
+                            .from("player_payment_requests")
+                            .select("player_id, description")
+                            .eq("club_id", clubId)
+                            .in("player_id", playedPlayerObjs.map((p) => p.id));
+
+                        const alreadyBilledIds = new Set(
+                            (existingRows || [])
+                                .filter((r: any) => String(r.description || "").includes(`[BATCH:${batchId}]`))
+                                .map((r: any) => r.player_id)
+                        );
+
+                        const eligibleToBill = playedPlayerObjs.filter((p) => !alreadyBilledIds.has(p.id));
+                        if (eligibleToBill.length === 0) {
+                            showToast("Match subs already requested for everyone in this played squad!", "info");
+                            setMatchSubsModalOpen(false);
+                            return;
+                        }
+
+                        const encodedDesc = encodePaymentDescription(title, {
+                            feeCoverage: "player",
+                            requirement: "required",
+                            batchId,
+                        });
+
+                        const rows = eligibleToBill.map((p) => ({
+                            club_id: clubId,
+                            player_id: p.id,
+                            amount: amt,
+                            description: encodedDesc,
+                            status: "Unpaid",
+                        }));
+
+                        const { error } = await supabase.from("player_payment_requests").insert(rows);
+                        if (error) throw error;
+
+                        const origin = typeof window !== "undefined" ? window.location.origin : "https://www.clubflow.org.uk";
+                        const namesLine = eligibleToBill.map((p) => formatPlayerName(p)).join(", ");
+                        const waSummary = [
+                            `💰 *MATCH SUBS (£${amt.toFixed(2)}) — ${(settings.name || "CLUBFLOW").toUpperCase()}*`,
+                            nextMatch ? `🆚 ${nextMatch.isHome ? "vs" : "@"} ${nextMatch.opponent} (${nextMatch.date})` : "",
+                            `👥 *Played Squad (${eligibleToBill.length}):* ${namesLine}`,
+                            ``,
+                            `Pay in 1 tap here: ${origin}/pay/club/${clubId}`,
+                        ]
+                            .filter(Boolean)
+                            .join("\n");
+
+                        try {
+                            await navigator.clipboard.writeText(waSummary);
+                        } catch {}
+
+                        showToast(
+                            `Created £${amt.toFixed(2)} match subs for ${eligibleToBill.length} played players & copied WhatsApp link!`
+                        );
+                        setMatchSubsModalOpen(false);
+                    } catch (err: any) {
+                        showToast(err?.message || "Could not create match subs requests", "error");
+                    } finally {
+                        setIsIssuingMatchSubs(false);
+                    }
+                };
+
+                return (
+                    <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+                        <div
+                            className="fixed inset-0"
+                            onClick={() => setMatchSubsModalOpen(false)}
+                        />
+                        <div className="relative z-10 w-full max-w-md rounded-2xl bg-surface-1 border border-border shadow-2xl p-5 space-y-4">
+                            <div className="flex items-start justify-between gap-3">
+                                <div>
+                                    <h3 className="text-base font-black text-foreground flex items-center gap-2">
+                                        <Coins className="h-4 w-4 text-emerald-500" />
+                                        1-Click Match Subs (Played Squad)
+                                    </h3>
+                                    <p className="text-xs text-muted-foreground mt-0.5">
+                                        Bills only the players who featured {nextMatch ? `vs ${nextMatch.opponent}` : "today"} &amp; copies your WhatsApp pay link.
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => setMatchSubsModalOpen(false)}
+                                    className="p-1 rounded-lg text-muted-foreground hover:text-foreground"
+                                >
+                                    <X className="h-4 w-4" />
+                                </button>
+                            </div>
+
+                            <div className="space-y-3">
+                                <div className="space-y-1">
+                                    <label className="block text-xs font-bold text-foreground">
+                                        Match fee per player (£)
+                                    </label>
+                                    <div className="flex items-center gap-2">
+                                        {[3, 5, 7, 10].map((preset) => (
+                                            <button
+                                                key={preset}
+                                                type="button"
+                                                onClick={() => setSubsAmountInput(String(preset))}
+                                                className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${
+                                                    Number(subsAmountInput) === preset
+                                                        ? "bg-primary text-primary-foreground border-primary"
+                                                        : "bg-surface-2 text-foreground border-border hover:bg-surface-3"
+                                                }`}
+                                            >
+                                                £{preset}
+                                            </button>
+                                        ))}
+                                        <input
+                                            type="number"
+                                            min="1"
+                                            step="0.5"
+                                            value={subsAmountInput}
+                                            onChange={(e) => setSubsAmountInput(e.target.value)}
+                                            className="h-8 w-20 rounded-lg border border-border bg-surface-2 px-2.5 text-xs font-bold text-foreground"
+                                        />
+                                    </div>
+                                </div>
+
+                                <label className="flex items-center justify-between gap-2 rounded-xl bg-surface-2 border border-border px-3 py-2 text-xs cursor-pointer">
+                                    <span className="font-semibold text-foreground">
+                                        Include all bench players (not just marked &ldquo;Played&rdquo;)
+                                    </span>
+                                    <input
+                                        type="checkbox"
+                                        checked={subsIncludeAllBench}
+                                        onChange={(e) => setSubsIncludeAllBench(e.target.checked)}
+                                        className="rounded border-border"
+                                    />
+                                </label>
+
+                                <div className="rounded-xl bg-surface-2/70 border border-border p-3 max-h-40 overflow-y-auto space-y-1">
+                                    <p className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">
+                                        Charging {playedPlayerObjs.length} {playedPlayerObjs.length === 1 ? "player" : "players"} (£{(playedPlayerObjs.length * (parseFloat(subsAmountInput) || 0)).toFixed(2)} total)
+                                    </p>
+                                    {playedPlayerObjs.length > 0 ? (
+                                        <p className="text-xs text-foreground leading-relaxed">
+                                            {playedPlayerObjs.map((p) => formatPlayerName(p)).join(", ")}
+                                        </p>
+                                    ) : (
+                                        <p className="text-xs text-amber-500 font-semibold">
+                                            Assign starters to your pitch first before requesting match subs.
+                                        </p>
+                                    )}
+                                </div>
+                            </div>
+
+                            <div className="flex items-center justify-end gap-2 pt-1">
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => setMatchSubsModalOpen(false)}
+                                    className="text-xs font-bold"
+                                >
+                                    Cancel
+                                </Button>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    disabled={playedPlayerObjs.length === 0 || isIssuingMatchSubs}
+                                    onClick={handleCreatePlayedSubsRequests}
+                                    className="text-xs font-extrabold bg-emerald-600 hover:bg-emerald-500 text-white"
+                                >
+                                    {isIssuingMatchSubs ? (
+                                        <>
+                                            <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                                            Creating...
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Coins className="h-3.5 w-3.5 mr-1.5" />
+                                            Request Subs &amp; Copy WhatsApp
+                                        </>
+                                    )}
+                                </Button>
+                            </div>
+                        </div>
+                    </div>
+                );
+            })()}
         </div>
     );
 }

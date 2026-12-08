@@ -43,7 +43,7 @@ import { useClub } from "@/context/club-context";
 import { useAuth } from "@/context/auth-context";
 import { canAccessSubsPayments } from "@/lib/feature-flags";
 import { supabase, fetchScopedMatchPlayerStats } from "@/lib/supabase";
-import { formatPlayerName, isFormerPlayer } from "@/lib/utils";
+import { formatPlayerName, isFormerPlayer, evaluatePlayerAutoReturn } from "@/lib/utils";
 import {
     parseStatTextString,
     buildMatchScoreline,
@@ -51,7 +51,7 @@ import {
     parseMatchScoreline,
     extractLineupFromRawNotes
 } from "@/lib/match-stats-sync";
-import { resolveFixtureKickoffTime, resolveFullMatchAddress } from "@/lib/whatsapp-utils";
+import { calculateMeetTime, resolveFixtureKickoffTime, resolveFullMatchAddress } from "@/lib/whatsapp-utils";
 import { WeeklyFootballCalendar } from "@/components/calendar/WeeklyFootballCalendar";
 import { trackAnalyticsEvent } from "@/lib/analytics";
 import {
@@ -71,6 +71,7 @@ type DashboardMatch = Match & {
     motm?: string;
     eventToken?: string;
     rsvpCounts?: MatchRsvpCounts;
+    respondedPlayerIds?: string[];
 };
 
 type StandingsRow = {
@@ -109,6 +110,8 @@ export default function DashboardPage() {
     const [isInitialLoaded, setIsInitialLoaded] = useState<boolean>(false);
     const [copiedWhatsApp, setCopiedWhatsApp] = useState<"match" | "training" | null>(null);
     const [copiedRsvpLink, setCopiedRsvpLink] = useState<"match" | "training" | null>(null);
+    const [copiedChaseNudge, setCopiedChaseNudge] = useState<boolean>(false);
+    const [copiedRefPack, setCopiedRefPack] = useState<boolean>(false);
     const [hideSetupChecklist, setHideSetupChecklist] = useState<boolean>(false);
     const [oppositionTeams, setOppositionTeams] = useState<any[]>([]);
     const [leagueTeams, setLeagueTeams] = useState<any[]>([]);
@@ -409,12 +412,14 @@ export default function DashboardPage() {
                     unavailable: 0,
                     total: 0,
                 };
+                const respondedPlayerIds: string[] = [];
                 const availabilityMatch = rawNotes.match(/\[AVAILABILITY:\s*(\[[\s\S]*?\])\s*\]/);
                 if (availabilityMatch?.[1]) {
                     try {
                         const parsedRsvps = JSON.parse(availabilityMatch[1]);
                         if (Array.isArray(parsedRsvps)) {
                             parsedRsvps.forEach((entry: any) => {
+                                if (entry?.playerId) respondedPlayerIds.push(String(entry.playerId));
                                 if (entry?.status === "Available") rsvpCounts.available += 1;
                                 else if (entry?.status === "Maybe") rsvpCounts.maybe += 1;
                                 else if (entry?.status === "Unavailable") rsvpCounts.unavailable += 1;
@@ -460,6 +465,7 @@ export default function DashboardPage() {
                     rawNotes,
                     motm,
                     rsvpCounts,
+                    respondedPlayerIds,
                     surface,
                     location
                 };
@@ -476,14 +482,51 @@ export default function DashboardPage() {
     };
 
     const fetchSquad = async () => {
-        const { data } = await supabase
-            .from('players')
-            .select('id, first_name, last_name, position, squad, image_url, date_of_birth, appearances, goals, assists, nickname, use_nickname, medical_status, is_contracted, contract_end_date, weight, height, notes');
+        const [{ data }, { data: mRows }] = await Promise.all([
+            supabase
+                .from('players')
+                .select('id, first_name, last_name, position, squad, image_url, date_of_birth, appearances, goals, assists, nickname, use_nickname, medical_status, holiday_end, is_contracted, contract_end_date, weight, height, notes'),
+            supabase.from('matches').select('date, result, competition'),
+        ]);
+
+        const todayIso = new Date().toISOString().split("T")[0];
+        const completedCompetitiveDates = (mRows || [])
+            .filter((m: any) => {
+                if (!m.result || m.result === "Pending") return false;
+                const comp = String(m.competition || "").toLowerCase();
+                return !comp.includes("friendly") && !comp.includes("trial") && !comp.includes("pre-season");
+            })
+            .map((m: any) => String(m.date || "").slice(0, 10))
+            .filter(Boolean);
 
         if (data) {
             const filteredPlayers = data.filter((p: any) => !isFormerPlayer(p));
 
             const mapped: Player[] = filteredPlayers.map((p: any) => {
+                const autoEval = evaluatePlayerAutoReturn({
+                    medicalStatus: p.medical_status,
+                    notes: p.notes,
+                    holidayEnd: p.holiday_end,
+                    todayIso,
+                    completedCompetitiveMatchDates: completedCompetitiveDates,
+                });
+                if (autoEval.shouldAutoClear) {
+                    supabase
+                        .from("players")
+                        .update({
+                            medical_status: "Available",
+                            availability: true,
+                            notes: autoEval.cleanedNotes,
+                            holiday_start: null,
+                            holiday_end: null,
+                        })
+                        .eq("id", p.id)
+                        .then(() => {});
+                }
+                const effectiveStatus = autoEval.shouldAutoClear
+                    ? "Available"
+                    : p.medical_status || "Available";
+
                 const matchInjury = p.notes ? p.notes.match(/\[INJURY:(.*?)\]/) : null;
                 const injuryType = matchInjury ? matchInjury[1] : undefined;
 
@@ -494,7 +537,11 @@ export default function DashboardPage() {
                 const suspensionReason = matchSuspensionReason ? matchSuspensionReason[1] : undefined;
 
                 const matchSuspensionDuration = p.notes ? p.notes.match(/\[SUSPENSION_DURATION:(.*?)\]/) : null;
-                const suspensionDuration = matchSuspensionDuration ? matchSuspensionDuration[1] : undefined;
+                const suspensionDuration =
+                    effectiveStatus === "Suspended"
+                        ? autoEval.suspensionProgressLabel ||
+                          (matchSuspensionDuration ? matchSuspensionDuration[1] : undefined)
+                        : undefined;
 
                 return {
                     id: p.id,
@@ -506,9 +553,9 @@ export default function DashboardPage() {
                     age: 0,
                     nationality: "",
                     dateOfBirth: p.date_of_birth,
-                    medicalStatus: p.medical_status || "Available",
+                    medicalStatus: effectiveStatus,
                     contractExpiry: p.contract_end_date || "",
-                    availability: (p.medical_status || "Available") === "Available",
+                    availability: effectiveStatus === "Available",
                     appearances: p.appearances || 0,
                     goals: p.goals || 0,
                     assists: p.assists || 0,
@@ -933,18 +980,30 @@ export default function DashboardPage() {
             clubName: settings.name
         });
         const venueType = nextMatch.isHome ? "Home" : "Away";
+        const meetOffset = nextMatch.isHome
+            ? settings.homeMeetOffsetMinutes || 60
+            : settings.awayMeetOffsetMinutes || 75;
+        const meetTimeStr = nextMatch.time ? calculateMeetTime(nextMatch.time, -meetOffset) : "";
+        const savedRules = (
+            settings.matchdayRulesNote ||
+            settings.matchdayConfirmDefaults?.pollAdditionalNotes ||
+            ""
+        ).trim();
         const rsvpUrl = `${getOrigin()}/respond/${nextMatch.eventToken || nextMatch.id}`;
         const text = [
             `⚽ *NEXT MATCH — ${(settings.name || "CLUBFLOW").toUpperCase()}*`,
             `🆚 *Opposition:* ${nextMatch.opponent} (${nextMatch.isHome ? "HOME" : "AWAY"})`,
             `🏆 *Competition:* ${nextMatch.competition || "League"}`,
             `📅 *Date:* ${formatDate(nextMatch.date)}`,
-            `⏰ *Kick-Off:* ${nextMatch.time || "TBC"}`,
+            `⏰ *Kick-Off:* ${nextMatch.time || "TBC"}${meetTimeStr ? ` (Meet ${meetTimeStr})` : ""}`,
             `📍 *Venue (${venueType}):* ${fullVenueAddress} (${nextMatch.surface || "4G"})`,
+            savedRules ? `📌 *Note:* ${savedRules}` : "",
             ``,
             `👇 *Tap once to mark In / Maybe / Out (no login):*`,
             rsvpUrl
-        ].join("\n");
+        ]
+            .filter(Boolean)
+            .join("\n");
 
         try {
             await navigator.clipboard.writeText(text);
@@ -961,6 +1020,117 @@ export default function DashboardPage() {
             await navigator.clipboard.writeText(text);
             setCopiedRsvpLink("match");
             setTimeout(() => setCopiedRsvpLink(null), 2500);
+        } catch {}
+    };
+
+    // #12 1-Tap "Chase Non-Responders" WhatsApp Nudge
+    const nonResponderMatchPlayers = useMemo(() => {
+        if (!nextMatch || players.length === 0) return [];
+        const respondedSet = new Set(nextMatch.respondedPlayerIds || []);
+        return availablePlayers.filter((p) => !respondedSet.has(p.id));
+    }, [nextMatch, players.length, availablePlayers]);
+
+    const copyChaseNonResponders = async () => {
+        if (!nextMatch || nonResponderMatchPlayers.length === 0) return;
+        const rsvpUrl = `${getOrigin()}/respond/${nextMatch.eventToken || nextMatch.id}`;
+        const names = nonResponderMatchPlayers.map((p) => formatPlayerName(p)).join(", ");
+        const text = [
+            `⏳ *AVAILABILITY CHASE — ${(settings.name || "CLUBFLOW").toUpperCase()} vs ${nextMatch.opponent}* (${formatDate(nextMatch.date)})`,
+            ``,
+            `Still waiting on (${nonResponderMatchPlayers.length}): ${names}`,
+            ``,
+            `👇 Tap once to confirm In / Maybe / Out (takes 5 seconds, no login):`,
+            rsvpUrl,
+        ].join("\n");
+        try {
+            await navigator.clipboard.writeText(text);
+            setCopiedChaseNudge(true);
+            setTimeout(() => setCopiedChaseNudge(false), 2500);
+        } catch {}
+    };
+
+    // #13 1-Click Away Secretary & Referee Match Confirmation Pack
+    const copyRefAndOppositionConfirmation = async () => {
+        if (!nextMatch) return;
+        const fullVenueAddress = resolveFullMatchAddress({
+            isHome: Boolean(nextMatch.isHome),
+            opponent: nextMatch.opponent,
+            location: nextMatch.location,
+            rawNotes: nextMatch.rawNotes,
+            homeGround: settings.homeGround,
+            defaultStadiumAddress: settings.matchdayConfirmDefaults?.stadiumAddress,
+            clubName: settings.name,
+        });
+        const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(fullVenueAddress)}`;
+        const surfaceStr = nextMatch.surface || settings.preferredSurface || "4G";
+        const footwearRule =
+            /4g|3g|astro|artificial/i.test(surfaceStr)
+                ? "Moulded studs / AG boots only (no metal studs)"
+                : "Standard grass boots";
+        const refFeeNote = settings.matchdayConfirmDefaults?.refFee
+            ? `💷 *Match Official Fee:* ${settings.matchdayConfirmDefaults.refFee}${
+                  settings.matchdayConfirmDefaults?.paymentMethod
+                      ? ` (${settings.matchdayConfirmDefaults.paymentMethod})`
+                      : ""
+              }`
+            : "";
+
+        const describeHexColor = (hex?: string | null) => {
+            const h = (hex || "").toLowerCase();
+            if (!h) return "Club colours";
+            if (h.includes("dc2626") || h.includes("e11d48") || h.includes("ef4444")) return "Red";
+            if (h.includes("2563eb") || h.includes("1d4ed8")) return "Royal Blue";
+            if (h.includes("0284c7") || h.includes("38bdf8")) return "Sky Blue";
+            if (h.includes("16a34a") || h.includes("10b981")) return "Green";
+            if (h.includes("eab308") || h.includes("f59e0b")) return "Yellow / Amber";
+            if (h.includes("f8fafc") || h.includes("ffffff")) return "White";
+            if (h.includes("0f172a") || h.includes("000000") || h.includes("1e293b")) return "Navy / Black";
+            if (h.includes("7c2d12")) return "Claret";
+            return hex || "Club colours";
+        };
+
+        const activeKitLabel = nextMatch.isHome
+            ? describeHexColor(settings.homeKitShirt || settings.primaryColor)
+            : describeHexColor(settings.awayKitShirt);
+        const gkLabel = describeHexColor(settings.gkKitColor || "#10b981");
+
+        const text = nextMatch.isHome
+            ? [
+                  `📋 *OFFICIAL MATCH CONFIRMATION — ${(settings.name || "HOME CLUB").toUpperCase()}*`,
+                  ``,
+                  `⚽ *Fixture:* ${settings.name || "Home"} vs ${nextMatch.opponent}`,
+                  `🏆 *Competition:* ${nextMatch.competition || settings.defaultCompetition || "League"}`,
+                  `📅 *Date:* ${formatDate(nextMatch.date)}`,
+                  `⏰ *Kick-Off:* ${nextMatch.time || settings.defaultHomeKickOff || "15:00"}`,
+                  `🏟️ *Venue:* ${fullVenueAddress}`,
+                  `🗺️ *Google Maps:* ${mapsUrl}`,
+                  `🌱 *Surface & Footwear:* ${surfaceStr} — ${footwearRule}`,
+                  `👕 *${settings.name || "Home"} Kit:* ${activeKitLabel} Outfield / ${gkLabel} GK`,
+                  refFeeNote,
+                  ``,
+                  `Please reply to confirm receipt & your team kit colours. Safe travels! 🤝`,
+              ]
+                  .filter(Boolean)
+                  .join("\n")
+            : [
+                  `🚌 *AWAY MATCH TRAVEL & LOGISTICS — ${(settings.name || "CLUBFLOW").toUpperCase()}*`,
+                  `⚽ *Fixture:* ${nextMatch.opponent} vs ${settings.name || "Away"}`,
+                  `🏆 *Competition:* ${nextMatch.competition || "League"}`,
+                  `📅 *Date:* ${formatDate(nextMatch.date)}`,
+                  `⏰ *Kick-Off:* ${nextMatch.time || "TBC"} (Meet ${
+                      nextMatch.time
+                          ? calculateMeetTime(nextMatch.time, -(settings.awayMeetOffsetMinutes || 75))
+                          : "TBC"
+                  })`,
+                  `📍 *Away Venue:* ${fullVenueAddress}`,
+                  `🗺️ *Google Maps:* ${mapsUrl}`,
+                  `👕 *Away Strip:* ${activeKitLabel} Outfield / ${gkLabel} GK`,
+              ].join("\n");
+
+        try {
+            await navigator.clipboard.writeText(text);
+            setCopiedRefPack(true);
+            setTimeout(() => setCopiedRefPack(false), 2500);
         } catch {}
     };
 
@@ -1167,6 +1337,58 @@ export default function DashboardPage() {
             setIsConfirmingWeeklyTraining(false);
         }
     };
+
+    // #15 "Set & Forget" Auto-Recurring Weekly Training — idempotent client safeguard alongside Monday cron
+    useEffect(() => {
+        if (
+            !isInitialLoaded ||
+            !clubId ||
+            !settings.autoCreateWeeklyTraining ||
+            !nextRoutineTrainingSlot ||
+            nextTrainingSession ||
+            typeof window === "undefined"
+        ) {
+            return;
+        }
+        const guardKey = `clubflow_auto_train_${clubId}_${nextRoutineTrainingSlot.dateStr}`;
+        if (localStorage.getItem(guardKey) === "1") return;
+        localStorage.setItem(guardKey, "1");
+
+        (async () => {
+            try {
+                const { data: existing } = await supabase
+                    .from("training_sessions")
+                    .select("id")
+                    .eq("club_id", clubId)
+                    .eq("date", nextRoutineTrainingSlot.dateStr)
+                    .limit(1);
+                if (existing && existing.length > 0) return;
+                await supabase.from("training_sessions").insert([
+                    {
+                        club_id: clubId,
+                        date: nextRoutineTrainingSlot.dateStr,
+                        time: nextRoutineTrainingSlot.timeStr,
+                        location:
+                            settings.trainingLocation ||
+                            settings.homeGround ||
+                            "Training Ground",
+                        squad: activeSquad || settings.squads?.[0] || "First Team",
+                        topic: "Team Training Session",
+                        attendance: [],
+                        notes: "",
+                    },
+                ]);
+                await fetchTrainingSessions();
+            } catch {}
+        })();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [
+        isInitialLoaded,
+        clubId,
+        settings.autoCreateWeeklyTraining,
+        nextRoutineTrainingSlot,
+        nextTrainingSession,
+    ]);
 
     // #16 & #17 9:16 Social Graphic Modal launcher & payload
     const openSocialModalForMatch = (matchId: string, variant: SocialGraphicVariant) => {
@@ -2306,6 +2528,175 @@ export default function DashboardPage() {
                 </div>
 
                 {/* ========================================================= */}
+                {/* #20: 3-TAP MATCHWEEK AUTOPILOT STRIP                      */}
+                {/* ========================================================= */}
+                {(nextTrainingSession || nextRoutineTrainingSlot || nextMatch) && (
+                    <div className="rounded-2xl border border-brand/25 bg-surface-1 p-3.5 md:p-4 shadow-2xs space-y-2.5">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className="text-[11px] font-extrabold uppercase tracking-wider text-brand flex items-center gap-1.5">
+                                <Zap className="h-3.5 w-3.5 fill-brand text-brand" />
+                                3-Tap Matchweek Autopilot
+                            </span>
+                            <span className="text-[11px] text-muted-foreground font-medium">
+                                Run your whole week&apos;s WhatsApp &amp; secretary admin in 3 taps
+                            </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                            {/* Tap 1: Midweek Training */}
+                            {nextTrainingSession ? (
+                                <button
+                                    type="button"
+                                    onClick={copyTrainingForWhatsApp}
+                                    className="flex items-center justify-between gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/5 hover:bg-emerald-500/10 p-3 text-left transition-colors cursor-pointer"
+                                >
+                                    <div className="min-w-0">
+                                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-500">
+                                            1. Training Ready ✓
+                                        </span>
+                                        <p className="text-xs font-extrabold text-foreground truncate mt-0.5">
+                                            {copiedWhatsApp === "training"
+                                                ? "Training Briefing Copied!"
+                                                : `Copy ${formatDate(nextTrainingSession.date)} Briefing`}
+                                        </p>
+                                    </div>
+                                    <Copy className="h-4 w-4 text-emerald-500 shrink-0" />
+                                </button>
+                            ) : nextRoutineTrainingSlot ? (
+                                <button
+                                    type="button"
+                                    disabled={isConfirmingWeeklyTraining}
+                                    onClick={handleConfirmWeeklyTraining}
+                                    className="flex items-center justify-between gap-2.5 rounded-xl border border-border bg-surface-2/80 hover:border-emerald-500/40 p-3 text-left transition-colors cursor-pointer"
+                                >
+                                    <div className="min-w-0">
+                                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">
+                                            1. Midweek Training
+                                        </span>
+                                        <p className="text-xs font-extrabold text-foreground truncate mt-0.5">
+                                            {isConfirmingWeeklyTraining
+                                                ? "Scheduling..."
+                                                : `Confirm ${nextRoutineTrainingSlot.dayName} ${nextRoutineTrainingSlot.timeStr}`}
+                                        </p>
+                                    </div>
+                                    <Check className="h-4 w-4 text-emerald-500 shrink-0" />
+                                </button>
+                            ) : (
+                                <Link
+                                    href="/training?add=true"
+                                    className="flex items-center justify-between gap-2.5 rounded-xl border border-border bg-surface-2/80 hover:border-brand/40 p-3 text-left transition-colors"
+                                >
+                                    <div className="min-w-0">
+                                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">
+                                            1. Midweek Training
+                                        </span>
+                                        <p className="text-xs font-extrabold text-foreground truncate mt-0.5">
+                                            + Schedule This Week&apos;s Session
+                                        </p>
+                                    </div>
+                                    <ArrowRight className="h-4 w-4 text-muted-foreground shrink-0" />
+                                </Link>
+                            )}
+
+                            {/* Tap 2: Matchday Availability / Chase Non-Responders (#12) */}
+                            {nextMatch ? (
+                                nonResponderMatchPlayers.length > 0 &&
+                                (nextMatch.rsvpCounts?.total || 0) > 0 ? (
+                                    <button
+                                        type="button"
+                                        onClick={copyChaseNonResponders}
+                                        className="flex items-center justify-between gap-2.5 rounded-xl border border-amber-500/35 bg-amber-500/5 hover:bg-amber-500/10 p-3 text-left transition-colors cursor-pointer"
+                                    >
+                                        <div className="min-w-0">
+                                            <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-500">
+                                                2. {nextMatch.rsvpCounts?.available || 0} In • Chase Pending
+                                            </span>
+                                            <p className="text-xs font-extrabold text-foreground truncate mt-0.5">
+                                                {copiedChaseNudge
+                                                    ? "Chase Nudge Copied!"
+                                                    : `Chase ${nonResponderMatchPlayers.length} Non-Responders`}
+                                            </p>
+                                        </div>
+                                        <Users className="h-4 w-4 text-amber-500 shrink-0" />
+                                    </button>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        onClick={copyMatchForWhatsApp}
+                                        className="flex items-center justify-between gap-2.5 rounded-xl border border-brand/30 bg-brand/5 hover:bg-brand/10 p-3 text-left transition-colors cursor-pointer"
+                                    >
+                                        <div className="min-w-0">
+                                            <span className="text-[10px] font-extrabold uppercase tracking-wider text-brand">
+                                                2. Matchday RSVP ({nextMatch.opponent})
+                                            </span>
+                                            <p className="text-xs font-extrabold text-foreground truncate mt-0.5">
+                                                {copiedWhatsApp === "match"
+                                                    ? "Match RSVP Copied!"
+                                                    : "Copy WhatsApp Match RSVP"}
+                                            </p>
+                                        </div>
+                                        <Copy className="h-4 w-4 text-brand shrink-0" />
+                                    </button>
+                                )
+                            ) : (
+                                <Link
+                                    href="/matches?add=true"
+                                    className="flex items-center justify-between gap-2.5 rounded-xl border border-border bg-surface-2/80 hover:border-brand/40 p-3 text-left transition-colors"
+                                >
+                                    <div className="min-w-0">
+                                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">
+                                            2. Matchday Fixture
+                                        </span>
+                                        <p className="text-xs font-extrabold text-foreground truncate mt-0.5">
+                                            + Add Next Match
+                                        </p>
+                                    </div>
+                                    <ArrowRight className="h-4 w-4 text-muted-foreground shrink-0" />
+                                </Link>
+                            )}
+
+                            {/* Tap 3: Ref & Away Secretary Confirmation Pack (#13) */}
+                            {nextMatch ? (
+                                <button
+                                    type="button"
+                                    onClick={copyRefAndOppositionConfirmation}
+                                    className="flex items-center justify-between gap-2.5 rounded-xl border border-sky-500/30 bg-sky-500/5 hover:bg-sky-500/10 p-3 text-left transition-colors cursor-pointer"
+                                >
+                                    <div className="min-w-0">
+                                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-sky-500">
+                                            3. {nextMatch.isHome ? "Secretary & Ref Pack" : "Away Travel Pack"}
+                                        </span>
+                                        <p className="text-xs font-extrabold text-foreground truncate mt-0.5">
+                                            {copiedRefPack
+                                                ? "Confirmation Pack Copied!"
+                                                : nextMatch.isHome
+                                                  ? "Copy Ref & Away Confirmation"
+                                                  : "Copy Away Venue & Map Pin"}
+                                        </p>
+                                    </div>
+                                    <Shield className="h-4 w-4 text-sky-500 shrink-0" />
+                                </button>
+                            ) : (
+                                <Link
+                                    href="/league"
+                                    className="flex items-center justify-between gap-2.5 rounded-xl border border-border bg-surface-2/80 hover:border-brand/40 p-3 text-left transition-colors"
+                                >
+                                    <div className="min-w-0">
+                                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">
+                                            3. Division Sync
+                                        </span>
+                                        <p className="text-xs font-extrabold text-foreground truncate mt-0.5">
+                                            Connect FA Full-Time / League
+                                        </p>
+                                    </div>
+                                    <Trophy className="h-4 w-4 text-muted-foreground shrink-0" />
+                                </Link>
+                            )}
+                        </div>
+                    </div>
+                )}
+
+                {/* ========================================================= */}
                 {/* #6: POST-MATCH "FULL-TIME WHISTLE" 15-SECOND LOGGER       */}
                 {/* ========================================================= */}
                 {justLoggedMatchId && !fullTimeWhistleMatch && (
@@ -2890,6 +3281,34 @@ export default function DashboardPage() {
                                                 {copiedRsvpLink === "match" ? "RSVP Link Copied!" : "1-Tap RSVP Link"}
                                             </button>
                                         </div>
+                                        {(nonResponderMatchPlayers.length > 0 || nextMatch) && (
+                                            <div className="flex items-center justify-between gap-2 text-[11px] px-0.5">
+                                                {nonResponderMatchPlayers.length > 0 ? (
+                                                    <button
+                                                        type="button"
+                                                        onClick={copyChaseNonResponders}
+                                                        className="font-bold text-amber-500 hover:underline truncate cursor-pointer"
+                                                    >
+                                                        {copiedChaseNudge
+                                                            ? "✓ Non-responder list copied!"
+                                                            : `⏳ Chase ${nonResponderMatchPlayers.length} non-responders`}
+                                                    </button>
+                                                ) : (
+                                                    <span className="text-emerald-500 font-bold">✓ Full squad replied</span>
+                                                )}
+                                                <button
+                                                    type="button"
+                                                    onClick={copyRefAndOppositionConfirmation}
+                                                    className="font-bold text-sky-500 hover:underline shrink-0 cursor-pointer"
+                                                >
+                                                    {copiedRefPack
+                                                        ? "✓ Pack copied!"
+                                                        : nextMatch.isHome
+                                                          ? "📋 Ref & Away Pack"
+                                                          : "🗺️ Travel & Map Pin"}
+                                                </button>
+                                            </div>
+                                        )}
                                         <div className="grid grid-cols-2 gap-2">
                                             <Button
                                                 type="button"
