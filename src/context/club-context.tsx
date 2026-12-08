@@ -34,8 +34,10 @@ export interface ClubSettings {
     onboardingRole: string | null;
     location: string | null;
     normalTrainingDay: string | null;
+    normalTrainingDays?: string[];
     normalTrainingTime: string | null;
     normalMatchday: string | null;
+    normalSelectionDay?: string | null;
     selectedPriorities: string[];
     firstValueActionCompletedAt: string | null;
     firstValueActionType: string | null;
@@ -109,8 +111,10 @@ const defaultSettings: ClubSettings = {
     onboardingRole: null,
     location: null,
     normalTrainingDay: null,
+    normalTrainingDays: [],
     normalTrainingTime: null,
     normalMatchday: null,
+    normalSelectionDay: null,
     selectedPriorities: [],
     firstValueActionCompletedAt: null,
     firstValueActionType: null,
@@ -428,8 +432,15 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
                         onboardingRole: data.onboarding_role || parsedOnboardingState.onboardingRole || null,
                         location: data.location || parsedOnboardingState.location || null,
                         normalTrainingDay: data.normal_training_day || parsedOnboardingState.normalTrainingDay || null,
+                        normalTrainingDays: Array.isArray(parsedOnboardingState.normalTrainingDays)
+                            ? parsedOnboardingState.normalTrainingDays
+                            : (data.normal_training_day || parsedOnboardingState.normalTrainingDay || "")
+                                  .split(",")
+                                  .map((s: string) => s.trim())
+                                  .filter(Boolean),
                         normalTrainingTime: data.normal_training_time || parsedOnboardingState.normalTrainingTime || null,
                         normalMatchday: data.normal_matchday || parsedOnboardingState.normalMatchday || null,
+                        normalSelectionDay: parsedOnboardingState.normalSelectionDay || null,
                         selectedPriorities: resolvedPriorities,
                         firstValueActionCompletedAt:
                             data.first_value_action_completed_at || parsedOnboardingState.firstValueActionCompletedAt || null,
@@ -636,6 +647,10 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
                 newSettings.normalTrainingDay !== undefined
                     ? newSettings.normalTrainingDay
                     : settings.normalTrainingDay ?? null,
+            normalTrainingDays:
+                newSettings.normalTrainingDays !== undefined
+                    ? newSettings.normalTrainingDays
+                    : settings.normalTrainingDays ?? [],
             normalTrainingTime:
                 newSettings.normalTrainingTime !== undefined
                     ? newSettings.normalTrainingTime
@@ -644,6 +659,10 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
                 newSettings.normalMatchday !== undefined
                     ? newSettings.normalMatchday
                     : settings.normalMatchday ?? null,
+            normalSelectionDay:
+                newSettings.normalSelectionDay !== undefined
+                    ? newSettings.normalSelectionDay
+                    : settings.normalSelectionDay ?? null,
             selectedPriorities: newSettings.selectedPriorities ?? settings.selectedPriorities ?? [],
             firstValueActionCompletedAt:
                 newSettings.firstValueActionCompletedAt !== undefined

@@ -98,7 +98,7 @@ const getPlayerAge = (player: Player): number | null => {
 
 export default function SquadPage() {
     const [searchTerm, setSearchTerm] = useState("");
-    const [positionFilter, setPositionFilter] = useState<"All" | "GK" | "DEF" | "MID" | "FWD">("All");
+    const [positionFilter, setPositionFilter] = useState<"All" | "GK" | "DEF" | "MID" | "FWD" | "TBC">("All");
     const [showAvailableOnly, setShowAvailableOnly] = useState(false);
     const [showLoanOnly, setShowLoanOnly] = useState(false);
     const [squadViewMode, setSquadViewMode] = useState<"active" | "former">("active");
@@ -129,6 +129,8 @@ export default function SquadPage() {
     const [selectedPlayerIds, setSelectedPlayerIds] = useState<string[]>([]);
     const [isBulkUpdating, setIsBulkUpdating] = useState<boolean>(false);
     const [isBulkDepartOpen, setIsBulkDepartOpen] = useState<boolean>(false);
+    const [bulkDeleteDialogMode, setBulkDeleteDialogMode] = useState<"selected" | "all" | null>(null);
+    const [isBulkDeleting, setIsBulkDeleting] = useState<boolean>(false);
 
     const [players, setPlayers] = useState<Player[]>([]);
     const [editingPlayer, setEditingPlayer] = useState<Player | null>(null);
@@ -1157,6 +1159,58 @@ export default function SquadPage() {
         }
     };
 
+    const executeBulkDeletePlayers = async (targetIds: string[], contextLabel: string) => {
+        const uniqueIds = Array.from(new Set(targetIds.filter(Boolean)));
+        if (uniqueIds.length === 0 || isBulkDeleting) return;
+        setIsBulkDeleting(true);
+        try {
+            const CHUNK_SIZE = 80;
+            for (let i = 0; i < uniqueIds.length; i += CHUNK_SIZE) {
+                const chunk = uniqueIds.slice(i, i + CHUNK_SIZE);
+                await Promise.allSettled([
+                    supabase.from("match_player_stats").delete().in("player_id", chunk),
+                    supabase.from("training_attendance").delete().in("player_id", chunk),
+                    supabase.from("player_payment_requests").delete().in("player_id", chunk),
+                    supabase.from("player_fines").delete().in("player_id", chunk),
+                ]);
+
+                let delQuery = supabase.from("players").delete().in("id", chunk);
+                if (clubId) {
+                    delQuery = delQuery.eq("club_id", clubId);
+                }
+                const { error } = await delQuery;
+                if (error) throw error;
+            }
+
+            const deletedSet = new Set(uniqueIds);
+            setPlayers((prev) => prev.filter((p) => !deletedSet.has(p.id)));
+            setSelectedPlayerIds((prev) => prev.filter((id) => !deletedSet.has(id)));
+            if (editingPlayer && deletedSet.has(editingPlayer.id)) {
+                setEditingPlayer(null);
+            }
+            setBulkDeleteDialogMode(null);
+            setIsBulkMode(false);
+
+            logActivity(
+                "Bulk Deleted Players",
+                `Permanently deleted ${uniqueIds.length} player(s) (${contextLabel}) from the database.`
+            );
+
+            setCsvFeedbackBanner({
+                type: "success",
+                message: `Deleted ${uniqueIds.length} player${uniqueIds.length === 1 ? "" : "s"} from squad.`,
+            });
+            setTimeout(() => setCsvFeedbackBanner(null), 4000);
+
+            await fetchData();
+        } catch (err: any) {
+            console.error("Bulk delete players error:", err);
+            alert(`Failed to delete players: ${err.message}`);
+        } finally {
+            setIsBulkDeleting(false);
+        }
+    };
+
     const handleDeleteAllFormerPlayers = async () => {
         if (formerSquadPlayers.length === 0) return;
         const count = formerSquadPlayers.length;
@@ -1479,6 +1533,9 @@ export default function SquadPage() {
             });
         const matchesSinglePos = (posRaw: string) => {
             const p = (posRaw || "").trim().toUpperCase();
+            if (positionFilter === "TBC") {
+                return !p || p === "TBC" || p === "UNASSIGNED" || p === "UNKNOWN";
+            }
             if (!p) return false;
             const isWingBackOrDef =
                 ['CB', 'LCB', 'RCB', 'RB', 'LB', 'DEF', 'RWB', 'LWB'].includes(p) ||
@@ -1824,6 +1881,132 @@ export default function SquadPage() {
     const activeParentClubCount = activeSquadPlayers.filter((p) => p.medicalStatus === "At Parent Club").length;
     const activeOnLoanCount = activeSquadPlayers.filter((p) => p.registrationType === "Loan" && !p.isParentClub).length;
 
+    const KNOWN_BUCKET_POSITIONS = [
+        "GK",
+        "DEF", "CB", "LCB", "RCB", "RB", "LB", "RWB", "LWB",
+        "MID", "CDM", "CM", "CAM", "RM", "LM",
+        "FWD", "ST", "CF", "RW", "LW",
+    ];
+    const currentViewPool = squadViewMode === "former" ? formerSquadPlayers : activeSquadPlayers;
+    const hasAnyTbcPlayers = currentViewPool.some(
+        (p) => !KNOWN_BUCKET_POSITIONS.includes((p.position || "").trim().toUpperCase())
+    );
+    const positionFilterOptions: Array<"All" | "GK" | "DEF" | "MID" | "FWD" | "TBC"> =
+        hasAnyTbcPlayers || positionFilter === "TBC"
+            ? ["All", "GK", "DEF", "MID", "FWD", "TBC"]
+            : ["All", "GK", "DEF", "MID", "FWD"];
+
+    const isSelectionUiActive = isBulkMode || selectedPlayerIds.length > 0;
+
+    const renderBulkActionToolbar = (isMobile = false) => {
+        if (!isSelectionUiActive) return null;
+        return (
+            <div
+                className={`${
+                    isMobile ? "mx-3 mt-3 p-3" : "mb-5 p-3.5"
+                } rounded-xl border border-border bg-surface-1 shadow-sm flex flex-wrap items-center justify-between gap-2.5`}
+            >
+                <div className="flex items-center gap-2 flex-wrap">
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={filteredPlayers.length === 0 || isBulkUpdating || isBulkDeleting}
+                        onClick={toggleSelectAllFiltered}
+                        className="h-8 text-xs font-semibold gap-1.5"
+                    >
+                        <CheckSquare className="w-3.5 h-3.5" />
+                        {allFilteredSelected
+                            ? "Deselect All"
+                            : `Select All (${filteredPlayers.length})`}
+                    </Button>
+                    <span className="text-xs font-bold text-foreground px-2 py-1 rounded-md bg-background border border-border">
+                        {selectedPlayerIds.length} selected
+                    </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 flex-wrap">
+                    {squadViewMode === "active" && selectedPlayerIds.length > 0 && !isMobile && (
+                        <>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={isBulkUpdating || isBulkDeleting}
+                                onClick={() => handleBulkMedicalStatus("Available")}
+                                className="h-8 text-xs font-semibold"
+                            >
+                                Set Available
+                            </Button>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={isBulkUpdating || isBulkDeleting}
+                                onClick={() => setIsBulkDepartOpen(true)}
+                                className="h-8 text-xs font-semibold text-amber-600 border-amber-500/30 hover:bg-amber-500/10 gap-1"
+                            >
+                                <UserMinus className="w-3.5 h-3.5" />
+                                Mark Left Club
+                            </Button>
+                        </>
+                    )}
+                    {squadViewMode === "former" && selectedPlayerIds.length > 0 && (
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={isBulkUpdating || isBulkDeleting}
+                            onClick={handleBulkRestore}
+                            className="h-8 text-xs font-semibold text-emerald-600 border-emerald-500/30 hover:bg-emerald-500/10 gap-1"
+                        >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            Restore ({selectedPlayerIds.length})
+                        </Button>
+                    )}
+
+                    <Button
+                        type="button"
+                        size="sm"
+                        disabled={selectedPlayerIds.length === 0 || isBulkDeleting}
+                        onClick={() => setBulkDeleteDialogMode("selected")}
+                        className="h-8 text-xs font-bold bg-red-600 hover:bg-red-700 text-white gap-1.5"
+                    >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete Selected{selectedPlayerIds.length > 0 ? ` (${selectedPlayerIds.length})` : ""}
+                    </Button>
+
+                    {filteredPlayers.length > 0 && (
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={isBulkDeleting}
+                            onClick={() => setBulkDeleteDialogMode("all")}
+                            className="h-8 text-xs font-bold text-red-600 border-red-500/35 hover:bg-red-500/10 gap-1.5"
+                        >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Delete All ({filteredPlayers.length})
+                        </Button>
+                    )}
+
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                            setIsBulkMode(false);
+                            setSelectedPlayerIds([]);
+                        }}
+                        className="h-8 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+                    >
+                        Done
+                    </Button>
+                </div>
+            </div>
+        );
+    };
+
     const renderMobilePosBadge = (posRaw: string) => {
         const p = (posRaw || "").trim().toUpperCase();
         let cls = "bg-surface-2 text-foreground border-border";
@@ -1872,10 +2055,33 @@ export default function SquadPage() {
         return (
             <div
                 key={player.id}
-                onClick={() => router.push(`/squad/${player.id}`)}
+                onClick={() => {
+                    if (isSelectionUiActive) {
+                        toggleSelectPlayer(player.id);
+                        return;
+                    }
+                    router.push(`/squad/${player.id}`);
+                }}
                 className="flex items-center justify-between gap-2 px-3 py-2.5 bg-card active:bg-surface-2/80 transition-colors cursor-pointer"
             >
                 {/* Left: Avatar + Name + Position/Status subline */}
+                {isSelectionUiActive && (
+                    <button
+                        type="button"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            toggleSelectPlayer(player.id);
+                        }}
+                        className={`w-5 h-5 rounded border flex items-center justify-center transition-colors shrink-0 ${
+                            selectedPlayerIds.includes(player.id)
+                                ? "bg-primary border-primary text-primary-foreground"
+                                : "bg-background border-border"
+                        }`}
+                        aria-label={`Select ${formatPlayerName(player)}`}
+                    >
+                        {selectedPlayerIds.includes(player.id) && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                    </button>
+                )}
                 <div className="flex items-center gap-2.5 min-w-0 flex-1">
                     <div className="relative shrink-0">
                         <div className="w-10 h-10 rounded-full bg-surface-2 border border-border flex items-center justify-center text-xs font-bold text-muted-foreground overflow-hidden">
@@ -2165,6 +2371,12 @@ export default function SquadPage() {
                 ["FWD", "ST", "CF", "RW", "LW"].includes(p.position)
             ),
         },
+        {
+            label: "Unassigned / TBC",
+            players: tableSortedPlayers.filter(
+                (p) => !KNOWN_BUCKET_POSITIONS.includes((p.position || "").trim().toUpperCase())
+            ),
+        },
     ].filter((g) => g.players.length > 0);
 
     return (
@@ -2204,6 +2416,36 @@ export default function SquadPage() {
                             >
                                 {includeFriendlies ? "⚽ All" : "🏆 Comp"}
                             </Button>
+                            <Button
+                                type="button"
+                                variant={isSelectionUiActive ? "secondary" : "outline"}
+                                size="sm"
+                                onClick={() => {
+                                    if (isSelectionUiActive) {
+                                        setIsBulkMode(false);
+                                        setSelectedPlayerIds([]);
+                                    } else {
+                                        setIsBulkMode(true);
+                                    }
+                                }}
+                                className="h-8 px-2.5 text-[11px] font-semibold gap-1"
+                                title="Select multiple players"
+                            >
+                                <CheckSquare className="w-3.5 h-3.5" />
+                                {isSelectionUiActive ? `Done${selectedPlayerIds.length > 0 ? ` (${selectedPlayerIds.length})` : ""}` : "Select"}
+                            </Button>
+                            {filteredPlayers.length > 0 && !isSelectionUiActive && (
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="icon"
+                                    onClick={() => setBulkDeleteDialogMode("all")}
+                                    className="h-8 w-8 border-red-500/30 text-red-600 hover:bg-red-500/10"
+                                    title={`Delete all ${filteredPlayers.length} listed players`}
+                                >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                </Button>
+                            )}
                             <Button
                                 onClick={() => setIsManageSquadsOpen(true)}
                                 variant="outline"
@@ -2416,7 +2658,7 @@ export default function SquadPage() {
                         <div className="flex items-center justify-between gap-1.5">
                             {/* Position Filter Pills */}
                             <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
-                                {(["All", "GK", "DEF", "MID", "FWD"] as const).map((pos) => (
+                                {positionFilterOptions.map((pos) => (
                                     <button
                                         key={pos}
                                         type="button"
@@ -2508,6 +2750,8 @@ export default function SquadPage() {
                     </div>
                 )}
 
+                {renderBulkActionToolbar(true)}
+
                 {/* 5. Mobile Player List (Grouped by Position or Ranked by Stat) */}
                 <div className="px-3 pt-3 space-y-3">
                     {tableSortedPlayers.length === 0 ? (
@@ -2596,6 +2840,39 @@ export default function SquadPage() {
                     )}
                 </Button>
                 <input type="file" ref={fileInputRef} onChange={handleCSVImport} accept=".csv" className="hidden" />
+                <Button
+                    type="button"
+                    variant={isSelectionUiActive ? "secondary" : "outline"}
+                    onClick={() => {
+                        if (isSelectionUiActive) {
+                            setIsBulkMode(false);
+                            setSelectedPlayerIds([]);
+                        } else {
+                            setIsBulkMode(true);
+                        }
+                    }}
+                    className="text-xs h-9 shadow-sm gap-1.5"
+                    title="Select multiple players to update or delete in bulk"
+                >
+                    <CheckSquare className="w-3.5 h-3.5" />
+                    <span>
+                        {isSelectionUiActive
+                            ? `Done Selecting${selectedPlayerIds.length > 0 ? ` (${selectedPlayerIds.length})` : ""}`
+                            : "Select Players"}
+                    </span>
+                </Button>
+                {filteredPlayers.length > 0 && (
+                    <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => setBulkDeleteDialogMode("all")}
+                        className="text-xs h-9 shadow-sm gap-1.5 border-red-500/30 text-red-600 hover:bg-red-500/10 hover:text-red-700"
+                        title={`Permanently delete all ${filteredPlayers.length} currently listed players`}
+                    >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Delete All ({filteredPlayers.length})</span>
+                    </Button>
+                )}
                 <Button onClick={() => setIsManageSquadsOpen(true)} variant="outline" size="icon" className="h-9 w-9 shadow-sm">
                     <Settings className="w-4 h-4" />
                 </Button>
@@ -2713,7 +2990,7 @@ export default function SquadPage() {
                         </div>
 
                         <div className="flex gap-0.5 shrink-0 bg-surface-1 p-1 rounded-lg border border-border">
-                            {(["All", "GK", "DEF", "MID", "FWD"] as const).map((pos) => (
+                            {positionFilterOptions.map((pos) => (
                                 <button 
                                     key={pos} 
                                     onClick={() => setPositionFilter(pos)}
@@ -2832,6 +3109,8 @@ export default function SquadPage() {
                     </div>
                 )}
 
+                {renderBulkActionToolbar(false)}
+
                 {/* Main Squad Content: Grid View vs Compact Table View */}
                 {filteredPlayers.length === 0 ? (
                     <div className="text-center py-12 text-muted-foreground">
@@ -2847,6 +3126,23 @@ export default function SquadPage() {
                             <table className="w-full text-xs text-left border-collapse">
                                 <thead>
                                     <tr className="border-b border-border bg-surface-1/80 text-muted-foreground uppercase tracking-wider text-[10px] font-bold select-none">
+                                        <th className="py-3 pl-4 pr-1 w-9">
+                                            <button
+                                                type="button"
+                                                onClick={toggleSelectAllFiltered}
+                                                className={`w-4 h-4 rounded border flex items-center justify-center transition-colors ${
+                                                    allFilteredSelected
+                                                        ? "bg-primary border-primary text-primary-foreground"
+                                                        : selectedPlayerIds.length > 0
+                                                        ? "bg-primary/20 border-primary text-primary"
+                                                        : "bg-background border-border hover:border-primary/60"
+                                                }`}
+                                                title={allFilteredSelected ? "Deselect all listed players" : "Select all listed players"}
+                                                aria-label="Select all listed players"
+                                            >
+                                                {allFilteredSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                                            </button>
+                                        </th>
                                         {hasAnySquadNumbers && (
                                             <th
                                                 onClick={() => handleTableSort("squadNumber")}
@@ -2940,10 +3236,41 @@ export default function SquadPage() {
                                         return (
                                             <tr
                                                 key={player.id}
-                                                onClick={() => router.push(`/squad/${player.id}`)}
-                                                className="transition-colors hover:bg-surface-1/70 cursor-pointer"
+                                                onClick={() => {
+                    if (isSelectionUiActive) {
+                        toggleSelectPlayer(player.id);
+                        return;
+                    }
+                    router.push(`/squad/${player.id}`);
+                }}
+                                                className={`transition-colors cursor-pointer ${
+                                                    selectedPlayerIds.includes(player.id)
+                                                        ? "bg-primary/[0.05] hover:bg-primary/[0.08]"
+                                                        : "hover:bg-surface-1/70"
+                                                }`}
                                             >
-                                                {hasAnySquadNumbers && (
+                                                <td
+                                                    className="py-2.5 pl-4 pr-1 w-9"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        toggleSelectPlayer(player.id);
+                                                    }}
+                                                >
+                                                    <button
+                                                        type="button"
+                                                        className={`w-4 h-4 rounded border flex items-center justify-center transition-colors ${
+                                                            selectedPlayerIds.includes(player.id)
+                                                                ? "bg-primary border-primary text-primary-foreground"
+                                                                : "bg-background border-border hover:border-primary/60"
+                                                        }`}
+                                                        aria-label={`Select ${formatPlayerName(player)}`}
+                                                    >
+                                                        {selectedPlayerIds.includes(player.id) && (
+                                                            <Check className="w-3 h-3 stroke-[3]" />
+                                                        )}
+                                                    </button>
+                                                </td>
+                                        {hasAnySquadNumbers && (
                                                     <td className="py-2.5 pl-4 pr-2 font-mono text-muted-foreground font-semibold">
                                                         {player.squadNumber > 0 ? `#${player.squadNumber}` : "—"}
                                                     </td>
@@ -3267,6 +3594,9 @@ export default function SquadPage() {
                                             onDelete={() => handleDeletePlayerFromDb(player)}
                                             onEdit={handleEdit}
                                             onStatusToggle={handleStatusToggle}
+                                            isBulkMode={isSelectionUiActive}
+                                            isSelected={selectedPlayerIds.includes(player.id)}
+                                            onToggleSelect={toggleSelectPlayer}
                                         />
                                     ))}
                                 </div>
@@ -3287,6 +3617,9 @@ export default function SquadPage() {
                                             onDelete={() => handleDeletePlayerFromDb(player)}
                                             onEdit={handleEdit}
                                             onStatusToggle={handleStatusToggle}
+                                            isBulkMode={isSelectionUiActive}
+                                            isSelected={selectedPlayerIds.includes(player.id)}
+                                            onToggleSelect={toggleSelectPlayer}
                                         />
                                     ))}
                                 </div>
@@ -3307,6 +3640,9 @@ export default function SquadPage() {
                                             onDelete={() => handleDeletePlayerFromDb(player)}
                                             onEdit={handleEdit}
                                             onStatusToggle={handleStatusToggle}
+                                            isBulkMode={isSelectionUiActive}
+                                            isSelected={selectedPlayerIds.includes(player.id)}
+                                            onToggleSelect={toggleSelectPlayer}
                                         />
                                     ))}
                                 </div>
@@ -3327,6 +3663,32 @@ export default function SquadPage() {
                                             onDelete={() => handleDeletePlayerFromDb(player)}
                                             onEdit={handleEdit}
                                             onStatusToggle={handleStatusToggle}
+                                            isBulkMode={isSelectionUiActive}
+                                            isSelected={selectedPlayerIds.includes(player.id)}
+                                            onToggleSelect={toggleSelectPlayer}
+                                        />
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Unassigned / TBC */}
+                        {sortedPlayers.filter(p => !KNOWN_BUCKET_POSITIONS.includes((p.position || "").trim().toUpperCase())).length > 0 && (
+                            <div>
+                                <SectionHeader title="Unassigned / TBC" className="mb-4" />
+                                <div className="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
+                                    {sortedPlayers.filter(p => !KNOWN_BUCKET_POSITIONS.includes((p.position || "").trim().toUpperCase())).map(player => (
+                                        <PlayerCard
+                                            key={player.id}
+                                            player={player}
+                                            onMarkLeft={openDepartureDialog}
+                                            onRestore={handleRestorePlayer}
+                                            onDelete={() => handleDeletePlayerFromDb(player)}
+                                            onEdit={handleEdit}
+                                            onStatusToggle={handleStatusToggle}
+                                            isBulkMode={isSelectionUiActive}
+                                            isSelected={selectedPlayerIds.includes(player.id)}
+                                            onToggleSelect={toggleSelectPlayer}
                                         />
                                     ))}
                                 </div>
@@ -4168,6 +4530,119 @@ export default function SquadPage() {
                             {isSavingDeparture ? "Archiving..." : "Mark as Left Club"}
                         </Button>
                     </DialogFooter>
+                </DialogContent>
+            </Dialog>
+
+            {/* Bulk Delete / Delete All Confirmation Modal */}
+            <Dialog
+                open={bulkDeleteDialogMode !== null}
+                onOpenChange={(open) => {
+                    if (!open && !isBulkDeleting) {
+                        setBulkDeleteDialogMode(null);
+                    }
+                }}
+            >
+                <DialogContent className="sm:max-w-[460px]">
+                    {(() => {
+                        const targetPlayersList =
+                            bulkDeleteDialogMode === "all"
+                                ? filteredPlayers
+                                : players.filter((p) => selectedPlayerIds.includes(p.id));
+                        const targetCount = targetPlayersList.length;
+                        const scopeDescription =
+                            bulkDeleteDialogMode === "all"
+                                ? activeTab !== "All" || positionFilter !== "All" || searchTerm.trim()
+                                    ? `all ${targetCount} listed player${targetCount === 1 ? "" : "s"} matching your current view (${activeTab === "All" ? "All Squads" : activeTab}${positionFilter !== "All" ? ` • ${positionFilter}` : ""})`
+                                    : `all ${targetCount} ${squadViewMode === "former" ? "former" : "active"} player${targetCount === 1 ? "" : "s"} in your squad`
+                                : `${targetCount} selected player${targetCount === 1 ? "" : "s"}`;
+                        const previewNames = targetPlayersList
+                            .slice(0, 6)
+                            .map((p) => formatPlayerName(p));
+                        const remainingCount = Math.max(0, targetCount - previewNames.length);
+
+                        return (
+                            <>
+                                <DialogHeader>
+                                    <DialogTitle className="flex items-center gap-2 text-red-600 dark:text-red-400">
+                                        <Trash2 className="w-5 h-5 shrink-0" />
+                                        {bulkDeleteDialogMode === "all"
+                                            ? `Delete All ${targetCount} Player${targetCount === 1 ? "" : "s"}?`
+                                            : `Delete ${targetCount} Selected Player${targetCount === 1 ? "" : "s"}?`}
+                                    </DialogTitle>
+                                    <DialogDescription>
+                                        This will permanently delete <strong>{scopeDescription}</strong> and erase their match stats, training attendance, and payment records. This action cannot be undone.
+                                    </DialogDescription>
+                                </DialogHeader>
+
+                                {targetCount > 0 && (
+                                    <div className="my-1 p-3 rounded-lg bg-surface-1 border border-border text-xs space-y-1.5">
+                                        <p className="font-semibold text-foreground">
+                                            Players to be removed ({targetCount}):
+                                        </p>
+                                        <p className="text-muted-foreground leading-relaxed">
+                                            {previewNames.join(", ")}
+                                            {remainingCount > 0 ? ` and ${remainingCount} more` : ""}
+                                        </p>
+                                    </div>
+                                )}
+
+                                <DialogFooter className="gap-2 sm:justify-between">
+                                    {squadViewMode === "active" && targetCount > 0 ? (
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            disabled={isBulkDeleting}
+                                            onClick={() => {
+                                                const ids = targetPlayersList.map((p) => p.id);
+                                                setSelectedPlayerIds(ids);
+                                                setBulkDeleteDialogMode(null);
+                                                setIsBulkDepartOpen(true);
+                                            }}
+                                            className="text-amber-600 hover:text-amber-700 hover:bg-amber-500/10 text-xs font-semibold gap-1.5 sm:mr-auto"
+                                        >
+                                            <UserMinus className="w-3.5 h-3.5" />
+                                            Archive as Former Instead
+                                        </Button>
+                                    ) : (
+                                        <div className="hidden sm:block" />
+                                    )}
+                                    <div className="flex items-center justify-end gap-2">
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            disabled={isBulkDeleting}
+                                            onClick={() => setBulkDeleteDialogMode(null)}
+                                        >
+                                            Cancel
+                                        </Button>
+                                        <Button
+                                            type="button"
+                                            disabled={isBulkDeleting || targetCount === 0}
+                                            onClick={() =>
+                                                executeBulkDeletePlayers(
+                                                    targetPlayersList.map((p) => p.id),
+                                                    scopeDescription
+                                                )
+                                            }
+                                            className="bg-red-600 hover:bg-red-700 text-white font-bold gap-1.5"
+                                        >
+                                            {isBulkDeleting ? (
+                                                <>
+                                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                    Deleting...
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                    Delete {targetCount} Permanently
+                                                </>
+                                            )}
+                                        </Button>
+                                    </div>
+                                </DialogFooter>
+                            </>
+                        );
+                    })()}
                 </DialogContent>
             </Dialog>
 

@@ -1314,10 +1314,15 @@ export default function DashboardPage() {
         }
     };
 
-    // #9 Start-of-Week 1-Tap "Confirm This Week's Training" slot calculator
+    // #9 Start-of-Week 1-Tap "Confirm This Week's Training" slot calculator (supports 1, 2, 3+ training days)
     const nextRoutineTrainingSlot = useMemo(() => {
-        const dayName = settings.normalTrainingDay;
-        if (!dayName || dayName === "Flexible") return null;
+        const rawDays =
+            Array.isArray(settings.normalTrainingDays) && settings.normalTrainingDays.length > 0
+                ? settings.normalTrainingDays
+                : String(settings.normalTrainingDay || "")
+                      .split(",")
+                      .map((s) => s.trim())
+                      .filter(Boolean);
         const weekdayMap: Record<string, number> = {
             Sunday: 0,
             Monday: 1,
@@ -1327,24 +1332,33 @@ export default function DashboardPage() {
             Friday: 5,
             Saturday: 6,
         };
-        const targetWeekday = weekdayMap[dayName];
-        if (targetWeekday === undefined) return null;
+        const validDays = rawDays.filter((d) => d !== "Flexible" && weekdayMap[d] !== undefined);
+        if (validDays.length === 0) return null;
 
         const now = new Date();
         const currentWeekday = now.getDay();
-        const deltaDays = (targetWeekday - currentWeekday + 7) % 7;
+        let bestDayName = validDays[0];
+        let bestDelta = 8;
+        for (const d of validDays) {
+            const delta = (weekdayMap[d] - currentWeekday + 7) % 7;
+            if (delta < bestDelta) {
+                bestDelta = delta;
+                bestDayName = d;
+            }
+        }
+
         const targetDate = new Date(now);
-        targetDate.setDate(now.getDate() + deltaDays);
+        targetDate.setDate(now.getDate() + bestDelta);
         const yyyy = targetDate.getFullYear();
         const mm = String(targetDate.getMonth() + 1).padStart(2, "0");
         const dd = String(targetDate.getDate()).padStart(2, "0");
 
         return {
-            dayName,
+            dayName: bestDayName,
             dateStr: `${yyyy}-${mm}-${dd}`,
             timeStr: settings.normalTrainingTime || "19:30",
         };
-    }, [settings.normalTrainingDay, settings.normalTrainingTime]);
+    }, [settings.normalTrainingDay, settings.normalTrainingDays, settings.normalTrainingTime]);
 
     const handleConfirmWeeklyTraining = async () => {
         if (!nextRoutineTrainingSlot || isConfirmingWeeklyTraining) return;

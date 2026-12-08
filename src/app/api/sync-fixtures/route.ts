@@ -56,6 +56,139 @@ export async function POST(request: Request) {
         }
         let fetchUrl = urlCheck.url;
 
+        const isFaFullTime = /fulltime\.thefa\.com/i.test(fetchUrl);
+
+        // For FA Full-Time URLs, read fixtures & results via Jina Reader markdown so Cloudflare JS challenges don't block Node fetch
+        if (isFaFullTime) {
+            const clubLowerFa = clubName.toLowerCase().trim();
+            const clubCoreFa = clubLowerFa
+                .replace(/\b(football\s+club|fc|afc|1st\s*xi|first\s*xi|1st\s*team|first\s*team|first|1st|xi)\b/gi, ' ')
+                .replace(/[^a-z0-9]+/g, ' ')
+                .trim();
+
+            const matchesOurFaClub = (candidate: string): boolean => {
+                const c = candidate.toLowerCase().trim();
+                if (!c) return false;
+                if (c === clubLowerFa) return true;
+                const cCore = c
+                    .replace(/\b(football\s+club|fc|afc|1st\s*xi|first\s*xi|1st\s*team|first\s*team|first|1st|xi)\b/gi, ' ')
+                    .replace(/[^a-z0-9]+/g, ' ')
+                    .trim();
+                if (clubCoreFa.length >= 3 && cCore === clubCoreFa) return true;
+                if (clubCoreFa.length >= 4 && cCore.startsWith(`${clubCoreFa} `)) {
+                    const isResOrYouth = /\b(res|reserves|2nds|3rds|b\s*team|dev|u\d{2}s?)\b/i.test(candidate) &&
+                        !/\b(res|reserves|2nds|3rds|b\s*team|dev|u\d{2}s?)\b/i.test(clubName);
+                    if (!isResOrYouth) return true;
+                }
+                return false;
+            };
+
+            const faFixUrl = fetchUrl.replace(/\/(index|table|results|fixtures)\.html/i, '/fixtures.html');
+            const faResUrl = fetchUrl.replace(/\/(index|table|results|fixtures)\.html/i, '/results.html');
+            const faTargets = Array.from(new Set([faFixUrl, faResUrl]));
+            const faMatches: any[] = [];
+
+            const jinaPages = await Promise.all(
+                faTargets.map(async (u) => {
+                    try {
+                        const r = await fetch(`https://r.jina.ai/${u}`, {
+                            headers: {
+                                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+                                'X-No-Cache': 'true',
+                            },
+                            cache: 'no-store',
+                        });
+                        if (r.ok) return await r.text();
+                    } catch {}
+                    return '';
+                })
+            );
+
+            for (const md of jinaPages) {
+                if (!md) continue;
+                const lines = md.split(/\r?\n/);
+                let currentDateIso: string | null = null;
+
+                for (const rawLine of lines) {
+                    const cleanLine = rawLine
+                        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+                        .replace(/!\[[^\]]*\]\([^)]+\)/g, '')
+                        .replace(/\|/g, ' ')
+                        .replace(/\s+/g, ' ')
+                        .trim();
+                    if (!cleanLine) continue;
+
+                    const foundDate = parseDateToken(cleanLine);
+                    if (foundDate && cleanLine.length < 42 && !/\b(vs?|-\s*\d+)\b/i.test(cleanLine)) {
+                        currentDateIso = foundDate;
+                        continue;
+                    }
+
+                    const dateForRow = foundDate || currentDateIso;
+                    if (!dateForRow) continue;
+
+                    const strippedDateLine = foundDate
+                        ? cleanLine
+                              .replace(/\b(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})\b/, ' ')
+                              .replace(/\b(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(?:\d{4}|\d{2})\b/i, ' ')
+                              .replace(/\b\d{1,2}:\d{2}\b/, ' ')
+                              .replace(/\s+/g, ' ')
+                              .trim()
+                        : cleanLine.replace(/\b\d{1,2}:\d{2}\b/, ' ').trim();
+
+                    const timeMatch = cleanLine.match(/\b(\d{2}:\d{2})\b/);
+                    const koTime = timeMatch ? timeMatch[1] : getDefaultKickoffTime(dateForRow);
+
+                    // Match either "HomeTeam 2 - 1 AwayTeam" or "HomeTeam v AwayTeam" / "HomeTeam vs AwayTeam"
+                    const scoreMatch = strippedDateLine.match(/^([A-Za-z0-9&'().\-\s]{2,45}?)\s+(\d{1,2})\s*[\-–]\s*(\d{1,2})\s+([A-Za-z0-9&'().\-\s]{2,45})$/);
+                    const vsMatch = !scoreMatch
+                        ? strippedDateLine.match(/^([A-Za-z0-9&'().\-\s]{2,45}?)\s+(?:v|vs|V|VS)\s+([A-Za-z0-9&'().\-\s]{2,45})$/)
+                        : null;
+
+                    if (!scoreMatch && !vsMatch) continue;
+
+                    const homeTeam = (scoreMatch ? scoreMatch[1] : vsMatch![1]).trim();
+                    const awayTeam = (scoreMatch ? scoreMatch[4] : vsMatch![2]).trim();
+                    const weAreHome = matchesOurFaClub(homeTeam);
+                    const weAreAway = matchesOurFaClub(awayTeam);
+                    if (!weAreHome && !weAreAway) continue;
+
+                    const opponent = (weAreHome ? awayTeam : homeTeam).trim();
+                    if (!opponent || matchesOurFaClub(opponent)) continue;
+
+                    let scoreline: string | null = null;
+                    let result = 'Pending';
+                    if (scoreMatch) {
+                        const h = parseInt(scoreMatch[2], 10);
+                        const a = parseInt(scoreMatch[3], 10);
+                        scoreline = `${h} - ${a}`;
+                        result = weAreHome
+                            ? (h > a ? 'Win' : h < a ? 'Loss' : 'Draw')
+                            : (a > h ? 'Win' : a < h ? 'Loss' : 'Draw');
+                    }
+
+                    const resolvedSurface = resolveFixtureSurface({ opponent, isHome: weAreHome });
+                    faMatches.push({
+                        date: dateForRow,
+                        time: koTime,
+                        opponent,
+                        is_home: weAreHome,
+                        result,
+                        scoreline,
+                        competition: 'League',
+                        notes: `[Location: ${weAreHome ? 'Home' : 'Away'}][Surface: ${resolvedSurface}]`,
+                    });
+                }
+            }
+
+            const uniqueFa = Array.from(new Set(faMatches.map((m) => JSON.stringify(m)))).map((s) => JSON.parse(s));
+            return NextResponse.json({
+                success: true,
+                matches: uniqueFa,
+                fixtures: uniqueFa,
+            });
+        }
+
         // For Mitoo URLs, upgrade TeamHist.cfm -> TeamHistAll.cfm (which includes both League and Cup fixtures) and MDX2025 -> MDX2026
         if (/mitoofootball\.com/i.test(fetchUrl)) {
             fetchUrl = fetchUrl.replace(/LeagueCode=MDX2025/i, 'LeagueCode=MDX2026');

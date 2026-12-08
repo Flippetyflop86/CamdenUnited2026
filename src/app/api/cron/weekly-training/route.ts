@@ -71,23 +71,18 @@ async function handleAutoWeeklyTraining(request: Request) {
 
             if (!onboardingState.autoCreateWeeklyTraining) continue;
 
-            const dayName =
-                club.normal_training_day || onboardingState.normalTrainingDay || "";
-            if (!dayName || dayName === "Flexible") continue;
+            const rawDaysList: string[] = Array.isArray(onboardingState.normalTrainingDays) &&
+                onboardingState.normalTrainingDays.length > 0
+                    ? onboardingState.normalTrainingDays
+                    : String(club.normal_training_day || onboardingState.normalTrainingDay || "")
+                          .split(",")
+                          .map((s) => s.trim())
+                          .filter(Boolean);
 
-            const targetDate = computeUpcomingDateForWeekday(dayName);
-            if (!targetDate || targetDate < todayIso) continue;
+            const validDays = rawDaysList.filter((d) => d && d !== "Flexible" && WEEKDAY_MAP[d] !== undefined);
+            if (validDays.length === 0) continue;
 
             eligibleClubs += 1;
-
-            const { data: existing } = await supabase
-                .from("training_sessions")
-                .select("id")
-                .eq("club_id", club.id)
-                .eq("date", targetDate)
-                .limit(1);
-
-            if (existing && existing.length > 0) continue;
 
             const timeStr =
                 club.normal_training_time || onboardingState.normalTrainingTime || "19:30";
@@ -98,21 +93,35 @@ async function handleAutoWeeklyTraining(request: Request) {
             const location =
                 club.training_location || club.home_ground || "Training Ground";
 
-            const { error: insErr } = await supabase.from("training_sessions").insert([
-                {
-                    club_id: club.id,
-                    date: targetDate,
-                    time: timeStr,
-                    location,
-                    squad: squadName,
-                    topic: "Team Training Session",
-                    attendance: [],
-                    notes: "",
-                },
-            ]);
+            for (const dayName of validDays) {
+                const targetDate = computeUpcomingDateForWeekday(dayName);
+                if (!targetDate || targetDate < todayIso) continue;
 
-            if (!insErr) {
-                sessionsCreated += 1;
+                const { data: existing } = await supabase
+                    .from("training_sessions")
+                    .select("id")
+                    .eq("club_id", club.id)
+                    .eq("date", targetDate)
+                    .limit(1);
+
+                if (existing && existing.length > 0) continue;
+
+                const { error: insErr } = await supabase.from("training_sessions").insert([
+                    {
+                        club_id: club.id,
+                        date: targetDate,
+                        time: timeStr,
+                        location,
+                        squad: squadName,
+                        topic: "Team Training Session",
+                        attendance: [],
+                        notes: "",
+                    },
+                ]);
+
+                if (!insErr) {
+                    sessionsCreated += 1;
+                }
             }
         }
 

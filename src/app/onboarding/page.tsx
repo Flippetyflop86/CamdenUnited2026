@@ -17,6 +17,11 @@ import {
     getOnboardingStepDurationSeconds,
 } from "@/lib/analytics";
 import {
+    FORMATIONS,
+    FORMATIONS_BY_FORMAT,
+    getDisplayPosition,
+} from "@/lib/formations";
+import {
     ArrowLeft,
     ArrowRight,
     BarChart3,
@@ -48,8 +53,9 @@ import {
 } from "lucide-react";
 
 type OnboardingStepId = 1 | 2 | 3 | 4 | 5 | 6 | 7;
-type SquadEntryMode = "manual" | "paste" | "csv" | "scan" | "link";
-type FormationCode = "4-3-3" | "4-2-3-1" | "4-4-2" | "3-5-2";
+type SquadEntryMode = "manual" | "paste" | "csv" | "scan";
+type FormationCode = string;
+type PositionGroupKey = "GK" | "DEF" | "MID" | "FWD" | "TBC";
 
 interface OnboardingPlayerRow {
     id: string;
@@ -167,76 +173,6 @@ const KIT_COLOR_PRESETS = [
     { hex: "#f8fafc", name: "Classic White" },
 ];
 
-const FORMATION_PRESETS: Record<
-    FormationCode,
-    { label: string; slots: { x: number; y: number; role: string; group: "GK" | "DEF" | "MID" | "FWD" }[] }
-> = {
-    "4-3-3": {
-        label: "4-3-3",
-        slots: [
-            { x: 50, y: 86, role: "GK", group: "GK" },
-            { x: 17, y: 66, role: "LB", group: "DEF" },
-            { x: 38, y: 70, role: "CB", group: "DEF" },
-            { x: 62, y: 70, role: "CB", group: "DEF" },
-            { x: 83, y: 66, role: "RB", group: "DEF" },
-            { x: 50, y: 50, role: "CDM", group: "MID" },
-            { x: 30, y: 40, role: "CM", group: "MID" },
-            { x: 70, y: 40, role: "CM", group: "MID" },
-            { x: 20, y: 20, role: "LW", group: "FWD" },
-            { x: 50, y: 15, role: "ST", group: "FWD" },
-            { x: 80, y: 20, role: "RW", group: "FWD" },
-        ],
-    },
-    "4-2-3-1": {
-        label: "4-2-3-1",
-        slots: [
-            { x: 50, y: 86, role: "GK", group: "GK" },
-            { x: 17, y: 66, role: "LB", group: "DEF" },
-            { x: 38, y: 70, role: "CB", group: "DEF" },
-            { x: 62, y: 70, role: "CB", group: "DEF" },
-            { x: 83, y: 66, role: "RB", group: "DEF" },
-            { x: 36, y: 53, role: "CDM", group: "MID" },
-            { x: 64, y: 53, role: "CDM", group: "MID" },
-            { x: 20, y: 33, role: "LW", group: "FWD" },
-            { x: 50, y: 34, role: "CAM", group: "MID" },
-            { x: 80, y: 33, role: "RW", group: "FWD" },
-            { x: 50, y: 15, role: "ST", group: "FWD" },
-        ],
-    },
-    "4-4-2": {
-        label: "4-4-2",
-        slots: [
-            { x: 50, y: 86, role: "GK", group: "GK" },
-            { x: 17, y: 66, role: "LB", group: "DEF" },
-            { x: 38, y: 70, role: "CB", group: "DEF" },
-            { x: 62, y: 70, role: "CB", group: "DEF" },
-            { x: 83, y: 66, role: "RB", group: "DEF" },
-            { x: 18, y: 43, role: "LM", group: "MID" },
-            { x: 39, y: 47, role: "CM", group: "MID" },
-            { x: 61, y: 47, role: "CM", group: "MID" },
-            { x: 82, y: 43, role: "RM", group: "MID" },
-            { x: 36, y: 18, role: "ST", group: "FWD" },
-            { x: 64, y: 18, role: "ST", group: "FWD" },
-        ],
-    },
-    "3-5-2": {
-        label: "3-5-2",
-        slots: [
-            { x: 50, y: 86, role: "GK", group: "GK" },
-            { x: 26, y: 70, role: "CB", group: "DEF" },
-            { x: 50, y: 72, role: "CB", group: "DEF" },
-            { x: 74, y: 70, role: "CB", group: "DEF" },
-            { x: 15, y: 45, role: "LWB", group: "DEF" },
-            { x: 50, y: 54, role: "CDM", group: "MID" },
-            { x: 33, y: 41, role: "CM", group: "MID" },
-            { x: 67, y: 41, role: "CM", group: "MID" },
-            { x: 85, y: 45, role: "RWB", group: "DEF" },
-            { x: 36, y: 18, role: "ST", group: "FWD" },
-            { x: 64, y: 18, role: "ST", group: "FWD" },
-        ],
-    },
-};
-
 const TEAM_PRESETS = ["First Team", "Reserves", "Sunday XI", "U18s", "U16s", "U14s", "Women's First Team", "Vets"];
 const ADULT_TEAM_PRESETS = ["First Team", "Reserves", "Sunday XI", "U23s", "Women's First Team", "Vets"];
 const YOUTH_TEAM_PRESETS = ["U18s", "U16s", "U15s", "U14s", "U13s", "U12s", "U11s", "U10s", "U9s"];
@@ -286,32 +222,73 @@ function getClubInitials(name?: string | null): string {
     return (words[0][0] + words[1][0]).toUpperCase();
 }
 
-function getPositionGroup(pos?: string): "GK" | "DEF" | "MID" | "FWD" {
+function getPositionGroup(pos?: string): PositionGroupKey {
     const up = (pos || "").toUpperCase().trim();
-    if (up === "GK" || up.includes("KEEP")) return "GK";
-    if (["CB", "RB", "LB", "RWB", "LWB", "DEF"].includes(up) || up.includes("BACK") || up.includes("DEF")) return "DEF";
-    if (["ST", "CF", "RW", "LW", "FWD"].includes(up) || up.includes("STRIK") || up.includes("WING") || up.includes("FORW")) {
+    if (!up || ["TBC", "UNASSIGNED", "UNKNOWN", "NONE", "-", "?"].includes(up)) return "TBC";
+    if (up === "GK" || up.includes("KEEP") || up.includes("GOAL")) return "GK";
+    if (
+        ["CB", "LCB", "RCB", "RB", "LB", "RWB", "LWB", "DEF"].includes(up) ||
+        up.includes("BACK") ||
+        up.includes("DEF")
+    ) {
+        return "DEF";
+    }
+    if (
+        ["ST", "CF", "RW", "LW", "FWD", "ATT", "SS"].includes(up) ||
+        up.includes("STRIK") ||
+        up.includes("WING") ||
+        up.includes("FORW")
+    ) {
         return "FWD";
     }
-    return "MID";
+    if (
+        ["CDM", "DM", "CM", "CAM", "AM", "RM", "LM", "MID", "MIDFIELDER"].includes(up) ||
+        up.includes("MID")
+    ) {
+        return "MID";
+    }
+    return "TBC";
 }
 
 function normalizePositionString(raw?: string): string {
     const up = (raw || "").trim().toUpperCase();
-    if (!up) return "CM";
+    if (!up || ["TBC", "UNASSIGNED", "UNKNOWN", "NONE", "-", "?"].includes(up)) return "TBC";
     if (up === "GK" || up.includes("GOALKEEPER") || up.includes("KEEPER")) return "GK";
     if (up === "RWB" || up.includes("RIGHT WING BACK") || up.includes("RIGHT WING-BACK")) return "RWB";
     if (up === "LWB" || up.includes("LEFT WING BACK") || up.includes("LEFT WING-BACK")) return "LWB";
     if (up === "RB" || up.includes("RIGHT BACK") || up.includes("RIGHT-BACK")) return "RB";
     if (up === "LB" || up.includes("LEFT BACK") || up.includes("LEFT-BACK")) return "LB";
-    if (up === "CB" || up === "DEF" || up.includes("CENTRE BACK") || up.includes("CENTER BACK") || up.includes("DEFENDER")) return "CB";
+    if (up === "CB" || up === "LCB" || up === "RCB" || up === "DEF" || up.includes("CENTRE BACK") || up.includes("CENTER BACK") || up.includes("DEFENDER")) return "CB";
     if (up === "CDM" || up === "DM" || up.includes("DEFENSIVE MID") || up.includes("HOLDING")) return "CDM";
     if (up === "CAM" || up === "AM" || up.includes("ATTACKING MID")) return "CAM";
-    if (up === "RW" || up === "RM" || up.includes("RIGHT WING")) return "RW";
-    if (up === "LW" || up === "LM" || up.includes("LEFT WING") || up === "WINGER") return "LW";
+    if (up === "RM" || up.includes("RIGHT MID")) return "RM";
+    if (up === "LM" || up.includes("LEFT MID")) return "LM";
+    if (up === "RW" || up.includes("RIGHT WING")) return "RW";
+    if (up === "LW" || up.includes("LEFT WING") || up === "WINGER") return "LW";
     if (up === "ST" || up === "CF" || up === "FWD" || up.includes("STRIKER") || up.includes("FORWARD")) return "ST";
     if (["CM", "MID", "MIDFIELDER"].includes(up) || up.includes("MID")) return "CM";
-    return "CM";
+    return "TBC";
+}
+
+function buildOnboardingPitchSlots(
+    formationName: string
+): Array<{ x: number; y: number; role: string; group: "GK" | "DEF" | "MID" | "FWD" }> {
+    const rawSlots = FORMATIONS[formationName] || FORMATIONS["4-3-3"] || [];
+    return rawSlots.map((pos) => {
+        const displayRole = getDisplayPosition(pos.label);
+        const grpRaw = getPositionGroup(displayRole);
+        const group: "GK" | "DEF" | "MID" | "FWD" = grpRaw === "TBC" ? "MID" : grpRaw;
+        // FORMATIONS in src/lib/formations.ts attacks downwards (y=6 GK, y=85 ST).
+        // Flip 180deg so GK sits at bottom goal (y~88), RB/RW sit on viewer's right, LB/LW on viewer's left, ST at top.
+        const flippedX = Math.max(11, Math.min(89, 100 - pos.x));
+        const flippedY = pos.label === "GK" ? 87 : Math.max(14, Math.min(84, 100 - pos.y));
+        return {
+            x: flippedX,
+            y: flippedY,
+            role: displayRole,
+            group,
+        };
+    });
 }
 
 function computeAgeFromDobStr(dobRaw?: string): { iso?: string; age?: number } {
@@ -373,7 +350,7 @@ function parseSquadPasteText(raw: string): ParsedSquadDraft[] {
             cleaned = numMatch[2].trim();
         }
 
-        let position = "CM";
+        let position = "TBC";
         const posMatch = cleaned.match(posRegex);
         if (posMatch) {
             position = normalizePositionString(posMatch[1]);
@@ -475,12 +452,14 @@ function getSafeBrandAccent(hex?: string | null): string {
 }
 
 /**
- * Maps real added players onto tactical pitch slots (matching exact role first, then positional group,
- * then open slots) so managers physically see their squad populate their tactics board as they type!
+ * Builds pitch slots for the chosen formation WITHOUT falsely assuming starters or forcing "CM" onto GK/DEF/FWD pegs.
+ * Only players explicitly pinned to a slot (or strictly matched when `pinnedSlotPlayers` maps them) appear on pegs,
+ * and every peg ALWAYS displays its true tactical formation role (GK, LB, CB, RB, DM, CM, CAM, LW, ST, RW).
  */
 function assignPlayersToPitchSlots(
     players: OnboardingPlayerRow[],
-    formation: FormationCode
+    formation: FormationCode,
+    pinnedSlotPlayers?: Record<number, string>
 ): Array<{
     x: number;
     y: number;
@@ -488,69 +467,54 @@ function assignPlayersToPitchSlots(
     group: "GK" | "DEF" | "MID" | "FWD";
     player: OnboardingPlayerRow | null;
 }> {
-    const template = FORMATION_PRESETS[formation] || FORMATION_PRESETS["4-3-3"];
-    const assigned = template.slots.map((s) => ({ ...s, player: null as OnboardingPlayerRow | null }));
-    const usedIds = new Set<string>();
-
-    // Pass 1: Exact position code match
-    for (const slot of assigned) {
-        const found = players.find(
-            (p) => !usedIds.has(p.id) && p.position.toUpperCase() === slot.role.toUpperCase()
-        );
-        if (found) {
-            slot.player = found;
-            usedIds.add(found.id);
-        }
-    }
-
-    // Pass 2: Same positional group (GK / DEF / MID / FWD)
-    for (const slot of assigned) {
-        if (slot.player) continue;
-        const found = players.find(
-            (p) => !usedIds.has(p.id) && getPositionGroup(p.position) === slot.group
-        );
-        if (found) {
-            slot.player = found;
-            usedIds.add(found.id);
-        }
-    }
-
-    // Pass 3: Any remaining open outfield/GK slot so early entries always appear on the board
-    for (const slot of assigned) {
-        if (slot.player) continue;
-        const found = players.find((p) => !usedIds.has(p.id));
-        if (found) {
-            slot.player = found;
-            usedIds.add(found.id);
-        }
-    }
-
-    return assigned;
+    const baseSlots = buildOnboardingPitchSlots(formation);
+    const byId = new Map(players.map((p) => [p.id, p]));
+    return baseSlots.map((s, idx) => {
+        const pinnedId = pinnedSlotPlayers?.[idx];
+        const pinnedPlayer = pinnedId ? byId.get(pinnedId) || null : null;
+        return {
+            ...s,
+            player: pinnedPlayer,
+        };
+    });
 }
 
 /**
- * Physical-to-digital replication: Realistic mini magnetic tactics pitch showing the club's
- * Home Kit shirt colour, preferred formation, and live player tokens.
+ * Realistic tactical formation pitch preview showing the club's true formation shape,
+ * GK & Home Kit shirt colours, and optional click-to-assign starter pegs.
  */
 function LiveTacticsPitchPreview({
     players,
     formation,
     shirtHex,
+    gkShirtHex = "#10b981",
     compact = false,
+    pinnedSlotPlayers,
+    activeSlotIndex = null,
+    onSelectSlot,
 }: {
     players: OnboardingPlayerRow[];
     formation: FormationCode;
     shirtHex: string;
+    gkShirtHex?: string;
     compact?: boolean;
+    pinnedSlotPlayers?: Record<number, string>;
+    activeSlotIndex?: number | null;
+    onSelectSlot?: (slotIdx: number) => void;
 }) {
-    const slots = useMemo(() => assignPlayersToPitchSlots(players, formation), [players, formation]);
-    const isLightShirt = getHexLuminance(shirtHex) > 0.68;
+    const slots = useMemo(
+        () => assignPlayersToPitchSlots(players, formation, pinnedSlotPlayers),
+        [players, formation, pinnedSlotPlayers]
+    );
+    const isLightShirt = getHexLuminance(shirtHex) > 0.62;
     const shirtTextHex = isLightShirt ? "#0f172a" : "#ffffff";
+    const isLightGkShirt = getHexLuminance(gkShirtHex) > 0.62;
+    const gkTextHex = isLightGkShirt ? "#0f172a" : "#ffffff";
 
     return (
         <div
             className={`relative w-full rounded-2xl overflow-hidden border border-emerald-900/40 bg-gradient-to-b from-[#14532d] via-[#166534] to-[#14532d] select-none shadow-inner ${
-                compact ? "h-48" : "h-60 sm:h-64"
+                compact ? "h-48" : "h-64 sm:h-68"
             }`}
         >
             {/* Subtle grass mowing stripes */}
@@ -568,47 +532,66 @@ function LiveTacticsPitchPreview({
             <div className="pointer-events-none absolute left-1/2 bottom-2.5 -translate-x-1/2 w-28 h-9 border-t border-x border-white/25" />
             <div className="pointer-events-none absolute left-1/2 top-2.5 -translate-x-1/2 w-28 h-7 border-b border-x border-white/25" />
 
-            {/* Tactical Slot Tokens */}
+            {/* Tactical Slot Tokens — ALWAYS displays true slot role (GK, LB, CB, RB, DM, CM, CAM, LW, ST, RW) */}
             {slots.map((slot, idx) => {
                 const filled = Boolean(slot.player);
-                const tokenBg =
-                    slot.group === "GK" && filled ? "#059669" : filled ? shirtHex : "rgba(15,23,42,0.45)";
-                const tokenFg =
-                    slot.group === "GK" && filled ? "#ffffff" : filled ? shirtTextHex : "rgba(255,255,255,0.75)";
-                const shortName = slot.player
-                    ? (slot.player.lastName || slot.player.firstName).slice(0, 10)
+                const isSelectedSlot = activeSlotIndex === idx;
+                const isGk = slot.group === "GK";
+                const tokenBg = isGk ? gkShirtHex : shirtHex;
+                const tokenFg = isGk ? gkTextHex : shirtTextHex;
+                const bottomLabel = slot.player
+                    ? (slot.player.lastName || slot.player.firstName).slice(0, 11)
                     : slot.role;
+                const circleLabel =
+                    slot.player && slot.player.squadNumber !== null
+                        ? String(slot.player.squadNumber)
+                        : slot.role;
+
+                const WrapperTag = onSelectSlot ? "button" : "div";
 
                 return (
-                    <div
-                        key={idx}
-                        className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition-all duration-300"
+                    <WrapperTag
+                        key={`${formation}-${idx}`}
+                        {...(onSelectSlot
+                            ? {
+                                  type: "button" as const,
+                                  onClick: () => onSelectSlot(idx),
+                                  title: slot.player
+                                      ? `${slot.role}: ${slot.player.firstName} ${slot.player.lastName} (tap to change)`
+                                      : `Tap to assign a ${slot.role} (optional)`,
+                              }
+                            : {})}
+                        className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center transition-all duration-300 ${
+                            onSelectSlot ? "cursor-pointer group" : ""
+                        }`}
                         style={{ left: `${slot.x}%`, top: `${slot.y}%` }}
                     >
                         <div
                             className={`rounded-full flex items-center justify-center font-black transition-transform ${
-                                compact ? "h-6 w-6 text-[9px]" : "h-7 w-7 sm:h-8 sm:w-8 text-[10px]"
+                                compact ? "h-6 w-6 text-[8px]" : "h-7 w-7 sm:h-8 sm:w-8 text-[9px] sm:text-[10px]"
                             } ${
-                                filled
-                                    ? "shadow-md ring-2 ring-white/80 scale-105"
-                                    : "border border-dashed border-white/45"
+                                isSelectedSlot
+                                    ? "ring-3 ring-amber-300 scale-115 shadow-lg"
+                                    : filled
+                                      ? "shadow-md ring-2 ring-white scale-105"
+                                      : "shadow-sm ring-1 ring-white/75 opacity-95 group-hover:scale-108"
                             }`}
                             style={{ backgroundColor: tokenBg, color: tokenFg }}
                         >
-                            {slot.player ? slot.player.squadNumber ?? slot.player.position : slot.role}
+                            {circleLabel}
                         </div>
                         {!compact && (
                             <span
-                                className={`mt-0.5 px-1.5 py-0 rounded text-[9px] font-bold leading-tight max-w-[68px] truncate ${
+                                className={`mt-0.5 px-1.5 py-0 rounded text-[9px] font-bold leading-tight max-w-[74px] truncate ${
                                     filled
-                                        ? "bg-zinc-950/80 text-white"
-                                        : "text-emerald-100/75"
+                                        ? "bg-zinc-950/90 text-amber-200 border border-amber-300/30"
+                                        : "bg-zinc-950/65 text-white/95"
                                 }`}
                             >
-                                {shortName}
+                                {bottomLabel}
                             </span>
                         )}
-                    </div>
+                    </WrapperTag>
                 );
             })}
         </div>
@@ -616,31 +599,43 @@ function LiveTacticsPitchPreview({
 }
 
 /**
- * Dynamic 7-Day Matchweek Rhythm Chart — visualises the club's real training night,
- * selection window, matchday peak, and post-match review across Mon–Sun.
+ * Dynamic 7-Day ClubFlow chart — visualises the club's real training days (1, 2, 3+ nights),
+ * customisable selection day, matchday, and post-match stats across Mon–Sun.
  */
 function MatchweekRhythmChart({
-    trainingDay,
+    trainingDays,
     trainingTime,
     matchday,
+    selectionDay,
     accentHex,
+    compact = false,
 }: {
-    trainingDay: string;
+    trainingDays: string[];
     trainingTime: string;
     matchday: string;
+    selectionDay?: string;
     accentHex: string;
+    compact?: boolean;
 }) {
     const resolvedMatchDayName =
         matchday === "Sunday" ? "Sunday" : matchday === "Midweek" ? "Wednesday" : "Saturday";
     const matchDayIdx = WEEK_DAYS_ORDERED.indexOf(resolvedMatchDayName as (typeof WEEK_DAYS_ORDERED)[number]);
-    const selectionDayIdx = (matchDayIdx - 2 + 7) % 7;
+    const defaultSelIdx = (matchDayIdx - 2 + 7) % 7;
+    const customSelIdx = selectionDay
+        ? WEEK_DAYS_ORDERED.indexOf(selectionDay as (typeof WEEK_DAYS_ORDERED)[number])
+        : -1;
+    const selectionDayIdx = customSelIdx >= 0 ? customSelIdx : defaultSelIdx;
     const reviewDayIdx = (matchDayIdx + 1) % 7;
+
+    const activeTrainingSet = new Set(
+        (trainingDays || []).filter((d) => d && d !== "Flexible")
+    );
 
     const bars = WEEK_DAYS_ORDERED.map((dayName, idx) => {
         const isMatch = dayName === resolvedMatchDayName;
-        const isTraining = trainingDay && trainingDay !== "Flexible" && dayName === trainingDay;
-        const isSelection = idx === selectionDayIdx && !isMatch && !isTraining;
-        const isReview = idx === reviewDayIdx && !isMatch && !isTraining;
+        const isTraining = activeTrainingSet.has(dayName);
+        const isSelection = idx === selectionDayIdx && !isMatch;
+        const isReview = idx === reviewDayIdx && !isMatch && !isTraining && !isSelection;
 
         if (isMatch) {
             return {
@@ -649,6 +644,16 @@ function MatchweekRhythmChart({
                 tag: "Matchday",
                 detail: "Starting XI & Result",
                 color: accentHex,
+                active: true,
+            };
+        }
+        if (isTraining && isSelection) {
+            return {
+                short: dayName.slice(0, 3),
+                heightPct: 84,
+                tag: "Train + XI",
+                detail: "Session & Selection",
+                color: "#10b981",
                 active: true,
             };
         }
@@ -665,9 +670,9 @@ function MatchweekRhythmChart({
         if (isSelection) {
             return {
                 short: dayName.slice(0, 3),
-                heightPct: 52,
+                heightPct: 54,
                 tag: "Selection",
-                detail: "Availability check",
+                detail: "Availability & XI",
                 color: "#0ea5e9",
                 active: true,
             };
@@ -700,14 +705,16 @@ function MatchweekRhythmChart({
                         className="h-3.5 w-3.5"
                         style={{ color: getAccessibleClubPalette(accentHex).textOnLightHex }}
                     />
-                    <span>Your 7-Day ClubFlow Touchpoint Rhythm</span>
+                    <span>Your 7-Day ClubFlow</span>
                 </div>
                 <span className="text-[11px] font-semibold text-zinc-500">
-                    4 focused check-ins / week
+                    {activeTrainingSet.size > 0
+                        ? `${activeTrainingSet.size} training ${activeTrainingSet.size === 1 ? "day" : "days"} • ${resolvedMatchDayName} matchday`
+                        : `${resolvedMatchDayName} matchday`}
                 </span>
             </div>
 
-            <div className="grid grid-cols-7 gap-1.5 sm:gap-2 items-end h-28 pt-3">
+            <div className={`grid grid-cols-7 gap-1.5 sm:gap-2 items-end pt-2 ${compact ? "h-22" : "h-28"}`}>
                 {bars.map((b) => (
                     <div key={b.short} className="flex flex-col items-center justify-end h-full gap-1 min-w-0">
                         {b.active && (
@@ -904,6 +911,8 @@ function OnboardingFlowInner() {
         type: "success" | "error";
         text: string;
     } | null>(null);
+    const [showLeaguePasteBox, setShowLeaguePasteBox] = useState(false);
+    const [rawLeagueTablePaste, setRawLeagueTablePaste] = useState("");
     const [extractedSwatches, setExtractedSwatches] = useState<string[]>([]);
     const [location, setLocation] = useState("");
     const [competition, setCompetition] = useState("");
@@ -916,11 +925,17 @@ function OnboardingFlowInner() {
 
     // Step 4: Build Your Squad + Formation Tactics Preview
     const [preferredFormation, setPreferredFormation] = useState<FormationCode>("4-3-3");
+    const [showAllFormations, setShowAllFormations] = useState<boolean>(false);
     const [squadEntryMode, setSquadEntryMode] = useState<SquadEntryMode>("manual");
     const [existingPlayers, setExistingPlayers] = useState<OnboardingPlayerRow[]>([]);
     const [isLoadingPlayers, setIsLoadingPlayers] = useState(false);
     const [manualPlayerName, setManualPlayerName] = useState("");
-    const [manualPosition, setManualPosition] = useState("CM");
+    const [manualPosition, setManualPosition] = useState("TBC");
+    const [rosterPositionFilter, setRosterPositionFilter] = useState<string>("ALL");
+    const [pinnedSlotPlayers, setPinnedSlotPlayers] = useState<Record<number, string>>({});
+    const [activePitchSlotIdx, setActivePitchSlotIdx] = useState<number | null>(null);
+    const [confirmDeleteAllSquad, setConfirmDeleteAllSquad] = useState<boolean>(false);
+    const [isDeletingAllSquad, setIsDeletingAllSquad] = useState<boolean>(false);
     const [manualSquadNumber, setManualSquadNumber] = useState("");
     const [isAddingSinglePlayer, setIsAddingSinglePlayer] = useState(false);
     const [deletingPlayerId, setDeletingPlayerId] = useState<string | null>(null);
@@ -929,14 +944,14 @@ function OnboardingFlowInner() {
     const [csvStagedPlayers, setCsvStagedPlayers] = useState<ParsedSquadDraft[]>([]);
     const [isBulkImporting, setIsBulkImporting] = useState(false);
     const [isScanningImage, setIsScanningImage] = useState(false);
-    const [mintingPlayerLink, setMintingPlayerLink] = useState(false);
-    const [copiedPlayerLink, setCopiedPlayerLink] = useState(false);
     const [squadFeedback, setSquadFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-    // Step 5: Your Football Week & Matchday Rules
-    const [normalTrainingDay, setNormalTrainingDay] = useState<string>("");
+    // Step 5: Your 7-Day ClubFlow & Matchday Rules
+    const [normalTrainingDays, setNormalTrainingDays] = useState<string[]>([]);
     const [normalTrainingTime, setNormalTrainingTime] = useState<string>("19:30");
     const [normalMatchday, setNormalMatchday] = useState<string>("Saturday");
+    const [normalSelectionDay, setNormalSelectionDay] = useState<string>("Thursday");
+    const [hasCustomSelectionDay, setHasCustomSelectionDay] = useState<boolean>(false);
     const [autoCreateWeeklyTraining, setAutoCreateWeeklyTraining] = useState<boolean>(false);
     const [homeMeetOffsetMinutes, setHomeMeetOffsetMinutes] = useState<number>(60);
     const [awayMeetOffsetMinutes, setAwayMeetOffsetMinutes] = useState<number>(75);
@@ -946,8 +961,7 @@ function OnboardingFlowInner() {
     const [selectedPriorities, setSelectedPriorities] = useState<string[]>([]);
     const [hasCustomizedPriorities, setHasCustomizedPriorities] = useState(false);
 
-    // Step 7: Tunnel Walkout & 9:16 Matchday Story Reveal
-    const [storyKitMode, setStoryKitMode] = useState<"home" | "away">("home");
+    // Step 7: Final Workspace Review & Launch
     const [isWalkingOut, setIsWalkingOut] = useState(false);
 
     const badgeInputRef = useRef<HTMLInputElement>(null);
@@ -1020,8 +1034,8 @@ function OnboardingFlowInner() {
 
         if (typeof window !== "undefined" && clubId) {
             const savedFormation = localStorage.getItem(`clubflow_default_formation_${clubId}`);
-            if (savedFormation && savedFormation in FORMATION_PRESETS) {
-                setPreferredFormation(savedFormation as FormationCode);
+            if (savedFormation && FORMATIONS[savedFormation]) {
+                setPreferredFormation(savedFormation);
             }
         }
 
@@ -1038,14 +1052,33 @@ function OnboardingFlowInner() {
             }
         }
 
-        if (settings.normalTrainingDay) {
-            setNormalTrainingDay(settings.normalTrainingDay);
+        if (Array.isArray(settings.normalTrainingDays) && settings.normalTrainingDays.length > 0) {
+            setNormalTrainingDays(settings.normalTrainingDays);
+        } else if (settings.normalTrainingDay) {
+            setNormalTrainingDays(
+                settings.normalTrainingDay
+                    .split(",")
+                    .map((s) => s.trim())
+                    .filter(Boolean)
+            );
         }
         if (settings.normalTrainingTime) {
             setNormalTrainingTime(settings.normalTrainingTime);
         }
         if (settings.normalMatchday) {
             setNormalMatchday(settings.normalMatchday);
+        }
+        if (settings.normalSelectionDay) {
+            setNormalSelectionDay(settings.normalSelectionDay);
+            setHasCustomSelectionDay(true);
+        } else if (settings.normalMatchday) {
+            setNormalSelectionDay(
+                settings.normalMatchday === "Sunday"
+                    ? "Friday"
+                    : settings.normalMatchday === "Midweek"
+                      ? "Monday"
+                      : "Thursday"
+            );
         }
         if (typeof settings.autoCreateWeeklyTraining === "boolean") {
             setAutoCreateWeeklyTraining(settings.autoCreateWeeklyTraining);
@@ -1105,7 +1138,7 @@ function OnboardingFlowInner() {
                             id: p.id,
                             firstName: p.first_name || "Player",
                             lastName: p.last_name || "",
-                            position: p.position || "CM",
+                            position: p.position || "TBC",
                             squadNumber: typeof p.squad_number === "number" ? p.squad_number : null,
                             squad: p.squad || "First Team",
                         }));
@@ -1301,33 +1334,51 @@ function OnboardingFlowInner() {
         setIsSyncingLeagueUrl(true);
         setLeagueSyncSummary(null);
         try {
-            const [leagueRes, fixturesRes] = await Promise.allSettled([
-                fetch("/api/sync-league", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ url: cleanUrl, clubName: targetClub }),
-                }).then((r) => r.json()),
-                fetch("/api/sync-fixtures", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ url: cleanUrl, clubName: targetClub, clubId }),
-                }).then((r) => r.json()),
-            ]);
+            const leagueData = await fetch("/api/sync-league", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    url: cleanUrl,
+                    clubName: targetClub,
+                    clubId,
+                    divisionHint: competition.trim(),
+                }),
+            })
+                .then((r) => r.json())
+                .catch(() => null);
 
-            const leagueData = leagueRes.status === "fulfilled" ? leagueRes.value : null;
-            const fixturesData = fixturesRes.status === "fulfilled" ? fixturesRes.value : null;
+            const effectiveFixturesUrl = String(leagueData?.resolvedUrl || cleanUrl).trim();
+            const fixturesData = await fetch("/api/sync-fixtures", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ url: effectiveFixturesUrl, clubName: targetClub, clubId }),
+            })
+                .then((r) => r.json())
+                .catch(() => null);
 
             let standingsRows: any[] = [];
             let importedTeamsCount = 0;
             let importedFixturesCount = 0;
             let detectedLeagueName = "";
             let detectedPos: number | null = null;
+            const resolvedSaveUrl = effectiveFixturesUrl || cleanUrl;
 
-            if (leagueData?.success && Array.isArray(leagueData.standings) && leagueData.standings.length > 0) {
-                standingsRows = leagueData.standings;
+            const incomingStandings =
+                Array.isArray(leagueData?.teams) && leagueData.teams.length > 0
+                    ? leagueData.teams
+                    : Array.isArray(leagueData?.standings) && leagueData.standings.length > 0
+                      ? leagueData.standings
+                      : [];
+
+            if (leagueData?.success && incomingStandings.length > 0) {
+                standingsRows = incomingStandings;
                 importedTeamsCount = standingsRows.length;
                 detectedPos = leagueData.position || null;
                 detectedLeagueName = String(leagueData.leagueName || "").trim();
+
+                if (resolvedSaveUrl && resolvedSaveUrl !== cleanUrl) {
+                    setLeagueUrlInput(resolvedSaveUrl);
+                }
 
                 if (detectedLeagueName && !competition.trim()) {
                     setCompetition(detectedLeagueName);
@@ -1355,6 +1406,35 @@ function OnboardingFlowInner() {
                     if (newTeams.length > 0) {
                         await supabase.from("league_teams").insert(newTeams);
                     }
+
+                    // Sync cross-device LEAGUE_TABLE_CACHE document so Dashboard & League page show standings immediately
+                    try {
+                        const cachePayload = JSON.stringify({
+                            teams: standingsRows,
+                            connectedUrl: resolvedSaveUrl,
+                            updatedAt: new Date().toISOString(),
+                        });
+                        const { data: existingCache } = await supabase
+                            .from("documents")
+                            .select("id")
+                            .eq("club_id", clubId)
+                            .eq("category", "LEAGUE_TABLE_CACHE")
+                            .maybeSingle();
+                        if (existingCache?.id) {
+                            await supabase
+                                .from("documents")
+                                .update({ url: cachePayload, name: "League Standings Cache" })
+                                .eq("id", existingCache.id);
+                        } else {
+                            await supabase.from("documents").insert({
+                                club_id: clubId,
+                                name: "League Standings Cache",
+                                type: "JSON",
+                                category: "LEAGUE_TABLE_CACHE",
+                                url: cachePayload,
+                            });
+                        }
+                    } catch {}
                 }
             }
 
@@ -1368,7 +1448,7 @@ function OnboardingFlowInner() {
                         (m: any) => `${m.date}__${String(m.opponent || "").toLowerCase().trim()}`
                     )
                 );
-                const compFallback = detectedLeagueName || competition.trim() || "League";
+                const compFallback = competition.trim() || detectedLeagueName || "League";
                 const newFixtures = fixturesData.matches
                     .filter((m: any) => {
                         const key = `${m.date}__${String(m.opponent || "").toLowerCase().trim()}`;
@@ -1400,14 +1480,15 @@ function OnboardingFlowInner() {
                 const errText =
                     leagueData?.error ||
                     fixturesData?.error ||
-                    "Could not auto-read standings from that URL (some FA Full-Time pages require a CAPTCHA). We saved the link so you can paste or screenshot-import on the League page.";
+                    "Could not auto-read standings from that URL. You can paste your copied table rows right below in 1 tap.";
                 await updateSettings({ leagueUrl: cleanUrl }).catch(() => {});
+                setShowLeaguePasteBox(true);
                 setLeagueSyncSummary({ type: "error", text: errText });
                 return;
             }
 
             await updateSettings({
-                leagueUrl: cleanUrl,
+                leagueUrl: resolvedSaveUrl,
                 ...(detectedPos ? { leaguePosition: detectedPos } : {}),
                 ...(detectedLeagueName && !competition.trim()
                     ? { defaultCompetition: detectedLeagueName }
@@ -1417,12 +1498,14 @@ function OnboardingFlowInner() {
                           lastImportHistory: {
                               ...(settings.lastImportHistory || {}),
                               leagueTable: standingsRows,
+                              updatedAt: new Date().toISOString(),
                               leagueTableSyncedAt: new Date().toISOString(),
                           },
                       }
                     : {}),
             });
 
+            setShowLeaguePasteBox(false);
             const parts: string[] = [];
             if (importedTeamsCount > 0) {
                 parts.push(
@@ -1440,6 +1523,126 @@ function OnboardingFlowInner() {
             setLeagueSyncSummary({
                 type: "error",
                 text: err?.message || "Could not sync league URL right now.",
+            });
+        } finally {
+            setIsSyncingLeagueUrl(false);
+        }
+    };
+
+    const handleOnboardingLeaguePasteImport = async () => {
+        const raw = rawLeagueTablePaste.trim();
+        if (!raw) return;
+        const targetClub = (clubName.trim() || settings.name || "").toLowerCase();
+        const targetCore = targetClub.replace(/\b(fc|afc|1st|first|xi)\b/gi, "").trim();
+        const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        const parsedRows: any[] = [];
+        let foundPos: number | null = null;
+
+        for (const line of lines) {
+            const tokens = line.split(/\t|\s{2,}/).map((t) => t.trim()).filter(Boolean);
+            const parts = tokens.length >= 4 ? tokens : line.split(/\s+/);
+            const nums: number[] = [];
+            let i = parts.length - 1;
+            while (i >= 0) {
+                const tok = parts[i].replace(/^\+/, "").replace(/\*+$/, "");
+                if (/^[WDL,\-\s]+$/i.test(tok) && /[WDL]/i.test(tok) && !/^\d+$/.test(tok)) {
+                    i--;
+                    continue;
+                }
+                if (/^-?\d+\.\d+$/.test(tok)) {
+                    i--;
+                    continue;
+                }
+                if (/^-?\d+$/.test(tok)) {
+                    nums.unshift(parseInt(tok, 10));
+                    i--;
+                } else {
+                    break;
+                }
+            }
+            if (nums.length < 3) continue;
+            let head = parts.slice(0, i + 1).join(" ").replace(/^\d+[\.\)]?\s+/, "").trim();
+            if (!head || /^(pos|position|team|club|played)$/i.test(head)) continue;
+
+            let played = 0, won = 0, drawn = 0, lost = 0, gf = 0, ga = 0, gd = 0, pts = 0;
+            if (nums.length >= 8) {
+                [played, won, drawn, lost, gf, ga, gd, pts] = nums.slice(0, 8);
+            } else if (nums.length === 7) {
+                [played, won, drawn, lost, gf, ga, pts] = nums;
+                gd = gf - ga;
+            } else if (nums.length === 6) {
+                [played, won, drawn, lost, gd, pts] = nums;
+            } else if (nums.length === 3) {
+                [played, gd, pts] = nums;
+            } else {
+                played = nums[0];
+                pts = nums[nums.length - 1];
+            }
+            const pos = parsedRows.length + 1;
+            const headLower = head.toLowerCase();
+            const isOurs =
+                Boolean(targetClub) &&
+                (headLower === targetClub ||
+                    (targetCore.length >= 3 && headLower.includes(targetCore)));
+            if (isOurs && foundPos === null) foundPos = pos;
+            parsedRows.push({
+                position: pos,
+                team_name: head,
+                played,
+                won,
+                drawn,
+                lost,
+                goals_for: gf,
+                goals_against: ga,
+                goal_difference: gd,
+                points: pts,
+                is_our_club: isOurs,
+            });
+        }
+
+        if (parsedRows.length === 0) {
+            setLeagueSyncSummary({
+                type: "error",
+                text: "Could not detect standings rows from that paste. Highlight the table rows on FA Full-Time (Ctrl+C) and paste here.",
+            });
+            return;
+        }
+
+        setIsSyncingLeagueUrl(true);
+        try {
+            if (typeof window !== "undefined" && clubId) {
+                localStorage.setItem(`clubflow_league_table_${clubId}`, JSON.stringify(parsedRows));
+            }
+            if (clubId) {
+                const { data: existingTeams } = await supabase
+                    .from("league_teams")
+                    .select("name")
+                    .eq("club_id", clubId);
+                const existingNames = new Set(
+                    (existingTeams || []).map((t: any) => String(t.name || "").toLowerCase().trim())
+                );
+                const newTeams = parsedRows
+                    .map((r) => r.team_name)
+                    .filter((n: string) => n && !existingNames.has(n.toLowerCase()))
+                    .map((name: string) => ({ club_id: clubId, name }));
+                if (newTeams.length > 0) {
+                    await supabase.from("league_teams").insert(newTeams);
+                }
+            }
+            await updateSettings({
+                ...(leagueUrlInput.trim() ? { leagueUrl: leagueUrlInput.trim() } : {}),
+                ...(foundPos ? { leaguePosition: foundPos } : {}),
+                lastImportHistory: {
+                    ...(settings.lastImportHistory || {}),
+                    leagueTable: parsedRows,
+                    updatedAt: new Date().toISOString(),
+                },
+            });
+            setRawLeagueTablePaste("");
+            setShowLeaguePasteBox(false);
+            setLeagueSyncSummary({
+                type: "success",
+                text: `Imported ${parsedRows.length} division teams${foundPos ? ` (currently #${foundPos})` : ""} from your pasted table!`,
             });
         } finally {
             setIsSyncingLeagueUrl(false);
@@ -1638,12 +1841,65 @@ function OnboardingFlowInner() {
             const { error } = await supabase.from("players").delete().eq("id", playerId).eq("club_id", clubId);
             if (!error) {
                 setExistingPlayers((prev) => prev.filter((p) => p.id !== playerId));
+                setPinnedSlotPlayers((prev) => {
+                    const next = { ...prev };
+                    Object.keys(next).forEach((k) => {
+                        if (next[Number(k)] === playerId) delete next[Number(k)];
+                    });
+                    return next;
+                });
             }
         } catch {
             // Ignore
         } finally {
             setDeletingPlayerId(null);
         }
+    };
+
+    const handleDeleteAllOnboardingPlayers = async () => {
+        if (!clubId || existingPlayers.length === 0 || isDeletingAllSquad) return;
+        setIsDeletingAllSquad(true);
+        setSquadFeedback(null);
+        try {
+            const idsToDelete = existingPlayers.map((p) => p.id).filter(Boolean);
+            const { error } = await supabase
+                .from("players")
+                .delete()
+                .eq("club_id", clubId)
+                .in("id", idsToDelete);
+            if (error) throw error;
+            setExistingPlayers([]);
+            setPinnedSlotPlayers({});
+            setActivePitchSlotIdx(null);
+            setConfirmDeleteAllSquad(false);
+            setRosterPositionFilter("ALL");
+            setSquadFeedback({
+                type: "success",
+                text: `Deleted all ${idsToDelete.length} players from your squad roster.`,
+            });
+        } catch (err: any) {
+            setSquadFeedback({
+                type: "error",
+                text: err?.message || "Could not delete squad players.",
+            });
+        } finally {
+            setIsDeletingAllSquad(false);
+        }
+    };
+
+    const handleUpdateOnboardingPlayerPosition = async (playerId: string, newPosition: string) => {
+        if (!clubId) return;
+        const cleanPos = newPosition || "TBC";
+        setExistingPlayers((prev) =>
+            prev.map((p) => (p.id === playerId ? { ...p, position: cleanPos } : p))
+        );
+        try {
+            await supabase
+                .from("players")
+                .update({ position: cleanPos })
+                .eq("id", playerId)
+                .eq("club_id", clubId);
+        } catch {}
     };
 
     const textPasteDrafts = useMemo(() => parseSquadPasteText(rawSquadPaste), [rawSquadPaste]);
@@ -1696,7 +1952,7 @@ function OnboardingFlowInner() {
                     if (!firstName && !lastName) continue;
 
                     const posRaw =
-                        lowerMap["position"] || lowerMap["pos"] || lowerMap["role"] || lowerMap["primaryposition"] || "CM";
+                        lowerMap["position"] || lowerMap["pos"] || lowerMap["role"] || lowerMap["primaryposition"] || "TBC";
                     const numRaw =
                         lowerMap["squadnumber"] ||
                         lowerMap["number"] ||
@@ -1777,7 +2033,7 @@ function OnboardingFlowInner() {
                         (p) =>
                             `${p.squadNumber ? `${p.squadNumber}. ` : ""}${p.firstName}${
                                 p.lastName ? ` ${p.lastName}` : ""
-                            } (${p.position})`
+                            }${p.position && p.position !== "TBC" ? ` (${p.position})` : ""}`
                     )
                     .join("\n");
                 setRawSquadPaste((prev) => (prev ? `${prev}\n${formatted}` : formatted));
@@ -1831,7 +2087,7 @@ function OnboardingFlowInner() {
                     id: d.id,
                     firstName: d.first_name,
                     lastName: d.last_name || "",
-                    position: d.position || "CM",
+                    position: d.position || "TBC",
                     squadNumber: typeof d.squad_number === "number" ? d.squad_number : null,
                     squad: d.squad || activeSquad,
                 }));
@@ -1852,7 +2108,7 @@ function OnboardingFlowInner() {
             setSquadEntryMode("manual");
             setSquadFeedback({
                 type: "success",
-                text: `Added ${rowsToInsert.length} players to ${activeSquad} — look at your tactics board!`,
+                text: `Added ${rowsToInsert.length} players to ${activeSquad}! Assign positions anytime in the roster below or on your Squad page.`,
             });
         } catch (err: any) {
             setSquadFeedback({
@@ -1864,50 +2120,65 @@ function OnboardingFlowInner() {
         }
     };
 
-    const handleCopyOneTimePlayerLink = async () => {
-        if (!clubId || typeof window === "undefined" || mintingPlayerLink) return;
-        setMintingPlayerLink(true);
-        setSquadFeedback(null);
-        try {
-            const {
-                data: { session },
-            } = await supabase.auth.getSession();
-            const accessToken = session?.access_token;
-            if (!accessToken) throw new Error("Session expired — please sign in again.");
-
-            const res = await fetch(`/api/public/squad-onboarding/${encodeURIComponent(clubId)}`, {
-                method: "PUT",
-                headers: { Authorization: `Bearer ${accessToken}` },
-            });
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok || !data?.token) {
-                throw new Error(data?.error || "Could not generate player registration link.");
-            }
-            const targetSquad = teamName.trim() || "First Team";
-            const params = new URLSearchParams({ token: data.token, squad: targetSquad });
-            const url = `${window.location.origin}/squad-onboarding/${clubId}?${params.toString()}`;
-            const displayClub = clubName.trim() || settings.name || "Our Club";
-            const msg = `📋 *${displayClub} (${targetSquad}) — Player Registration*\nTap your unique link below to add your position & player details:\n${url}`;
-
-            await navigator.clipboard.writeText(msg);
-            setCopiedPlayerLink(true);
-            setSquadFeedback({
-                type: "success",
-                text: "Copied 1-time player registration message for WhatsApp!",
-            });
-            setTimeout(() => setCopiedPlayerLink(false), 3500);
-        } catch (err: any) {
+    const handlePasteScreenshotFromClipboard = async () => {
+        if (typeof navigator === "undefined" || !navigator.clipboard?.read) {
             setSquadFeedback({
                 type: "error",
-                text: err?.message || "Could not copy player link.",
+                text: "Press Ctrl+V (or Cmd+V on Mac) right on this card to paste your screenshot from the clipboard.",
             });
-        } finally {
-            setMintingPlayerLink(false);
+            return;
+        }
+        try {
+            const clipboardItems = await navigator.clipboard.read();
+            for (const item of clipboardItems) {
+                const imgType = item.types.find((t) => t.startsWith("image/"));
+                if (imgType) {
+                    const blob = await item.getType(imgType);
+                    const ext = imgType.split("/")[1] || "png";
+                    const file = new File([blob], `pasted-squad.${ext}`, { type: imgType });
+                    await handleSquadImageScan(file);
+                    return;
+                }
+            }
+            setSquadFeedback({
+                type: "error",
+                text: "No screenshot image found on your clipboard. Copy a screenshot (Win+Shift+S / Cmd+Shift+4) then tap Paste Screenshot or press Ctrl+V.",
+            });
+        } catch {
+            setSquadFeedback({
+                type: "error",
+                text: "Press Ctrl+V (or Cmd+V) directly on this screen to paste your screenshot.",
+            });
         }
     };
 
+    // Listen for Ctrl+V / Cmd+V screenshot paste while on Step 4 Screenshot tab
+    useEffect(() => {
+        if (step !== 4 || squadEntryMode !== "scan" || typeof window === "undefined") return;
+        const onWindowPaste = (e: ClipboardEvent) => {
+            const items = e.clipboardData?.items;
+            if (!items) return;
+            for (let i = 0; i < items.length; i++) {
+                const item = items[i];
+                if (item.type.startsWith("image/")) {
+                    const f = item.getAsFile();
+                    if (f) {
+                        e.preventDefault();
+                        handleSquadImageScan(f);
+                        return;
+                    }
+                }
+            }
+        };
+        window.addEventListener("paste", onWindowPaste);
+        return () => window.removeEventListener("paste", onWindowPaste);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [step, squadEntryMode]);
+
     const handleSelectFormation = (fmt: FormationCode) => {
         setPreferredFormation(fmt);
+        setActivePitchSlotIdx(null);
+        setPinnedSlotPlayers({});
         if (typeof window !== "undefined" && clubId) {
             try {
                 localStorage.setItem(`clubflow_default_formation_${clubId}`, fmt);
@@ -1988,22 +2259,27 @@ function OnboardingFlowInner() {
             } else {
                 const matchdayObj = MATCHDAY_OPTIONS.find((m) => m.id === normalMatchday);
                 const inferredKo = matchdayObj?.defaultKo || settings.defaultHomeKickOff || "15:00";
+                const activeWeekdays = normalTrainingDays.filter((d) => d !== "Flexible");
+                const serializedTrainingDay = normalTrainingDays.includes("Flexible")
+                    ? "Flexible"
+                    : activeWeekdays.length > 0
+                      ? activeWeekdays.join(", ")
+                      : null;
 
                 // Preferences ONLY — never creates fake training_sessions or matches rows
                 await updateSettings({
-                    normalTrainingDay: normalTrainingDay || null,
-                    normalTrainingTime:
-                        normalTrainingDay && normalTrainingDay !== "Flexible" ? normalTrainingTime || null : null,
+                    normalTrainingDay: serializedTrainingDay,
+                    normalTrainingDays,
+                    normalTrainingTime: activeWeekdays.length > 0 ? normalTrainingTime || null : null,
                     normalMatchday: normalMatchday || null,
-                    autoCreateWeeklyTraining: Boolean(
-                        normalTrainingDay && normalTrainingDay !== "Flexible" && autoCreateWeeklyTraining
-                    ),
-                    homeMeetOffsetMinutes,
-                    awayMeetOffsetMinutes,
+                    normalSelectionDay: normalSelectionDay || null,
+                    autoCreateWeeklyTraining: Boolean(activeWeekdays.length > 0 && autoCreateWeeklyTraining),
+                    homeMeetOffsetMinutes: Math.max(15, Math.min(240, Number(homeMeetOffsetMinutes) || 60)),
+                    awayMeetOffsetMinutes: Math.max(15, Math.min(300, Number(awayMeetOffsetMinutes) || 75)),
                     matchdayRulesNote: matchdayRulesNote.trim(),
                     matchdayConfirmDefaults: {
                         ...(settings.matchdayConfirmDefaults || {}),
-                        meetTimeOffset: String(homeMeetOffsetMinutes),
+                        meetTimeOffset: String(Math.max(15, Math.min(240, Number(homeMeetOffsetMinutes) || 60))),
                         pollAdditionalNotes: matchdayRulesNote.trim(),
                     },
                     defaultCompetition: competition.trim() || settings.defaultCompetition || "League",
@@ -2015,9 +2291,11 @@ function OnboardingFlowInner() {
                     clubId,
                     userId: user?.id,
                     properties: {
-                        has_training_day: Boolean(normalTrainingDay),
-                        normal_training_day: normalTrainingDay || "unset",
+                        has_training_day: normalTrainingDays.length > 0,
+                        normal_training_day: serializedTrainingDay || "unset",
+                        training_days_count: activeWeekdays.length,
                         normal_matchday: normalMatchday || "unset",
+                        normal_selection_day: normalSelectionDay || "unset",
                         has_competition: Boolean(competition.trim()),
                         step_duration_seconds: duration,
                     },
@@ -2126,6 +2404,13 @@ function OnboardingFlowInner() {
                 } catch {}
             }
 
+            const activeWeekdays = normalTrainingDays.filter((d) => d !== "Flexible");
+            const serializedTrainingDay = normalTrainingDays.includes("Flexible")
+                ? "Flexible"
+                : activeWeekdays.length > 0
+                  ? activeWeekdays.join(", ")
+                  : null;
+
             await updateSettings({
                 name: effectiveClubName,
                 logo: logoPreview,
@@ -2141,10 +2426,11 @@ function OnboardingFlowInner() {
                 defaultCompetition: competition.trim() || settings.defaultCompetition || "League",
                 squads: buildMergedSquadsList(effectiveTeam),
                 onboardingRole: effectiveRole,
-                normalTrainingDay: normalTrainingDay || null,
-                normalTrainingTime:
-                    normalTrainingDay && normalTrainingDay !== "Flexible" ? normalTrainingTime || null : null,
+                normalTrainingDay: serializedTrainingDay,
+                normalTrainingDays,
+                normalTrainingTime: activeWeekdays.length > 0 ? normalTrainingTime || null : null,
                 normalMatchday: normalMatchday || null,
+                normalSelectionDay: normalSelectionDay || null,
                 selectedPriorities,
                 isOnboarded: true,
                 onboardingStep: 8,
@@ -2165,7 +2451,7 @@ function OnboardingFlowInner() {
                     is_rerun: isRerun,
                     players_added_count: existingPlayers.length,
                     has_badge: Boolean(logoPreview),
-                    has_weekly_schedule: Boolean(normalTrainingDay || normalMatchday),
+                    has_weekly_schedule: Boolean(normalTrainingDays.length > 0 || normalMatchday),
                     priorities_count: selectedPriorities.length,
                     selected_priorities: selectedPriorities,
                     selected_role: selectedRole,
@@ -2197,12 +2483,37 @@ function OnboardingFlowInner() {
     };
 
     const positionalCounts = useMemo(() => {
-        const counts = { GK: 0, DEF: 0, MID: 0, FWD: 0 };
+        const counts: Record<PositionGroupKey, number> = { GK: 0, DEF: 0, MID: 0, FWD: 0, TBC: 0 };
         existingPlayers.forEach((p) => {
             counts[getPositionGroup(p.position)] += 1;
         });
         return counts;
     }, [existingPlayers]);
+
+    const availableFormationOptions = useMemo(() => {
+        if (clubMode === "youth") {
+            return [
+                ...FORMATIONS_BY_FORMAT["11v11"],
+                ...FORMATIONS_BY_FORMAT["9v9"],
+                ...FORMATIONS_BY_FORMAT["7v7"],
+                ...FORMATIONS_BY_FORMAT["5v5"],
+            ];
+        }
+        return FORMATIONS_BY_FORMAT["11v11"];
+    }, [clubMode]);
+
+    const filteredRosterPlayers = useMemo(() => {
+        if (!rosterPositionFilter || rosterPositionFilter === "ALL") return existingPlayers;
+        const target = rosterPositionFilter.toUpperCase();
+        if (["GK", "DEF", "MID", "FWD", "TBC"].includes(target)) {
+            return existingPlayers.filter((p) => getPositionGroup(p.position) === target);
+        }
+        return existingPlayers.filter(
+            (p) =>
+                (p.position || "").toUpperCase() === target ||
+                getPositionGroup(p.position) === getPositionGroup(target)
+        );
+    }, [existingPlayers, rosterPositionFilter]);
 
     const recommendedNextActionLabel = useMemo(() => {
         for (const p of selectedPriorities) {
@@ -2229,10 +2540,10 @@ function OnboardingFlowInner() {
             { label: "Club identity & kit", done: Boolean(clubName.trim()) },
             { label: "Manager role", done: Boolean(selectedRole) },
             { label: "Squad roster", done: existingPlayers.length > 0 },
-            { label: "Weekly matchweek rhythm", done: Boolean(normalTrainingDay || normalMatchday) },
+            { label: "Your 7-Day ClubFlow", done: Boolean(normalTrainingDays.length > 0 || normalMatchday) },
             { label: "Priority focus areas", done: selectedPriorities.length > 0 },
         ],
-        [clubName, selectedRole, existingPlayers.length, normalTrainingDay, normalMatchday, selectedPriorities.length]
+        [clubName, selectedRole, existingPlayers.length, normalTrainingDays.length, normalMatchday, selectedPriorities.length]
     );
 
     // Loading gate while Auth & ClubSettings hydrate from server
@@ -2970,6 +3281,38 @@ function OnboardingFlowInner() {
                                         <span>{leagueSyncSummary.text}</span>
                                     </div>
                                 )}
+                                <div className="flex items-center justify-between pt-0.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowLeaguePasteBox((v) => !v)}
+                                        className="text-[11px] font-bold text-zinc-500 hover:text-zinc-900 underline underline-offset-2 cursor-pointer"
+                                    >
+                                        {showLeaguePasteBox
+                                            ? "Hide quick table paste"
+                                            : "Or paste copied league table rows directly"}
+                                    </button>
+                                </div>
+                                {showLeaguePasteBox && (
+                                    <div className="space-y-2 pt-1">
+                                        <textarea
+                                            rows={4}
+                                            value={rawLeagueTablePaste}
+                                            onChange={(e) => setRawLeagueTablePaste(e.target.value)}
+                                            placeholder="Highlight & copy your division table rows from FA Full-Time (Pos, Team, P, W, D, L, F, A, GD, PTS) and paste here..."
+                                            className="w-full rounded-xl border border-zinc-300 bg-white p-2.5 text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900"
+                                        />
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            disabled={!rawLeagueTablePaste.trim() || isSyncingLeagueUrl}
+                                            onClick={handleOnboardingLeaguePasteImport}
+                                            className="h-8 px-3.5 rounded-lg font-bold text-xs cursor-pointer"
+                                            style={accentFillStyle}
+                                        >
+                                            Import pasted standings
+                                        </Button>
+                                    </div>
+                                )}
                             </div>
                         </div>
 
@@ -3124,814 +3467,1239 @@ function OnboardingFlowInner() {
                 {/* ========================================================= */}
                 {/* STEP 4 — BUILD YOUR SQUAD + LIVE TACTICS PITCH & CHART    */}
                 {/* ========================================================= */}
-                {step === 4 && (
-                    <div className="space-y-6">
-                        <div>
-                            <div className="flex items-center justify-between gap-2 mb-1.5">
-                                <span
-                                    className="text-[11px] font-extrabold uppercase tracking-wider"
-                                    style={{ color: accentTextHex }}
-                                >
-                                    Squad &amp; Tactics Board • Optional
-                                </span>
-                                <span className="text-xs font-semibold text-zinc-500">
-                                    {teamName.trim() || "First Team"}
-                                </span>
-                            </div>
-                            <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-zinc-900">
-                                Let&apos;s get your squad together.
-                            </h1>
-                            <p className="mt-1.5 text-sm text-zinc-600 leading-relaxed">
-                                Get your players organised so you&apos;re ready for training and matchday. Watch your players snap directly onto your {displayClubName || "club"} tactics board as you add them.
-                            </p>
-                        </div>
+                {step === 4 && (() => {
+                    const currentPitchSlots = buildOnboardingPitchSlots(preferredFormation);
+                    const selectedPitchSlot =
+                        activePitchSlotIdx !== null ? currentPitchSlots[activePitchSlotIdx] || null : null;
+                    const alreadyPinnedIds = new Set(Object.values(pinnedSlotPlayers));
 
-                        {/* Live Tactics Pitch + Positional Balance Bar Chart */}
-                        <div className="bg-white border border-zinc-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="flex items-center gap-2.5">
-                                    <div
-                                        className="h-9 w-9 rounded-xl flex items-center justify-center font-black text-sm shrink-0"
-                                        style={
-                                            existingPlayers.length > 0
-                                                ? { backgroundColor: "#10b981", color: "#ffffff" }
-                                                : accentFillStyle
-                                        }
+                    return (
+                        <div className="space-y-6">
+                            <div>
+                                <div className="flex items-center justify-between gap-2 mb-1.5">
+                                    <span
+                                        className="text-[11px] font-extrabold uppercase tracking-wider"
+                                        style={{ color: accentTextHex }}
                                     >
-                                        {isLoadingPlayers ? (
-                                            <Loader2 className="h-4 w-4 animate-spin" />
-                                        ) : (
-                                            existingPlayers.length
+                                        Squad &amp; Tactics Board • Optional
+                                    </span>
+                                    <span className="text-xs font-semibold text-zinc-500">
+                                        {teamName.trim() || "First Team"}
+                                    </span>
+                                </div>
+                                <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-zinc-900">
+                                    Let&apos;s get your squad together.
+                                </h1>
+                                <p className="mt-1.5 text-sm text-zinc-600 leading-relaxed">
+                                    Pick your preferred matchday shape and add your squad list (or skip for later). Players pasted without positions are marked <strong>TBC</strong> — we never guess positions or assume your starting XI.
+                                </p>
+                            </div>
+
+                            {/* Live Tactics Pitch + Full Formation Picker + Positional Filter Bar */}
+                            <div className="bg-white border border-zinc-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2.5">
+                                        <div
+                                            className="h-9 w-9 rounded-xl flex items-center justify-center font-black text-sm shrink-0"
+                                            style={
+                                                existingPlayers.length > 0
+                                                    ? { backgroundColor: "#10b981", color: "#ffffff" }
+                                                    : accentFillStyle
+                                            }
+                                        >
+                                            {isLoadingPlayers ? (
+                                                <Loader2 className="h-4 w-4 animate-spin" />
+                                            ) : (
+                                                existingPlayers.length
+                                            )}
+                                        </div>
+                                        <div>
+                                            <p className="text-sm font-extrabold text-zinc-900">
+                                                {existingPlayers.length === 0
+                                                    ? "No players added yet"
+                                                    : `${existingPlayers.length} ${
+                                                          existingPlayers.length === 1 ? "player" : "players"
+                                                      } in ${teamName.trim() || "your squad"}`}
+                                            </p>
+                                            <p className="text-[11px] text-zinc-500">
+                                                Preferred shape: <strong>{preferredFormation}</strong>
+                                                {existingPlayers.length > 0 ? " • Tap any pitch peg to place a starter (optional)" : ""}
+                                            </p>
+                                        </div>
+                                    </div>
+
+                                    {Object.keys(pinnedSlotPlayers).length > 0 && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setPinnedSlotPlayers({});
+                                                setActivePitchSlotIdx(null);
+                                            }}
+                                            className="text-[11px] font-bold text-zinc-500 hover:text-zinc-900 px-2 py-1 rounded-lg hover:bg-zinc-100 cursor-pointer"
+                                        >
+                                            Clear pitch pegs
+                                        </button>
+                                    )}
+                                </div>
+
+                                {/* Full Formation Selector (All 18 11v11 Formations + Small-Sided in Youth Mode) */}
+                                <div className="space-y-1.5">
+                                    <div className="flex items-center justify-between">
+                                        <span className="text-[11px] font-extrabold uppercase tracking-wider text-zinc-500">
+                                            Select Base Formation ({availableFormationOptions.length} shapes)
+                                        </span>
+                                        {availableFormationOptions.length > 8 && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowAllFormations((v) => !v)}
+                                                className="text-[11px] font-bold text-zinc-600 hover:text-zinc-900 underline underline-offset-2 cursor-pointer"
+                                            >
+                                                {showAllFormations
+                                                    ? "Show compact list"
+                                                    : `View all ${availableFormationOptions.length} formations`}
+                                            </button>
                                         )}
                                     </div>
-                                    <div>
-                                        <p className="text-sm font-extrabold text-zinc-900">
-                                            {existingPlayers.length === 0
-                                                ? "No players added yet"
-                                                : `${existingPlayers.length} ${
-                                                      existingPlayers.length === 1 ? "player" : "players"
-                                                  } in ${teamName.trim() || "your squad"}`}
-                                        </p>
-                                        <p className="text-[11px] text-zinc-500">
-                                            Pick your base shape and add names below (or skip for later)
-                                        </p>
+                                    <div className="flex flex-wrap gap-1.5 rounded-xl bg-zinc-100/90 p-1.5 border border-zinc-200/90">
+                                        {(showAllFormations
+                                            ? availableFormationOptions
+                                            : Array.from(
+                                                  new Set([
+                                                      "4-3-3",
+                                                      "4-2-3-1",
+                                                      "4-4-2",
+                                                      "4-1-4-1",
+                                                      "3-5-2",
+                                                      "3-4-3",
+                                                      "5-3-2",
+                                                      "4-1-2-1-2",
+                                                      preferredFormation,
+                                                  ])
+                                              ).filter((f) => availableFormationOptions.includes(f))
+                                        ).map((fmt) => {
+                                            const active = preferredFormation === fmt;
+                                            return (
+                                                <button
+                                                    key={fmt}
+                                                    type="button"
+                                                    onClick={() => handleSelectFormation(fmt)}
+                                                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition-all cursor-pointer ${
+                                                        active
+                                                            ? "bg-zinc-900 text-white shadow-2xs"
+                                                            : "bg-white/70 text-zinc-700 hover:bg-white hover:text-zinc-900 border border-zinc-200/70"
+                                                    }`}
+                                                >
+                                                    {fmt}
+                                                </button>
+                                            );
+                                        })}
+                                        {!showAllFormations && availableFormationOptions.length > 8 && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowAllFormations(true)}
+                                                className="px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold bg-white text-zinc-800 hover:bg-zinc-50 border border-dashed border-zinc-300 cursor-pointer"
+                                            >
+                                                +{availableFormationOptions.length - 8} more…
+                                            </button>
+                                        )}
                                     </div>
                                 </div>
 
-                                {/* Base Formation Selector */}
-                                <div className="inline-flex items-center rounded-xl bg-zinc-100 p-1 border border-zinc-200">
-                                    {(Object.keys(FORMATION_PRESETS) as FormationCode[]).map((fmt) => {
-                                        const active = preferredFormation === fmt;
+                                {/* Physical-to-Digital Live Tactics Pitch (True Formation Roles, Optional Click-to-Assign) */}
+                                <LiveTacticsPitchPreview
+                                    players={existingPlayers}
+                                    formation={preferredFormation}
+                                    shirtHex={homeKitShirt}
+                                    gkShirtHex={gkKitColor}
+                                    pinnedSlotPlayers={pinnedSlotPlayers}
+                                    activeSlotIndex={activePitchSlotIdx}
+                                    onSelectSlot={
+                                        existingPlayers.length > 0
+                                            ? (slotIdx) =>
+                                                  setActivePitchSlotIdx((prev) => (prev === slotIdx ? null : slotIdx))
+                                            : undefined
+                                    }
+                                />
+
+                                {/* Optional Inline Pitch Peg Assignment Picker */}
+                                {selectedPitchSlot && activePitchSlotIdx !== null && existingPlayers.length > 0 && (
+                                    <div className="rounded-xl bg-zinc-900 text-white p-3 space-y-2">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="text-xs font-extrabold">
+                                                Place player in <span className="text-amber-300">{selectedPitchSlot.role}</span> peg
+                                            </span>
+                                            <div className="flex items-center gap-1.5">
+                                                {pinnedSlotPlayers[activePitchSlotIdx] && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setPinnedSlotPlayers((prev) => {
+                                                                const next = { ...prev };
+                                                                delete next[activePitchSlotIdx];
+                                                                return next;
+                                                            });
+                                                            setActivePitchSlotIdx(null);
+                                                        }}
+                                                        className="text-[11px] font-bold px-2 py-0.5 rounded bg-rose-500/20 text-rose-200 hover:bg-rose-500/30 cursor-pointer"
+                                                    >
+                                                        Clear peg
+                                                    </button>
+                                                )}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setActivePitchSlotIdx(null)}
+                                                    className="p-1 text-zinc-400 hover:text-white cursor-pointer"
+                                                >
+                                                    <X className="h-3.5 w-3.5" />
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                                            {[...existingPlayers]
+                                                .sort((a, b) => {
+                                                    const aExact = a.position.toUpperCase() === selectedPitchSlot.role ? 0 : getPositionGroup(a.position) === selectedPitchSlot.group ? 1 : getPositionGroup(a.position) === "TBC" ? 2 : 3;
+                                                    const bExact = b.position.toUpperCase() === selectedPitchSlot.role ? 0 : getPositionGroup(b.position) === selectedPitchSlot.group ? 1 : getPositionGroup(b.position) === "TBC" ? 2 : 3;
+                                                    return aExact - bExact;
+                                                })
+                                                .map((pl) => {
+                                                    const isCurrent = pinnedSlotPlayers[activePitchSlotIdx] === pl.id;
+                                                    const usedElsewhere = !isCurrent && alreadyPinnedIds.has(pl.id);
+                                                    return (
+                                                        <button
+                                                            key={pl.id}
+                                                            type="button"
+                                                            disabled={usedElsewhere}
+                                                            onClick={() => {
+                                                                setPinnedSlotPlayers((prev) => ({
+                                                                    ...prev,
+                                                                    [activePitchSlotIdx]: pl.id,
+                                                                }));
+                                                                setActivePitchSlotIdx(null);
+                                                            }}
+                                                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all ${
+                                                                isCurrent
+                                                                    ? "bg-amber-400 text-zinc-950 border-amber-300 cursor-pointer"
+                                                                    : usedElsewhere
+                                                                      ? "bg-white/5 text-zinc-500 border-white/5 cursor-not-allowed"
+                                                                      : "bg-white/10 text-white border-white/15 hover:bg-white/20 cursor-pointer"
+                                                            }`}
+                                                        >
+                                                            {[pl.firstName, pl.lastName].filter(Boolean).join(" ")}{" "}
+                                                            <span className="opacity-70">({pl.position})</span>
+                                                        </button>
+                                                    );
+                                                })}
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* Clickable Positional Depth & Roster Filter Cards */}
+                                <div className={`grid gap-2 pt-1 ${positionalCounts.TBC > 0 ? "grid-cols-5" : "grid-cols-4"}`}>
+                                    {[
+                                        { key: "GK", label: "GK", count: positionalCounts.GK, refMax: 2, color: "bg-amber-500" },
+                                        { key: "DEF", label: "DEF", count: positionalCounts.DEF, refMax: 6, color: "bg-sky-500" },
+                                        { key: "MID", label: "MID", count: positionalCounts.MID, refMax: 6, color: "bg-emerald-500" },
+                                        { key: "FWD", label: "FWD", count: positionalCounts.FWD, refMax: 5, color: "bg-rose-500" },
+                                        ...(positionalCounts.TBC > 0
+                                            ? [{ key: "TBC", label: "TBC", count: positionalCounts.TBC, refMax: 12, color: "bg-zinc-400" }]
+                                            : []),
+                                    ].map((grp) => {
+                                        const pct =
+                                            grp.count === 0
+                                                ? 0
+                                                : Math.min(100, Math.max(18, Math.round((grp.count / grp.refMax) * 100)));
+                                        const isFiltered = rosterPositionFilter.toUpperCase() === grp.key;
                                         return (
                                             <button
-                                                key={fmt}
+                                                key={grp.key}
                                                 type="button"
-                                                onClick={() => handleSelectFormation(fmt)}
-                                                className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-all cursor-pointer ${
-                                                    active
-                                                        ? "bg-zinc-900 text-white shadow-2xs"
-                                                        : "text-zinc-600 hover:text-zinc-900"
+                                                onClick={() =>
+                                                    setRosterPositionFilter((prev) =>
+                                                        prev.toUpperCase() === grp.key ? "ALL" : grp.key
+                                                    )
+                                                }
+                                                title={`Filter squad list by ${grp.label}`}
+                                                className={`rounded-xl border px-2.5 py-2 space-y-1.5 text-left transition-all cursor-pointer ${
+                                                    isFiltered
+                                                        ? "bg-white border-zinc-900 ring-2 ring-zinc-900/15 shadow-2xs"
+                                                        : "bg-zinc-50 border-zinc-200/80 hover:border-zinc-300"
                                                 }`}
                                             >
-                                                {fmt}
+                                                <div className="flex items-center justify-between text-[11px] font-extrabold">
+                                                    <span className={isFiltered ? "text-zinc-900" : "text-zinc-600"}>
+                                                        {grp.label}
+                                                    </span>
+                                                    <span className="text-zinc-900">{grp.count}</span>
+                                                </div>
+                                                <div className="h-1.5 w-full rounded-full bg-zinc-200 overflow-hidden">
+                                                    <div
+                                                        className={`h-full rounded-full transition-all duration-300 ${grp.color}`}
+                                                        style={{ width: `${pct}%` }}
+                                                    />
+                                                </div>
                                             </button>
                                         );
                                     })}
                                 </div>
-                            </div>
 
-                            {/* Physical-to-Digital Live Tactics Pitch */}
-                            <LiveTacticsPitchPreview
-                                players={existingPlayers}
-                                formation={preferredFormation}
-                                shirtHex={homeKitShirt}
-                            />
-
-                            {/* Positional Depth Distribution Bar Chart */}
-                            <div className="grid grid-cols-4 gap-2 pt-1">
-                                {[
-                                    { key: "GK", count: positionalCounts.GK, refMax: 2, color: "bg-amber-500" },
-                                    { key: "DEF", count: positionalCounts.DEF, refMax: 6, color: "bg-sky-500" },
-                                    { key: "MID", count: positionalCounts.MID, refMax: 6, color: "bg-emerald-500" },
-                                    { key: "FWD", count: positionalCounts.FWD, refMax: 5, color: "bg-rose-500" },
-                                ].map((grp) => {
-                                    const pct =
-                                        grp.count === 0
-                                            ? 0
-                                            : Math.min(100, Math.max(18, Math.round((grp.count / grp.refMax) * 100)));
-                                    return (
-                                        <div
-                                            key={grp.key}
-                                            className="rounded-xl bg-zinc-50 border border-zinc-200/80 px-2.5 py-2 space-y-1.5"
-                                        >
-                                            <div className="flex items-center justify-between text-[11px] font-extrabold">
-                                                <span className="text-zinc-600">{grp.key}</span>
-                                                <span className="text-zinc-900">{grp.count}</span>
-                                            </div>
-                                            <div className="h-1.5 w-full rounded-full bg-zinc-200 overflow-hidden">
-                                                <div
-                                                    className={`h-full rounded-full transition-all duration-300 ${grp.color}`}
-                                                    style={{ width: `${pct}%` }}
-                                                />
-                                            </div>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-
-                            {/* Entry Method Switcher */}
-                            <div className="pt-2 border-t border-zinc-100 grid grid-cols-2 sm:grid-cols-5 gap-1.5">
-                                {[
-                                    { id: "manual" as const, label: "Quick Add", icon: Plus },
-                                    { id: "paste" as const, label: "Paste List", icon: ClipboardPaste },
-                                    { id: "csv" as const, label: "Upload CSV", icon: FileSpreadsheet },
-                                    { id: "scan" as const, label: "Screenshot", icon: Camera },
-                                    { id: "link" as const, label: "Player Link", icon: Link2 },
-                                ].map((tab) => {
-                                    const active = squadEntryMode === tab.id;
-                                    const Icon = tab.icon;
-                                    return (
-                                        <button
-                                            key={tab.id}
-                                            type="button"
-                                            onClick={() => {
-                                                setSquadEntryMode(tab.id);
-                                                setSquadFeedback(null);
-                                            }}
-                                            className={`flex items-center justify-center gap-1.5 h-10 px-2.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                                                active
-                                                    ? "bg-zinc-900 text-white border-zinc-900"
-                                                    : "bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100"
-                                            }`}
-                                        >
-                                            <Icon className="h-3.5 w-3.5 shrink-0" />
-                                            <span className="truncate">{tab.label}</span>
-                                        </button>
-                                    );
-                                })}
-                            </div>
-                        </div>
-
-                        {squadFeedback && (
-                            <div
-                                className={`rounded-xl border px-4 py-3 text-xs font-semibold flex items-center justify-between gap-2 ${
-                                    squadFeedback.type === "success"
-                                        ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-                                        : "bg-rose-50 border-rose-200 text-rose-800"
-                                }`}
-                            >
-                                <span>{squadFeedback.text}</span>
-                                <button
-                                    type="button"
-                                    onClick={() => setSquadFeedback(null)}
-                                    className="opacity-60 hover:opacity-100"
-                                >
-                                    <X className="h-3.5 w-3.5" />
-                                </button>
-                            </div>
-                        )}
-
-                        {/* MODE 1: Rapid Mobile-Friendly Individual Entry */}
-                        {squadEntryMode === "manual" && (
-                            <form
-                                onSubmit={handleAddSinglePlayer}
-                                className="bg-white border border-zinc-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4"
-                            >
-                                <div className="grid grid-cols-1 sm:grid-cols-[1fr_104px] gap-3">
-                                    <div className="space-y-1.5">
-                                        <label htmlFor="cf-player-name" className="block text-xs font-bold text-zinc-800">
-                                            Player name
-                                        </label>
-                                        <Input
-                                            ref={manualNameInputRef}
-                                            id="cf-player-name"
-                                            value={manualPlayerName}
-                                            onChange={(e) => setManualPlayerName(e.target.value)}
-                                            placeholder="e.g. Jordan Pickford"
-                                            className="h-12 rounded-xl bg-white border-zinc-300 text-zinc-900 text-sm font-medium placeholder:text-zinc-400"
-                                        />
-                                    </div>
-                                    <div className="space-y-1.5">
-                                        <label htmlFor="cf-squad-num" className="block text-xs font-bold text-zinc-800">
-                                            No. <span className="text-zinc-400 font-normal">(opt)</span>
-                                        </label>
-                                        <Input
-                                            id="cf-squad-num"
-                                            type="number"
-                                            inputMode="numeric"
-                                            min={1}
-                                            max={99}
-                                            value={manualSquadNumber}
-                                            onChange={(e) => setManualSquadNumber(e.target.value)}
-                                            placeholder="#"
-                                            className="h-12 rounded-xl bg-white border-zinc-300 text-zinc-900 text-sm text-center placeholder:text-zinc-400"
-                                        />
-                                    </div>
-                                </div>
-
-                                <div className="space-y-1.5">
-                                    <span className="block text-xs font-bold text-zinc-800">Position</span>
-                                    <div className="grid grid-cols-5 sm:grid-cols-10 gap-1.5">
-                                        {QUICK_POSITIONS.map((pos) => {
-                                            const active = manualPosition === pos.code;
-                                            return (
-                                                <button
-                                                    key={pos.code}
-                                                    type="button"
-                                                    onClick={() => setManualPosition(pos.code)}
-                                                    className={`h-10 rounded-xl text-xs font-extrabold border transition-colors cursor-pointer ${
-                                                        active
-                                                            ? "text-white border-transparent shadow-2xs"
-                                                            : "bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100"
-                                                    }`}
-                                                    style={active ? accentFillStyle : undefined}
-                                                >
-                                                    {pos.label}
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
-                                </div>
-
-                                <Button
-                                    type="submit"
-                                    disabled={!manualPlayerName.trim() || isAddingSinglePlayer}
-                                    className="w-full h-12 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white font-bold text-sm cursor-pointer"
-                                >
-                                    {isAddingSinglePlayer ? (
-                                        <Loader2 className="h-4 w-4 animate-spin" />
-                                    ) : (
-                                        <>
-                                            <Plus className="h-4 w-4 mr-1.5" /> Add player to squad
-                                        </>
-                                    )}
-                                </Button>
-                            </form>
-                        )}
-
-                        {/* MODE 2: Paste List from WhatsApp / Notes / FA Full-Time */}
-                        {squadEntryMode === "paste" && (
-                            <div className="bg-white border border-zinc-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4">
-                                <div>
-                                    <h2 className="text-sm font-bold text-zinc-900">
-                                        Paste your squad list
-                                    </h2>
-                                    <p className="text-xs text-zinc-500 mt-0.5">
-                                        Paste one player per line from WhatsApp, Notes, FA Full-Time or Mitoo (e.g.{" "}
-                                        <code className="bg-zinc-100 px-1.5 py-0.5 rounded text-zinc-700">
-                                            1. Sam Johnstone (GK)
-                                        </code>
-                                        ).
-                                    </p>
-                                </div>
-                                <textarea
-                                    rows={6}
-                                    value={rawSquadPaste}
-                                    onChange={(e) => setRawSquadPaste(e.target.value)}
-                                    placeholder={"1. Callum Mercer (GK)\n4. Marcus Vance - CB\n8. Finley Maddox CM\n9. Nathan Cross ST"}
-                                    className="w-full rounded-xl border border-zinc-300 bg-white p-3.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900"
-                                />
-                                {textPasteDrafts.length > 0 && (
-                                    <div className="flex items-center justify-between gap-3 rounded-xl bg-zinc-50 border border-zinc-200 px-3.5 py-2.5">
-                                        <span className="text-xs font-bold text-zinc-800">
-                                            Detected {textPasteDrafts.length}{" "}
-                                            {textPasteDrafts.length === 1 ? "player" : "players"} ready to add
-                                        </span>
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            disabled={isBulkImporting}
-                                            onClick={() => handleImportBulkDrafts("paste")}
-                                            className="h-9 px-4 rounded-lg font-bold text-xs cursor-pointer"
-                                            style={accentFillStyle}
-                                        >
-                                            {isBulkImporting ? (
-                                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                            ) : (
-                                                `Import ${textPasteDrafts.length} players`
-                                            )}
-                                        </Button>
-                                    </div>
-                                )}
-                            </div>
-                        )}
-
-                        {/* MODE 3: CSV Upload */}
-                        {squadEntryMode === "csv" && (
-                            <div className="bg-white border border-zinc-200 rounded-2xl p-5 shadow-xs space-y-4 text-center">
-                                <input
-                                    ref={csvInputRef}
-                                    type="file"
-                                    accept=".csv,text/csv"
-                                    onChange={handleCsvFileChange}
-                                    className="hidden"
-                                />
-                                <div className="mx-auto h-11 w-11 rounded-2xl bg-zinc-100 text-zinc-700 flex items-center justify-center">
-                                    <FileSpreadsheet className="h-5 w-5" />
-                                </div>
-                                <div>
-                                    <h2 className="text-sm font-bold text-zinc-900">Import squad from CSV</h2>
-                                    <p className="text-xs text-zinc-500 mt-1 max-w-md mx-auto">
-                                        Supports columns such as <strong>Name</strong> (or First Name &amp; Surname),{" "}
-                                        <strong>Position</strong> and <strong>Squad Number</strong>.
-                                    </p>
-                                </div>
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    onClick={() => csvInputRef.current?.click()}
-                                    className="h-11 px-5 rounded-xl border-zinc-300 bg-white text-zinc-900 font-bold text-xs"
-                                >
-                                    <Upload className="h-4 w-4 mr-2" /> Choose CSV file
-                                </Button>
-
-                                {csvStagedPlayers.length > 0 && (
-                                    <div className="pt-2 flex items-center justify-between gap-3 rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-left">
-                                        <span className="text-xs font-bold text-emerald-900">
-                                            {csvStagedPlayers.length} players loaded from CSV
-                                        </span>
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            disabled={isBulkImporting}
-                                            onClick={() => handleImportBulkDrafts("csv")}
-                                            className="h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs"
-                                        >
-                                            {isBulkImporting ? (
-                                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                            ) : (
-                                                `Import ${csvStagedPlayers.length} players`
-                                            )}
-                                        </Button>
-                                    </div>
-                                )}
-                            </div>
-                        )}
-
-                        {/* MODE 4: Screenshot OCR */}
-                        {squadEntryMode === "scan" && (
-                            <div className="bg-white border border-zinc-200 rounded-2xl p-5 shadow-xs space-y-4 text-center">
-                                <input
-                                    ref={scanImageInputRef}
-                                    type="file"
-                                    accept="image/*"
-                                    onChange={(e) => {
-                                        const f = e.target.files?.[0];
-                                        if (f) handleSquadImageScan(f);
-                                        e.target.value = "";
-                                    }}
-                                    className="hidden"
-                                />
-                                <div className="mx-auto h-11 w-11 rounded-2xl bg-zinc-100 text-zinc-700 flex items-center justify-center">
-                                    <Camera className="h-5 w-5" />
-                                </div>
-                                <div>
-                                    <h2 className="text-sm font-bold text-zinc-900">
-                                        Scan a team sheet or squad screenshot
-                                    </h2>
-                                    <p className="text-xs text-zinc-500 mt-1 max-w-md mx-auto">
-                                        Upload a screenshot from FA Full-Time, a spreadsheet or your notes app — we&apos;ll extract the names for you to review.
-                                    </p>
-                                </div>
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    disabled={isScanningImage}
-                                    onClick={() => scanImageInputRef.current?.click()}
-                                    className="h-11 px-5 rounded-xl border-zinc-300 bg-white text-zinc-900 font-bold text-xs"
-                                >
-                                    {isScanningImage ? (
-                                        <>
-                                            <Loader2 className="h-4 w-4 mr-2 animate-spin" /> Scanning screenshot...
-                                        </>
-                                    ) : (
-                                        <>
-                                            <Camera className="h-4 w-4 mr-2" /> Upload screenshot
-                                        </>
-                                    )}
-                                </Button>
-                            </div>
-                        )}
-
-                        {/* MODE 5: 1-Time Player Self-Registration Link */}
-                        {squadEntryMode === "link" && (
-                            <div className="bg-white border border-zinc-200 rounded-2xl p-5 shadow-xs space-y-4 text-center">
-                                <div className="mx-auto h-11 w-11 rounded-2xl bg-zinc-100 text-zinc-700 flex items-center justify-center">
-                                    <Link2 className="h-5 w-5" />
-                                </div>
-                                <div>
-                                    <h2 className="text-sm font-bold text-zinc-900">
-                                        Let players send in their own details
-                                    </h2>
-                                    <p className="text-xs text-zinc-500 mt-1 max-w-md mx-auto">
-                                        Generate a single-use WhatsApp registration link branded with{" "}
-                                        <strong>{displayClubName || "your club"}</strong>. You can also create links anytime from your Squad page.
-                                    </p>
-                                </div>
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    disabled={mintingPlayerLink}
-                                    onClick={handleCopyOneTimePlayerLink}
-                                    className="h-11 px-5 rounded-xl border-zinc-300 bg-white text-zinc-900 font-bold text-xs"
-                                >
-                                    {mintingPlayerLink ? (
-                                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                                    ) : copiedPlayerLink ? (
-                                        <Check className="h-4 w-4 mr-2 text-emerald-600" />
-                                    ) : (
-                                        <Copy className="h-4 w-4 mr-2" />
-                                    )}
-                                    {copiedPlayerLink ? "Copied for WhatsApp!" : "Copy 1-time player link"}
-                                </Button>
-                            </div>
-                        )}
-
-                        {/* Live Added Squad Roster List */}
-                        {existingPlayers.length > 0 && (
-                            <div className="bg-white border border-zinc-200 rounded-2xl p-4 shadow-xs space-y-2.5">
-                                <div className="flex items-center justify-between">
-                                    <span className="text-xs font-bold text-zinc-700">
-                                        Squad roster ({existingPlayers.length})
-                                    </span>
-                                    <span className="text-[11px] text-zinc-400">Saved to ClubFlow</span>
-                                </div>
-                                <div className="max-h-52 overflow-y-auto divide-y divide-zinc-100 pr-1">
-                                    {existingPlayers.map((p) => (
-                                        <div
-                                            key={p.id}
-                                            className="py-2 flex items-center justify-between gap-2 text-sm"
-                                        >
-                                            <div className="flex items-center gap-2.5 min-w-0">
-                                                <span className="inline-flex items-center justify-center w-9 h-6 rounded-md bg-zinc-100 text-[11px] font-extrabold text-zinc-700 shrink-0">
-                                                    {p.position}
-                                                </span>
-                                                {p.squadNumber !== null && (
-                                                    <span className="text-xs font-bold text-zinc-400 shrink-0">
-                                                        #{p.squadNumber}
-                                                    </span>
-                                                )}
-                                                <span className="font-semibold text-zinc-900 truncate">
-                                                    {[p.firstName, p.lastName].filter(Boolean).join(" ")}
-                                                </span>
-                                            </div>
-                                            <button
-                                                type="button"
-                                                onClick={() => handleRemoveOnboardingPlayer(p.id)}
-                                                disabled={deletingPlayerId === p.id}
-                                                className="p-1.5 text-zinc-400 hover:text-rose-600 rounded-lg transition-colors"
-                                                aria-label={`Remove ${p.firstName}`}
-                                            >
-                                                <Trash2 className="h-3.5 w-3.5" />
-                                            </button>
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-                        )}
-
-                        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                            <Button
-                                type="button"
-                                variant="ghost"
-                                onClick={() => setStep(returnToSummary ? 7 : 3)}
-                                className="h-12 px-4 rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 font-semibold"
-                            >
-                                <ArrowLeft className="h-4 w-4 mr-1.5" />
-                                Back
-                            </Button>
-
-                            <div className="flex items-center gap-2.5 ml-auto">
-                                {!returnToSummary && existingPlayers.length === 0 && (
-                                    <Button
-                                        type="button"
-                                        variant="outline"
-                                        disabled={isSaving}
-                                        onClick={() => handleContinueFromSquad(true)}
-                                        className="h-12 px-4 rounded-xl border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-100 font-semibold text-xs sm:text-sm"
-                                    >
-                                        Skip for now
-                                    </Button>
-                                )}
-                                <Button
-                                    type="button"
-                                    disabled={isSaving}
-                                    onClick={() => handleContinueFromSquad(false)}
-                                    className="h-12 px-7 rounded-xl font-bold text-sm shadow-sm cursor-pointer"
-                                    style={accentFillStyle}
-                                >
-                                    {isSaving ? (
-                                        <Loader2 className="h-4 w-4 animate-spin" />
-                                    ) : returnToSummary ? (
-                                        <>
-                                            Back to summary <Check className="ml-2 h-4 w-4" />
-                                        </>
-                                    ) : (
-                                        <>
-                                            Continue <ArrowRight className="ml-2 h-4 w-4" />
-                                        </>
-                                    )}
-                                </Button>
-                            </div>
-                        </div>
-                    </div>
-                )}
-
-                {/* ========================================================= */}
-                {/* STEP 5 — YOUR FOOTBALL WEEK + 7-DAY RHYTHM CHART          */}
-                {/* ========================================================= */}
-                {step === 5 && (
-                    <div className="space-y-6">
-                        <div>
-                            <span
-                                className="inline-block text-[11px] font-extrabold uppercase tracking-wider mb-1.5"
-                                style={{ color: accentTextHex }}
-                            >
-                                Weekly Rhythm • Optional
-                            </span>
-                            <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-zinc-900">
-                                Let&apos;s organise your football week.
-                            </h1>
-                            <p className="mt-1.5 text-sm text-zinc-600 leading-relaxed">
-                                Grassroots clubs run on a weekly cycle, not 9-to-5 office admin. Set your routine below to see how ClubFlow structures your week around training and kick-off.
-                            </p>
-                        </div>
-
-                        <div className="bg-white border border-zinc-200 rounded-2xl p-5 sm:p-6 shadow-xs space-y-6">
-                            {/* Live Dynamic 7-Day Matchweek Rhythm Chart */}
-                            <MatchweekRhythmChart
-                                trainingDay={normalTrainingDay}
-                                trainingTime={normalTrainingTime}
-                                matchday={normalMatchday}
-                                accentHex={accentHex}
-                            />
-
-                            {/* Normal Training Day */}
-                            <div className="space-y-2">
-                                <label className="block text-xs font-bold text-zinc-800">
-                                    Normal training day
-                                </label>
-                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                                    {TRAINING_DAYS.map((day) => {
-                                        const active = normalTrainingDay === day;
+                                {/* Entry Method Switcher (Player Link excluded during onboarding — post-onboarding only) */}
+                                <div className="pt-2 border-t border-zinc-100 grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                                    {[
+                                        { id: "manual" as const, label: "Quick Add", icon: Plus },
+                                        { id: "paste" as const, label: "Paste List", icon: ClipboardPaste },
+                                        { id: "csv" as const, label: "Upload CSV", icon: FileSpreadsheet },
+                                        { id: "scan" as const, label: "Screenshot", icon: Camera },
+                                    ].map((tab) => {
+                                        const active = squadEntryMode === tab.id;
+                                        const Icon = tab.icon;
                                         return (
                                             <button
-                                                key={day}
+                                                key={tab.id}
                                                 type="button"
-                                                onClick={() => setNormalTrainingDay(active ? "" : day)}
-                                                className={`h-11 px-3 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                                                onClick={() => {
+                                                    setSquadEntryMode(tab.id);
+                                                    setSquadFeedback(null);
+                                                }}
+                                                className={`flex items-center justify-center gap-1.5 h-10 px-2.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
                                                     active
-                                                        ? "bg-zinc-900 text-white border-zinc-900 shadow-2xs"
+                                                        ? "bg-zinc-900 text-white border-zinc-900"
                                                         : "bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100"
                                                 }`}
                                             >
-                                                {day}
+                                                <Icon className="h-3.5 w-3.5 shrink-0" />
+                                                <span className="truncate">{tab.label}</span>
                                             </button>
                                         );
                                     })}
                                 </div>
                             </div>
 
-                            {/* Training Time */}
-                            {normalTrainingDay && normalTrainingDay !== "Flexible" && (
-                                <div className="space-y-2">
-                                    <label htmlFor="cf-training-time" className="block text-xs font-bold text-zinc-800">
-                                        Normal training start time
-                                    </label>
-                                    <div className="flex flex-wrap items-center gap-2">
-                                        {TRAINING_TIME_PRESETS.map((t) => {
-                                            const active = normalTrainingTime === t;
-                                            return (
-                                                <button
-                                                    key={t}
-                                                    type="button"
-                                                    onClick={() => setNormalTrainingTime(t)}
-                                                    className={`h-10 px-3.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
-                                                        active
-                                                            ? "text-white border-transparent"
-                                                            : "bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100"
-                                                    }`}
-                                                    style={active ? accentFillStyle : undefined}
-                                                >
-                                                    {t}
-                                                </button>
-                                            );
-                                        })}
-                                        <Input
-                                            id="cf-training-time"
-                                            type="time"
-                                            value={normalTrainingTime}
-                                            onChange={(e) => setNormalTrainingTime(e.target.value)}
-                                            className="h-10 w-32 rounded-xl bg-white border-zinc-300 text-zinc-900 text-xs font-semibold"
-                                        />
-                                    </div>
-
-                                    {/* #15 "Set & Forget" Auto-Recurring Weekly Training Toggle */}
+                            {squadFeedback && (
+                                <div
+                                    className={`rounded-xl border px-4 py-3 text-xs font-semibold flex items-center justify-between gap-2 ${
+                                        squadFeedback.type === "success"
+                                            ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                                            : "bg-rose-50 border-rose-200 text-rose-800"
+                                    }`}
+                                >
+                                    <span>{squadFeedback.text}</span>
                                     <button
                                         type="button"
-                                        onClick={() => setAutoCreateWeeklyTraining((v) => !v)}
-                                        className={`mt-2 w-full rounded-xl border p-3.5 text-left flex items-start justify-between gap-3 transition-all cursor-pointer ${
-                                            autoCreateWeeklyTraining
-                                                ? "bg-emerald-50/70 border-emerald-500 ring-1 ring-emerald-500/20"
-                                                : "bg-zinc-50 border-zinc-200 hover:bg-zinc-100"
-                                        }`}
+                                        onClick={() => setSquadFeedback(null)}
+                                        className="opacity-60 hover:opacity-100"
                                     >
-                                        <div className="space-y-0.5">
-                                            <p className="text-xs font-extrabold text-zinc-900">
-                                                &ldquo;Set &amp; Forget&rdquo; — Auto-create {normalTrainingDay} training each Monday
-                                            </p>
-                                            <p className="text-[11px] text-zinc-600">
-                                                Automatically puts your {normalTrainingDay} {normalTrainingTime} register &amp; 1-tap RSVP link live at the start of every week.
-                                            </p>
-                                        </div>
-                                        <div
-                                            className={`h-5 w-5 rounded-md border flex items-center justify-center shrink-0 mt-0.5 ${
-                                                autoCreateWeeklyTraining
-                                                    ? "bg-emerald-600 border-emerald-600 text-white"
-                                                    : "bg-white border-zinc-300"
-                                            }`}
-                                        >
-                                            {autoCreateWeeklyTraining && <Check className="h-3.5 w-3.5" />}
-                                        </div>
+                                        <X className="h-3.5 w-3.5" />
                                     </button>
                                 </div>
                             )}
 
-                            {/* Normal Matchday */}
-                            <div className="space-y-2">
-                                <label className="block text-xs font-bold text-zinc-800">
-                                    Normal matchday
-                                </label>
-                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                                    {MATCHDAY_OPTIONS.map((opt) => {
-                                        const active = normalMatchday === opt.id;
-                                        return (
-                                            <button
-                                                key={opt.id}
-                                                type="button"
-                                                onClick={() => setNormalMatchday(opt.id)}
-                                                className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
-                                                    active
-                                                        ? "bg-white border-zinc-900 ring-2 ring-zinc-900/10"
-                                                        : "bg-zinc-50 border-zinc-200 hover:bg-zinc-100"
-                                                }`}
-                                            >
-                                                <div className="flex items-center justify-between">
-                                                    <span className="text-sm font-bold text-zinc-900">{opt.label}</span>
-                                                    {active && (
-                                                        <Check className="h-4 w-4" style={{ color: accentTextHex }} />
-                                                    )}
-                                                </div>
-                                                <p className="text-[11px] text-zinc-500 mt-0.5">{opt.sub}</p>
-                                            </button>
-                                        );
-                                    })}
-                                </div>
-                            </div>
-
-                            {/* #9 Saved Club Matchday Rules & WhatsApp Voice */}
-                            <div className="rounded-xl bg-zinc-50 border border-zinc-200 p-4 space-y-3">
-                                <div>
-                                    <p className="text-xs font-extrabold text-zinc-900">
-                                        Saved Matchday Meet &amp; WhatsApp Rules (Optional)
-                                    </p>
-                                    <p className="text-[11px] text-zinc-500 mt-0.5">
-                                        Set once — automatically included whenever you copy a 1-tap fixture briefing for WhatsApp.
-                                    </p>
-                                </div>
-
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                    <div className="space-y-1.5">
-                                        <span className="block text-[11px] font-bold text-zinc-700">
-                                            Home meet before KO
-                                        </span>
-                                        <div className="flex flex-wrap gap-1.5">
-                                            {[45, 60, 75, 90].map((mins) => (
-                                                <button
-                                                    key={`home-meet-${mins}`}
-                                                    type="button"
-                                                    onClick={() => setHomeMeetOffsetMinutes(mins)}
-                                                    className={`px-2.5 py-1 rounded-lg text-xs font-bold border cursor-pointer ${
-                                                        homeMeetOffsetMinutes === mins
-                                                            ? "bg-zinc-900 text-white border-zinc-900"
-                                                            : "bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-100"
-                                                    }`}
-                                                >
-                                                    {mins}m
-                                                </button>
-                                            ))}
+                            {/* MODE 1: Rapid Mobile-Friendly Individual Entry */}
+                            {squadEntryMode === "manual" && (
+                                <form
+                                    onSubmit={handleAddSinglePlayer}
+                                    className="bg-white border border-zinc-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4"
+                                >
+                                    <div className="grid grid-cols-1 sm:grid-cols-[1fr_104px] gap-3">
+                                        <div className="space-y-1.5">
+                                            <label htmlFor="cf-player-name" className="block text-xs font-bold text-zinc-800">
+                                                Player name
+                                            </label>
+                                            <Input
+                                                ref={manualNameInputRef}
+                                                id="cf-player-name"
+                                                value={manualPlayerName}
+                                                onChange={(e) => setManualPlayerName(e.target.value)}
+                                                placeholder="Enter player name"
+                                                className="h-12 rounded-xl bg-white border-zinc-300 text-zinc-900 text-sm font-medium placeholder:text-zinc-400"
+                                            />
+                                        </div>
+                                        <div className="space-y-1.5">
+                                            <label htmlFor="cf-squad-num" className="block text-xs font-bold text-zinc-800">
+                                                No. <span className="text-zinc-400 font-normal">(opt)</span>
+                                            </label>
+                                            <Input
+                                                id="cf-squad-num"
+                                                type="number"
+                                                inputMode="numeric"
+                                                min={1}
+                                                max={99}
+                                                value={manualSquadNumber}
+                                                onChange={(e) => setManualSquadNumber(e.target.value)}
+                                                placeholder="#"
+                                                className="h-12 rounded-xl bg-white border-zinc-300 text-zinc-900 text-sm text-center placeholder:text-zinc-400"
+                                            />
                                         </div>
                                     </div>
 
                                     <div className="space-y-1.5">
-                                        <span className="block text-[11px] font-bold text-zinc-700">
-                                            Away meet before KO
-                                        </span>
-                                        <div className="flex flex-wrap gap-1.5">
-                                            {[60, 75, 90, 105].map((mins) => (
+                                        <div className="flex items-center justify-between">
+                                            <span className="block text-xs font-bold text-zinc-800">
+                                                Position <span className="text-zinc-400 font-normal">(optional — tap to select &amp; filter)</span>
+                                            </span>
+                                            {manualPosition !== "TBC" && (
                                                 <button
-                                                    key={`away-meet-${mins}`}
                                                     type="button"
-                                                    onClick={() => setAwayMeetOffsetMinutes(mins)}
-                                                    className={`px-2.5 py-1 rounded-lg text-xs font-bold border cursor-pointer ${
-                                                        awayMeetOffsetMinutes === mins
-                                                            ? "bg-zinc-900 text-white border-zinc-900"
-                                                            : "bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-100"
-                                                    }`}
+                                                    onClick={() => {
+                                                        setManualPosition("TBC");
+                                                        setRosterPositionFilter("ALL");
+                                                    }}
+                                                    className="text-[11px] font-bold text-zinc-500 hover:text-zinc-900 cursor-pointer"
                                                 >
-                                                    {mins}m
+                                                    Clear ({manualPosition})
                                                 </button>
-                                            ))}
+                                            )}
+                                        </div>
+                                        <div className="grid grid-cols-5 sm:grid-cols-10 gap-1.5">
+                                            {QUICK_POSITIONS.map((pos) => {
+                                                const active = manualPosition === pos.code;
+                                                return (
+                                                    <button
+                                                        key={pos.code}
+                                                        type="button"
+                                                        onClick={() => {
+                                                            if (active) {
+                                                                setManualPosition("TBC");
+                                                                setRosterPositionFilter("ALL");
+                                                            } else {
+                                                                setManualPosition(pos.code);
+                                                                setRosterPositionFilter(pos.code);
+                                                            }
+                                                        }}
+                                                        className={`h-10 rounded-xl text-xs font-extrabold border transition-colors cursor-pointer ${
+                                                            active
+                                                                ? "border-transparent shadow-2xs"
+                                                                : "bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100"
+                                                        }`}
+                                                        style={active ? accentFillStyle : undefined}
+                                                    >
+                                                        {pos.label}
+                                                    </button>
+                                                );
+                                            })}
                                         </div>
                                     </div>
-                                </div>
 
-                                <div className="space-y-1">
-                                    <label htmlFor="cf-matchday-rules" className="block text-[11px] font-bold text-zinc-700">
-                                        Default WhatsApp kit / matchday note
-                                    </label>
-                                    <Input
-                                        id="cf-matchday-rules"
-                                        value={matchdayRulesNote}
-                                        onChange={(e) => setMatchdayRulesNote(e.target.value)}
-                                        placeholder={
-                                            clubMode === "youth"
-                                                ? "e.g. Bring shin pads, water bottle & moulded boots"
-                                                : "e.g. Bring moulded boots, club tracksuit & £5 match subs"
-                                        }
-                                        className="h-10 rounded-xl bg-white border-zinc-300 text-zinc-900 text-xs"
+                                    <Button
+                                        type="submit"
+                                        disabled={!manualPlayerName.trim() || isAddingSinglePlayer}
+                                        className="w-full h-12 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white font-bold text-sm cursor-pointer"
+                                    >
+                                        {isAddingSinglePlayer ? (
+                                            <Loader2 className="h-4 w-4 animate-spin" />
+                                        ) : (
+                                            <>
+                                                <Plus className="h-4 w-4 mr-1.5" /> Add player
+                                                {manualPosition !== "TBC" ? ` (${manualPosition})` : ""} to squad
+                                            </>
+                                        )}
+                                    </Button>
+                                </form>
+                            )}
+
+                            {/* MODE 2: Paste List from WhatsApp / Notes / FA Full-Time */}
+                            {squadEntryMode === "paste" && (
+                                <div className="bg-white border border-zinc-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4">
+                                    <div>
+                                        <h2 className="text-sm font-bold text-zinc-900">
+                                            Paste your squad list
+                                        </h2>
+                                        <p className="text-xs text-zinc-500 mt-0.5">
+                                            Paste one player per line from FA Full-Time, Mitoo, WhatsApp or Notes. Positions are optional — names without a position are saved as <strong>TBC</strong> (never assumed as midfielders).
+                                        </p>
+                                    </div>
+                                    <textarea
+                                        rows={6}
+                                        value={rawSquadPaste}
+                                        onChange={(e) => setRawSquadPaste(e.target.value)}
+                                        placeholder={"One player name per line (optional shirt # or position, e.g. GK, CB, CM, ST)"}
+                                        className="w-full rounded-xl border border-zinc-300 bg-white p-3.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-900"
                                     />
+                                    {textPasteDrafts.length > 0 && (
+                                        <div className="flex items-center justify-between gap-3 rounded-xl bg-zinc-50 border border-zinc-200 px-3.5 py-2.5">
+                                            <span className="text-xs font-bold text-zinc-800">
+                                                Detected {textPasteDrafts.length}{" "}
+                                                {textPasteDrafts.length === 1 ? "player" : "players"} ready to add
+                                            </span>
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                disabled={isBulkImporting}
+                                                onClick={() => handleImportBulkDrafts("paste")}
+                                                className="h-9 px-4 rounded-lg font-bold text-xs cursor-pointer"
+                                                style={accentFillStyle}
+                                            >
+                                                {isBulkImporting ? (
+                                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                                ) : (
+                                                    `Import ${textPasteDrafts.length} players`
+                                                )}
+                                            </Button>
+                                        </div>
+                                    )}
                                 </div>
-                            </div>
+                            )}
 
-                            {/* Competition confirmation */}
-                            <div className="space-y-1.5">
-                                <label htmlFor="cf-week-competition" className="block text-xs font-bold text-zinc-800">
-                                    Primary league or competition
-                                </label>
-                                <Input
-                                    id="cf-week-competition"
-                                    value={competition}
-                                    onChange={(e) => setCompetition(e.target.value)}
-                                    placeholder="e.g. Essex Olympian League Premier Division"
-                                    className="h-12 rounded-xl bg-white border-zinc-300 text-zinc-900 text-sm placeholder:text-zinc-400"
-                                />
-                            </div>
-
-                            <div className="rounded-xl bg-zinc-50 border border-zinc-200/80 px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-zinc-600">
-                                <Clock className="h-4 w-4 text-zinc-400 shrink-0 mt-0.5" />
-                                <span>
-                                    This saves your weekly rhythm preference only — ClubFlow only shows real scheduled sessions and fixtures on your calendar once you add them.
-                                </span>
-                            </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                            <Button
-                                type="button"
-                                variant="ghost"
-                                onClick={() => setStep(returnToSummary ? 7 : 4)}
-                                className="h-12 px-4 rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 font-semibold"
-                            >
-                                <ArrowLeft className="h-4 w-4 mr-1.5" />
-                                Back
-                            </Button>
-
-                            <div className="flex items-center gap-2.5 ml-auto">
-                                {!returnToSummary && (
+                            {/* MODE 3: CSV Upload */}
+                            {squadEntryMode === "csv" && (
+                                <div className="bg-white border border-zinc-200 rounded-2xl p-5 shadow-xs space-y-4 text-center">
+                                    <input
+                                        ref={csvInputRef}
+                                        type="file"
+                                        accept=".csv,text/csv"
+                                        onChange={handleCsvFileChange}
+                                        className="hidden"
+                                    />
+                                    <div className="mx-auto h-11 w-11 rounded-2xl bg-zinc-100 text-zinc-700 flex items-center justify-center">
+                                        <FileSpreadsheet className="h-5 w-5" />
+                                    </div>
+                                    <div>
+                                        <h2 className="text-sm font-bold text-zinc-900">Import squad from CSV</h2>
+                                        <p className="text-xs text-zinc-500 mt-1 max-w-md mx-auto">
+                                            Supports columns such as <strong>Name</strong> (or First Name &amp; Surname), plus optional{" "}
+                                            <strong>Position</strong> and <strong>Squad Number</strong>.
+                                        </p>
+                                    </div>
                                     <Button
                                         type="button"
                                         variant="outline"
-                                        disabled={isSaving}
-                                        onClick={() => handleSaveFootballWeek(true)}
-                                        className="h-12 px-4 rounded-xl border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-100 font-semibold text-xs sm:text-sm"
+                                        onClick={() => csvInputRef.current?.click()}
+                                        className="h-11 px-5 rounded-xl border-zinc-300 bg-white text-zinc-900 font-bold text-xs"
                                     >
-                                        Skip for now
+                                        <Upload className="h-4 w-4 mr-2" /> Choose CSV file
                                     </Button>
-                                )}
+
+                                    {csvStagedPlayers.length > 0 && (
+                                        <div className="pt-2 flex items-center justify-between gap-3 rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-left">
+                                            <span className="text-xs font-bold text-emerald-900">
+                                                {csvStagedPlayers.length} players loaded from CSV
+                                            </span>
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                disabled={isBulkImporting}
+                                                onClick={() => handleImportBulkDrafts("csv")}
+                                                className="h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs"
+                                            >
+                                                {isBulkImporting ? (
+                                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                                ) : (
+                                                    `Import ${csvStagedPlayers.length} players`
+                                                )}
+                                            </Button>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            {/* MODE 4: Screenshot OCR (Paste from Clipboard OR Upload File) */}
+                            {squadEntryMode === "scan" && (
+                                <div
+                                    onPaste={(e) => {
+                                        const items = e.clipboardData?.items;
+                                        if (!items) return;
+                                        for (let i = 0; i < items.length; i++) {
+                                            if (items[i].type.startsWith("image/")) {
+                                                const f = items[i].getAsFile();
+                                                if (f) {
+                                                    e.preventDefault();
+                                                    handleSquadImageScan(f);
+                                                    return;
+                                                }
+                                            }
+                                        }
+                                    }}
+                                    className="bg-white border border-zinc-200 rounded-2xl p-5 shadow-xs space-y-4 text-center"
+                                >
+                                    <input
+                                        ref={scanImageInputRef}
+                                        type="file"
+                                        accept="image/*"
+                                        onChange={(e) => {
+                                            const f = e.target.files?.[0];
+                                            if (f) handleSquadImageScan(f);
+                                            e.target.value = "";
+                                        }}
+                                        className="hidden"
+                                    />
+                                    <div className="mx-auto h-11 w-11 rounded-2xl bg-zinc-100 text-zinc-700 flex items-center justify-center">
+                                        <Camera className="h-5 w-5" />
+                                    </div>
+                                    <div>
+                                        <h2 className="text-sm font-bold text-zinc-900">
+                                            Paste or upload a squad screenshot
+                                        </h2>
+                                        <p className="text-xs text-zinc-500 mt-1 max-w-md mx-auto">
+                                            Press <strong>Ctrl+V</strong> (or tap <strong>Paste Screenshot</strong>) right after snipping FA Full-Time / spreadsheets, or choose an image file.
+                                        </p>
+                                    </div>
+                                    <div className="flex flex-wrap items-center justify-center gap-2.5">
+                                        <Button
+                                            type="button"
+                                            disabled={isScanningImage}
+                                            onClick={handlePasteScreenshotFromClipboard}
+                                            className="h-11 px-5 rounded-xl font-bold text-xs cursor-pointer"
+                                            style={accentFillStyle}
+                                        >
+                                            {isScanningImage ? (
+                                                <>
+                                                    <Loader2 className="h-4 w-4 mr-2 animate-spin" /> Scanning screenshot...
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <ClipboardPaste className="h-4 w-4 mr-2" /> Paste screenshot (Ctrl+V)
+                                                </>
+                                            )}
+                                        </Button>
+
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            disabled={isScanningImage}
+                                            onClick={() => scanImageInputRef.current?.click()}
+                                            className="h-11 px-5 rounded-xl border-zinc-300 bg-white text-zinc-900 hover:bg-zinc-100 font-bold text-xs cursor-pointer"
+                                        >
+                                            <Upload className="h-4 w-4 mr-2" /> Choose image file
+                                        </Button>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Live Added Squad Roster List (with Position Filter, 1-Tap Position Assignment & Delete All) */}
+                            {existingPlayers.length > 0 && (
+                                <div className="bg-white border border-zinc-200 rounded-2xl p-4 shadow-xs space-y-3">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            <span className="text-xs font-bold text-zinc-800">
+                                                {rosterPositionFilter === "ALL"
+                                                    ? `Squad roster (${existingPlayers.length})`
+                                                    : `${rosterPositionFilter} players (${filteredRosterPlayers.length} of ${existingPlayers.length})`}
+                                            </span>
+                                            {rosterPositionFilter !== "ALL" && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setRosterPositionFilter("ALL");
+                                                        setManualPosition("TBC");
+                                                    }}
+                                                    className="text-[11px] font-bold text-zinc-600 hover:text-zinc-900 px-2 py-0.5 rounded-md bg-zinc-100 hover:bg-zinc-200 cursor-pointer"
+                                                >
+                                                    Show all ({existingPlayers.length})
+                                                </button>
+                                            )}
+                                        </div>
+
+                                        {/* Delete All Option with 2-Step Inline Confirmation */}
+                                        <div className="flex items-center gap-2">
+                                            {confirmDeleteAllSquad ? (
+                                                <div className="inline-flex items-center gap-1.5 bg-rose-50 border border-rose-200 rounded-lg px-2 py-1">
+                                                    <span className="text-[11px] font-bold text-rose-800">
+                                                        Delete all {existingPlayers.length}?
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        disabled={isDeletingAllSquad}
+                                                        onClick={handleDeleteAllOnboardingPlayers}
+                                                        className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-extrabold cursor-pointer"
+                                                    >
+                                                        {isDeletingAllSquad ? "Deleting..." : "Yes, delete all"}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        disabled={isDeletingAllSquad}
+                                                        onClick={() => setConfirmDeleteAllSquad(false)}
+                                                        className="px-1.5 py-0.5 text-[11px] font-bold text-zinc-600 hover:text-zinc-900 cursor-pointer"
+                                                    >
+                                                        Cancel
+                                                    </button>
+                                                </div>
+                                            ) : (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setConfirmDeleteAllSquad(true)}
+                                                    className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-600 hover:text-rose-700 px-2 py-1 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer"
+                                                >
+                                                    <Trash2 className="h-3 w-3" />
+                                                    Delete all
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {/* Quick Roster Position Filter Pills */}
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                        {[
+                                            { key: "ALL", label: `All (${existingPlayers.length})` },
+                                            { key: "GK", label: `GK (${positionalCounts.GK})` },
+                                            { key: "DEF", label: `DEF (${positionalCounts.DEF})` },
+                                            { key: "MID", label: `MID (${positionalCounts.MID})` },
+                                            { key: "FWD", label: `FWD (${positionalCounts.FWD})` },
+                                            ...(positionalCounts.TBC > 0
+                                                ? [{ key: "TBC", label: `TBC (${positionalCounts.TBC})` }]
+                                                : []),
+                                        ].map((f) => {
+                                            const active =
+                                                rosterPositionFilter.toUpperCase() === f.key ||
+                                                (f.key !== "ALL" &&
+                                                    !["ALL", "GK", "DEF", "MID", "FWD", "TBC"].includes(
+                                                        rosterPositionFilter.toUpperCase()
+                                                    ) &&
+                                                    getPositionGroup(rosterPositionFilter) === f.key);
+                                            return (
+                                                <button
+                                                    key={f.key}
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setRosterPositionFilter(f.key);
+                                                        if (f.key === "ALL") setManualPosition("TBC");
+                                                    }}
+                                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                                                        active
+                                                            ? "bg-zinc-900 text-white border-zinc-900"
+                                                            : "bg-zinc-50 text-zinc-600 border-zinc-200 hover:bg-zinc-100"
+                                                    }`}
+                                                >
+                                                    {f.label}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+
+                                    {filteredRosterPlayers.length === 0 ? (
+                                        <div className="py-6 text-center space-y-2 rounded-xl bg-zinc-50 border border-dashed border-zinc-200">
+                                            <p className="text-xs font-bold text-zinc-700">
+                                                No {rosterPositionFilter} players in your squad yet.
+                                            </p>
+                                            <p className="text-[11px] text-zinc-500">
+                                                Add a {rosterPositionFilter} player above, or switch back to{" "}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setRosterPositionFilter("ALL");
+                                                        setManualPosition("TBC");
+                                                    }}
+                                                    className="font-bold text-zinc-900 underline cursor-pointer"
+                                                >
+                                                    All ({existingPlayers.length})
+                                                </button>{" "}
+                                                to assign positions to existing players.
+                                            </p>
+                                        </div>
+                                    ) : (
+                                        <div className="max-h-60 overflow-y-auto divide-y divide-zinc-100 pr-1">
+                                            {filteredRosterPlayers.map((p) => {
+                                                const isTbc = getPositionGroup(p.position) === "TBC";
+                                                return (
+                                                    <div
+                                                        key={p.id}
+                                                        className="py-2 flex items-center justify-between gap-2 text-sm"
+                                                    >
+                                                        <div className="flex items-center gap-2.5 min-w-0">
+                                                            <select
+                                                                value={isTbc ? "TBC" : p.position}
+                                                                onChange={(e) =>
+                                                                    handleUpdateOnboardingPlayerPosition(p.id, e.target.value)
+                                                                }
+                                                                aria-label={`Set position for ${p.firstName}`}
+                                                                className={`h-7 px-1.5 rounded-md text-[11px] font-extrabold border shrink-0 cursor-pointer focus:outline-none focus:ring-1 focus:ring-zinc-900 ${
+                                                                    isTbc
+                                                                        ? "bg-amber-50 text-amber-800 border-amber-200"
+                                                                        : "bg-zinc-100 text-zinc-800 border-zinc-200"
+                                                                }`}
+                                                            >
+                                                                <option value="TBC">TBC</option>
+                                                                {QUICK_POSITIONS.map((qp) => (
+                                                                    <option key={qp.code} value={qp.code}>
+                                                                        {qp.label}
+                                                                    </option>
+                                                                ))}
+                                                            </select>
+                                                            {p.squadNumber !== null && (
+                                                                <span className="text-xs font-bold text-zinc-400 shrink-0">
+                                                                    #{p.squadNumber}
+                                                                </span>
+                                                            )}
+                                                            <span className="font-semibold text-zinc-900 truncate">
+                                                                {[p.firstName, p.lastName].filter(Boolean).join(" ")}
+                                                            </span>
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleRemoveOnboardingPlayer(p.id)}
+                                                            disabled={deletingPlayerId === p.id}
+                                                            className="p-1.5 text-zinc-400 hover:text-rose-600 rounded-lg transition-colors cursor-pointer"
+                                                            aria-label={`Remove ${p.firstName}`}
+                                                        >
+                                                            <Trash2 className="h-3.5 w-3.5" />
+                                                        </button>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
                                 <Button
                                     type="button"
-                                    disabled={isSaving}
-                                    onClick={() => handleSaveFootballWeek(false)}
-                                    className="h-12 px-7 rounded-xl font-bold text-sm shadow-sm cursor-pointer"
-                                    style={accentFillStyle}
+                                    variant="ghost"
+                                    onClick={() => setStep(returnToSummary ? 7 : 3)}
+                                    className="h-12 px-4 rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 font-semibold"
                                 >
-                                    {isSaving ? (
-                                        <Loader2 className="h-4 w-4 animate-spin" />
-                                    ) : returnToSummary ? (
-                                        <>
-                                            Save &amp; back to summary <Check className="ml-2 h-4 w-4" />
-                                        </>
-                                    ) : (
-                                        <>
-                                            Continue <ArrowRight className="ml-2 h-4 w-4" />
-                                        </>
-                                    )}
+                                    <ArrowLeft className="h-4 w-4 mr-1.5" />
+                                    Back
                                 </Button>
+
+                                <div className="flex items-center gap-2.5 ml-auto">
+                                    {!returnToSummary && existingPlayers.length === 0 && (
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            disabled={isSaving}
+                                            onClick={() => handleContinueFromSquad(true)}
+                                            className="h-12 px-4 rounded-xl border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-100 font-semibold text-xs sm:text-sm"
+                                        >
+                                            Skip for now
+                                        </Button>
+                                    )}
+                                    <Button
+                                        type="button"
+                                        disabled={isSaving}
+                                        onClick={() => handleContinueFromSquad(false)}
+                                        className="h-12 px-7 rounded-xl font-bold text-sm shadow-sm cursor-pointer"
+                                        style={accentFillStyle}
+                                    >
+                                        {isSaving ? (
+                                            <Loader2 className="h-4 w-4 animate-spin" />
+                                        ) : returnToSummary ? (
+                                            <>
+                                                Back to summary <Check className="ml-2 h-4 w-4" />
+                                            </>
+                                        ) : (
+                                            <>
+                                                Continue <ArrowRight className="ml-2 h-4 w-4" />
+                                            </>
+                                        )}
+                                    </Button>
+                                </div>
                             </div>
                         </div>
-                    </div>
-                )}
+                    );
+                })()}
+
+                {/* ========================================================= */}
+                {/* STEP 5 — YOUR 7-DAY CLUBFLOW                              */}
+                {/* ========================================================= */}
+                {step === 5 && (() => {
+                    const activeTrainingWeekdays = normalTrainingDays.filter((d) => d !== "Flexible");
+                    const isFlexibleTraining = normalTrainingDays.includes("Flexible");
+                    const trainingDaysHumanLabel =
+                        activeTrainingWeekdays.length === 0
+                            ? "weekly"
+                            : activeTrainingWeekdays.length === 1
+                              ? activeTrainingWeekdays[0]
+                              : activeTrainingWeekdays.length === 2
+                                ? `${activeTrainingWeekdays[0]} & ${activeTrainingWeekdays[1]}`
+                                : `${activeTrainingWeekdays.slice(0, -1).join(", ")} & ${
+                                      activeTrainingWeekdays[activeTrainingWeekdays.length - 1]
+                                  }`;
+
+                    const toggleTrainingDay = (day: string) => {
+                        if (day === "Flexible") {
+                            setNormalTrainingDays((prev) => (prev.includes("Flexible") ? [] : ["Flexible"]));
+                            return;
+                        }
+                        setNormalTrainingDays((prev) => {
+                            const withoutFlex = prev.filter((d) => d !== "Flexible");
+                            const next = withoutFlex.includes(day)
+                                ? withoutFlex.filter((d) => d !== day)
+                                : [...withoutFlex, day];
+                            return [...next].sort(
+                                (a, b) =>
+                                    WEEK_DAYS_ORDERED.indexOf(a as (typeof WEEK_DAYS_ORDERED)[number]) -
+                                    WEEK_DAYS_ORDERED.indexOf(b as (typeof WEEK_DAYS_ORDERED)[number])
+                            );
+                        });
+                    };
+
+                    const handlePickMatchday = (matchId: string) => {
+                        setNormalMatchday(matchId);
+                        if (!hasCustomSelectionDay) {
+                            setNormalSelectionDay(
+                                matchId === "Sunday" ? "Friday" : matchId === "Midweek" ? "Monday" : "Thursday"
+                            );
+                        }
+                    };
+
+                    return (
+                        <div className="space-y-6">
+                            <div>
+                                <span
+                                    className="inline-block text-[11px] font-extrabold uppercase tracking-wider mb-1.5"
+                                    style={{ color: accentTextHex }}
+                                >
+                                    Your 7-Day ClubFlow • Optional
+                                </span>
+                                <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-zinc-900">
+                                    Let&apos;s organise your football week.
+                                </h1>
+                                <p className="mt-1.5 text-sm text-zinc-600 leading-relaxed">
+                                    Set your training days, selection check-in and matchday below to tailor your weekly ClubFlow schedule.
+                                </p>
+                            </div>
+
+                            <div className="bg-white border border-zinc-200 rounded-2xl p-5 sm:p-6 shadow-xs space-y-6">
+                                {/* Live Dynamic 7-Day ClubFlow Chart */}
+                                <MatchweekRhythmChart
+                                    trainingDays={normalTrainingDays}
+                                    trainingTime={normalTrainingTime}
+                                    matchday={normalMatchday}
+                                    selectionDay={normalSelectionDay}
+                                    accentHex={accentHex}
+                                />
+
+                                {/* Multi-Select Training Days (1, 2, 3, 4+ days or Flexible) */}
+                                <div className="space-y-2">
+                                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                                        <label className="block text-xs font-bold text-zinc-800">
+                                            Training days
+                                        </label>
+                                        <span className="text-[11px] text-zinc-500 font-medium">
+                                            Select all days you train (1, 2, 3+ days — or Flexible)
+                                        </span>
+                                    </div>
+                                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                        {TRAINING_DAYS.map((day) => {
+                                            const active =
+                                                day === "Flexible"
+                                                    ? isFlexibleTraining
+                                                    : activeTrainingWeekdays.includes(day);
+                                            return (
+                                                <button
+                                                    key={day}
+                                                    type="button"
+                                                    onClick={() => toggleTrainingDay(day)}
+                                                    className={`h-11 px-3 rounded-xl text-xs font-bold border transition-all cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+                                                        active
+                                                            ? "bg-zinc-900 text-white border-zinc-900 shadow-2xs"
+                                                            : "bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100"
+                                                    }`}
+                                                >
+                                                    {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+                                                    <span>{day}</span>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+
+                                {/* Training Start Time & Weekly Auto-Schedule Toggle */}
+                                {activeTrainingWeekdays.length > 0 && (
+                                    <div className="space-y-2.5">
+                                        <label htmlFor="cf-training-time" className="block text-xs font-bold text-zinc-800">
+                                            Usual training start time
+                                        </label>
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            {TRAINING_TIME_PRESETS.map((t) => {
+                                                const active = normalTrainingTime === t;
+                                                return (
+                                                    <button
+                                                        key={t}
+                                                        type="button"
+                                                        onClick={() => setNormalTrainingTime(t)}
+                                                        className={`h-10 px-3.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                                                            active
+                                                                ? "border-transparent"
+                                                                : "bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100"
+                                                        }`}
+                                                        style={active ? accentFillStyle : undefined}
+                                                    >
+                                                        {t}
+                                                    </button>
+                                                );
+                                            })}
+                                            <Input
+                                                id="cf-training-time"
+                                                type="time"
+                                                value={normalTrainingTime}
+                                                onChange={(e) => setNormalTrainingTime(e.target.value)}
+                                                className="h-10 w-32 rounded-xl bg-white border-zinc-300 text-zinc-900 text-xs font-semibold"
+                                            />
+                                        </div>
+
+                                        {/* Clear Plain-English Weekly Recurring Training Toggle */}
+                                        <button
+                                            type="button"
+                                            onClick={() => setAutoCreateWeeklyTraining((v) => !v)}
+                                            className={`mt-2 w-full rounded-xl border p-3.5 text-left flex items-start justify-between gap-3 transition-all cursor-pointer ${
+                                                autoCreateWeeklyTraining
+                                                    ? "bg-emerald-50/70 border-emerald-500 ring-1 ring-emerald-500/20"
+                                                    : "bg-zinc-50 border-zinc-200 hover:bg-zinc-100"
+                                            }`}
+                                        >
+                                            <div className="space-y-0.5">
+                                                <p className="text-xs font-extrabold text-zinc-900">
+                                                    Automatically add {trainingDaysHumanLabel} training to my calendar each week
+                                                </p>
+                                                <p className="text-[11px] text-zinc-600">
+                                                    Schedules your upcoming {trainingDaysHumanLabel} ({normalTrainingTime}) session{activeTrainingWeekdays.length > 1 ? "s" : ""} automatically ready for attendance — you can edit or cancel any session anytime.
+                                                </p>
+                                            </div>
+                                            <div
+                                                className={`h-5 w-5 rounded-md border flex items-center justify-center shrink-0 mt-0.5 ${
+                                                    autoCreateWeeklyTraining
+                                                        ? "bg-emerald-600 border-emerald-600 text-white"
+                                                        : "bg-white border-zinc-300"
+                                                }`}
+                                            >
+                                                {autoCreateWeeklyTraining && <Check className="h-3.5 w-3.5" />}
+                                            </div>
+                                        </button>
+                                    </div>
+                                )}
+
+                                {/* Normal Matchday */}
+                                <div className="space-y-2">
+                                    <label className="block text-xs font-bold text-zinc-800">
+                                        Normal matchday
+                                    </label>
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                        {MATCHDAY_OPTIONS.map((opt) => {
+                                            const active = normalMatchday === opt.id;
+                                            return (
+                                                <button
+                                                    key={opt.id}
+                                                    type="button"
+                                                    onClick={() => handlePickMatchday(opt.id)}
+                                                    className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                                                        active
+                                                            ? "bg-white border-zinc-900 ring-2 ring-zinc-900/10"
+                                                            : "bg-zinc-50 border-zinc-200 hover:bg-zinc-100"
+                                                    }`}
+                                                >
+                                                    <div className="flex items-center justify-between">
+                                                        <span className="text-sm font-bold text-zinc-900">{opt.label}</span>
+                                                        {active && (
+                                                            <Check className="h-4 w-4" style={{ color: accentTextHex }} />
+                                                        )}
+                                                    </div>
+                                                    <p className="text-[11px] text-zinc-500 mt-0.5">{opt.sub}</p>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+
+                                {/* Customisable Squad Selection & Availability Check Day */}
+                                <div className="space-y-2">
+                                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                                        <label className="block text-xs font-bold text-zinc-800">
+                                            Squad selection &amp; availability check day
+                                        </label>
+                                        <span className="text-[11px] text-zinc-500 font-medium">
+                                            When you normally finalise availability &amp; pick your squad
+                                        </span>
+                                    </div>
+                                    <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5">
+                                        {WEEK_DAYS_ORDERED.map((day) => {
+                                            const active = normalSelectionDay === day;
+                                            return (
+                                                <button
+                                                    key={`sel-${day}`}
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setNormalSelectionDay(day);
+                                                        setHasCustomSelectionDay(true);
+                                                    }}
+                                                    className={`h-10 px-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                                                        active
+                                                            ? "bg-sky-600 text-white border-sky-600 shadow-2xs"
+                                                            : "bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100"
+                                                    }`}
+                                                >
+                                                    {day.slice(0, 3)}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+
+                                {/* #9 Saved Club Matchday Meet Times (Presets + Custom Minutes Input) & WhatsApp Note */}
+                                <div className="rounded-xl bg-zinc-50 border border-zinc-200 p-4 space-y-3.5">
+                                    <div>
+                                        <p className="text-xs font-extrabold text-zinc-900">
+                                            Saved Matchday Meet Time &amp; WhatsApp Note (Optional)
+                                        </p>
+                                        <p className="text-[11px] text-zinc-500 mt-0.5">
+                                            Pick a preset or enter your own custom minutes before kick-off — automatically included in WhatsApp fixture messages.
+                                        </p>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                        <div className="space-y-1.5">
+                                            <span className="block text-[11px] font-bold text-zinc-700">
+                                                Home meet before KO
+                                            </span>
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                {[45, 60, 75, 90].map((mins) => (
+                                                    <button
+                                                        key={`home-meet-${mins}`}
+                                                        type="button"
+                                                        onClick={() => setHomeMeetOffsetMinutes(mins)}
+                                                        className={`h-8 px-2.5 rounded-lg text-xs font-bold border cursor-pointer ${
+                                                            homeMeetOffsetMinutes === mins
+                                                                ? "bg-zinc-900 text-white border-zinc-900"
+                                                                : "bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-100"
+                                                        }`}
+                                                    >
+                                                        {mins}m
+                                                    </button>
+                                                ))}
+                                                <div className="inline-flex items-center gap-1 bg-white border border-zinc-300 rounded-lg px-2 h-8">
+                                                    <input
+                                                        type="number"
+                                                        min={15}
+                                                        max={240}
+                                                        step={5}
+                                                        value={homeMeetOffsetMinutes || ""}
+                                                        onChange={(e) => {
+                                                            const v = parseInt(e.target.value, 10);
+                                                            setHomeMeetOffsetMinutes(isNaN(v) ? 0 : v);
+                                                        }}
+                                                        aria-label="Custom home meet minutes before kick-off"
+                                                        className="w-11 text-xs font-extrabold text-zinc-900 bg-transparent focus:outline-none text-center"
+                                                    />
+                                                    <span className="text-[10px] font-semibold text-zinc-500">mins</span>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <div className="space-y-1.5">
+                                            <span className="block text-[11px] font-bold text-zinc-700">
+                                                Away meet before KO
+                                            </span>
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                {[60, 75, 90, 105].map((mins) => (
+                                                    <button
+                                                        key={`away-meet-${mins}`}
+                                                        type="button"
+                                                        onClick={() => setAwayMeetOffsetMinutes(mins)}
+                                                        className={`h-8 px-2.5 rounded-lg text-xs font-bold border cursor-pointer ${
+                                                            awayMeetOffsetMinutes === mins
+                                                                ? "bg-zinc-900 text-white border-zinc-900"
+                                                                : "bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-100"
+                                                        }`}
+                                                    >
+                                                        {mins}m
+                                                    </button>
+                                                ))}
+                                                <div className="inline-flex items-center gap-1 bg-white border border-zinc-300 rounded-lg px-2 h-8">
+                                                    <input
+                                                        type="number"
+                                                        min={15}
+                                                        max={300}
+                                                        step={5}
+                                                        value={awayMeetOffsetMinutes || ""}
+                                                        onChange={(e) => {
+                                                            const v = parseInt(e.target.value, 10);
+                                                            setAwayMeetOffsetMinutes(isNaN(v) ? 0 : v);
+                                                        }}
+                                                        aria-label="Custom away meet minutes before kick-off"
+                                                        className="w-11 text-xs font-extrabold text-zinc-900 bg-transparent focus:outline-none text-center"
+                                                    />
+                                                    <span className="text-[10px] font-semibold text-zinc-500">mins</span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div className="space-y-1">
+                                        <label htmlFor="cf-matchday-rules" className="block text-[11px] font-bold text-zinc-700">
+                                            Default WhatsApp kit / matchday note
+                                        </label>
+                                        <Input
+                                            id="cf-matchday-rules"
+                                            value={matchdayRulesNote}
+                                            onChange={(e) => setMatchdayRulesNote(e.target.value)}
+                                            placeholder={
+                                                clubMode === "youth"
+                                                    ? "e.g. Bring shin pads, water bottle & moulded boots"
+                                                    : "e.g. Bring moulded boots, club tracksuit & £5 match subs"
+                                            }
+                                            className="h-10 rounded-xl bg-white border-zinc-300 text-zinc-900 text-xs"
+                                        />
+                                    </div>
+                                </div>
+
+                                {/* Competition confirmation */}
+                                <div className="space-y-1.5">
+                                    <label htmlFor="cf-week-competition" className="block text-xs font-bold text-zinc-800">
+                                        Primary league or competition
+                                    </label>
+                                    <Input
+                                        id="cf-week-competition"
+                                        value={competition}
+                                        onChange={(e) => setCompetition(e.target.value)}
+                                        placeholder="e.g. Combined Counties Football League Premier Division"
+                                        className="h-12 rounded-xl bg-white border-zinc-300 text-zinc-900 text-sm placeholder:text-zinc-400"
+                                    />
+                                </div>
+
+                                <div className="rounded-xl bg-zinc-50 border border-zinc-200/80 px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-zinc-600">
+                                    <Clock className="h-4 w-4 text-zinc-400 shrink-0 mt-0.5" />
+                                    <span>
+                                        You can change your training days, selection day or meet times anytime in Club Settings.
+                                    </span>
+                                </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    onClick={() => setStep(returnToSummary ? 7 : 4)}
+                                    className="h-12 px-4 rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 font-semibold"
+                                >
+                                    <ArrowLeft className="h-4 w-4 mr-1.5" />
+                                    Back
+                                </Button>
+
+                                <div className="flex items-center gap-2.5 ml-auto">
+                                    {!returnToSummary && (
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            disabled={isSaving}
+                                            onClick={() => handleSaveFootballWeek(true)}
+                                            className="h-12 px-4 rounded-xl border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-100 font-semibold text-xs sm:text-sm"
+                                        >
+                                            Skip for now
+                                        </Button>
+                                    )}
+                                    <Button
+                                        type="button"
+                                        disabled={isSaving}
+                                        onClick={() => handleSaveFootballWeek(false)}
+                                        className="h-12 px-7 rounded-xl font-bold text-sm shadow-sm cursor-pointer"
+                                        style={accentFillStyle}
+                                    >
+                                        {isSaving ? (
+                                            <Loader2 className="h-4 w-4 animate-spin" />
+                                        ) : returnToSummary ? (
+                                            <>
+                                                Save &amp; back to summary <Check className="ml-2 h-4 w-4" />
+                                            </>
+                                        ) : (
+                                            <>
+                                                Continue <ArrowRight className="ml-2 h-4 w-4" />
+                                            </>
+                                        )}
+                                    </Button>
+                                </div>
+                            </div>
+                        </div>
+                    );
+                })()}
 
                 {/* ========================================================= */}
                 {/* STEP 6 — YOUR PRIORITIES + INCENTIVE TAGS                 */}
@@ -4055,61 +4823,50 @@ function OnboardingFlowInner() {
                 )}
 
                 {/* ========================================================= */}
-                {/* STEP 7 — TUNNEL WALKOUT & 9:16 MATCHDAY REVEAL FINALE     */}
+                {/* STEP 7 — WORKSPACE READY SUMMARY                          */}
                 {/* ========================================================= */}
                 {step === 7 && (() => {
-                    const activeStoryHex = storyKitMode === "home" ? homeKitShirt : awayKitShirt;
-                    const safeStoryGlowHex = getSafeBrandAccent(activeStoryHex);
-                    const captainPlayer = existingPlayers[0] || null;
-                    const captainDisplayName = captainPlayer
-                        ? `${captainPlayer.squadNumber ? `#${captainPlayer.squadNumber} ` : ""}${captainPlayer.firstName}${
-                              captainPlayer.lastName ? ` ${captainPlayer.lastName}` : ""
-                          }`
-                        : null;
-                    const effectiveGroundLabel =
-                        location.trim() || settings.homeGround || "Home Ground";
-                    const effectiveKoTime =
-                        normalMatchday === "Sunday" ? "10:30" : settings.defaultHomeKickOff || "15:00";
+                    const activeWeekdaysSummary = normalTrainingDays.filter((d) => d !== "Flexible");
+                    const trainingSummaryStr = normalTrainingDays.includes("Flexible")
+                        ? "Flexible training"
+                        : activeWeekdaysSummary.length > 0
+                          ? `Training: ${activeWeekdaysSummary.join(", ")}${
+                                normalTrainingTime ? ` (${normalTrainingTime})` : ""
+                            }`
+                          : null;
 
                     return (
                         <div className="space-y-6">
                             <div>
-                                <div
-                                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-extrabold uppercase tracking-wider mb-2"
-                                    style={{
-                                        backgroundColor: `${accentHex}18`,
-                                        borderColor: `${accentTextHex}40`,
-                                        color: accentTextHex,
-                                    }}
-                                >
-                                    <Trophy className="h-3.5 w-3.5" />
-                                    Tunnel Walkout • Built for {displayClubName || "Your Club"}
+                                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-extrabold uppercase tracking-wider mb-2">
+                                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                                    Built for {displayClubName || "Your Club"}
                                 </div>
                                 <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-zinc-900">
-                                    The floodlights are on for {displayClubName || "your club"}.
+                                    Your ClubFlow workspace is ready.
                                 </h1>
                                 <p className="mt-1.5 text-sm text-zinc-600 leading-relaxed">
-                                    Your custom 9:16 matchday graphics, tactics board and weekly dugout are ready. Preview your first Instagram &amp; WhatsApp story card below — then step out onto the touchline.
+                                    Review your club setup below, edit any section in a tap, or head straight into your live dashboard.
                                 </p>
                             </div>
 
-                            {/* Grand Finale Card: Tunnel Showcase + Live 9:16 Story Preview + Blueprint */}
+                            {/* Clean Club Workspace Summary Card */}
                             <div className="bg-white border border-zinc-200 rounded-2xl overflow-hidden shadow-sm">
-                                {/* Branded Club Crest Tunnel Banner */}
+                                {/* Branded Club Crest Banner */}
                                 <div
-                                    className="relative bg-[#0b0f19] text-white p-5 sm:p-6"
+                                    className="relative bg-[#11131a] text-white p-5 sm:p-6"
                                     style={{
-                                        backgroundImage: `radial-gradient(ellipse at top right, ${safeStoryGlowHex}52 0%, transparent 62%), radial-gradient(ellipse at bottom left, ${accentHex}2e 0%, transparent 60%)`,
+                                        backgroundImage: `radial-gradient(ellipse at top right, ${accentHex}40 0%, transparent 62%)`,
                                     }}
                                 >
                                     <div
-                                        className="absolute inset-x-0 top-0 h-1 transition-colors duration-300"
-                                        style={{ backgroundColor: safeStoryGlowHex }}
+                                        className="absolute inset-x-0 top-0 h-1"
+                                        style={{ backgroundColor: accentHex }}
                                     />
                                     <div className="flex items-start justify-between gap-4">
                                         <div className="flex items-center gap-4 min-w-0">
                                             {logoPreview ? (
-                                                <div className="h-16 w-16 rounded-2xl bg-white/10 border border-white/15 p-2 flex items-center justify-center shrink-0 shadow-lg">
+                                                <div className="h-16 w-16 rounded-2xl bg-white/10 border border-white/15 p-2 flex items-center justify-center shrink-0">
                                                     <img
                                                         src={logoPreview}
                                                         alt={displayClubName || "Club badge"}
@@ -4125,10 +4882,6 @@ function OnboardingFlowInner() {
                                                 </div>
                                             )}
                                             <div className="min-w-0">
-                                                <div className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-widest text-emerald-400 mb-0.5">
-                                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                                                    Matchday Workspace Ready
-                                                </div>
                                                 <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white truncate">
                                                     {displayClubName || "My Football Club"}
                                                 </h2>
@@ -4150,6 +4903,29 @@ function OnboardingFlowInner() {
                                                         </>
                                                     )}
                                                 </div>
+                                                <div className="flex items-center gap-2 mt-2 text-[11px] text-zinc-400 font-semibold">
+                                                    <span className="inline-flex items-center gap-1">
+                                                        <span
+                                                            className="h-2.5 w-2.5 rounded-full border border-white/30"
+                                                            style={{ backgroundColor: homeKitShirt }}
+                                                        />
+                                                        Home
+                                                    </span>
+                                                    <span className="inline-flex items-center gap-1">
+                                                        <span
+                                                            className="h-2.5 w-2.5 rounded-full border border-white/30"
+                                                            style={{ backgroundColor: awayKitShirt }}
+                                                        />
+                                                        Away
+                                                    </span>
+                                                    <span className="inline-flex items-center gap-1">
+                                                        <span
+                                                            className="h-2.5 w-2.5 rounded-full border border-white/30"
+                                                            style={{ backgroundColor: gkKitColor }}
+                                                        />
+                                                        GK
+                                                    </span>
+                                                </div>
                                             </div>
                                         </div>
 
@@ -4163,236 +4939,44 @@ function OnboardingFlowInner() {
                                     </div>
                                 </div>
 
-                                {/* Interactive Reveal: Live 9:16 Matchday Story Card + Tactics & Blueprint */}
-                                <div className="p-4 sm:p-6 bg-zinc-50/80 border-b border-zinc-100 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
-                                    {/* Left (5 cols): Live 9:16 Instagram / WhatsApp Story Graphic Preview */}
-                                    <div className="md:col-span-5 flex flex-col items-center">
-                                        {/* Strip Switcher + Confetti Test */}
-                                        <div className="flex items-center justify-center gap-1.5 mb-3">
-                                            <div className="inline-flex items-center p-1 rounded-xl bg-zinc-200/80 border border-zinc-300/60">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setStoryKitMode("home")}
-                                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-all cursor-pointer ${
-                                                        storyKitMode === "home"
-                                                            ? "bg-white text-zinc-900 shadow-xs"
-                                                            : "text-zinc-600 hover:text-zinc-900"
-                                                    }`}
-                                                >
-                                                    <span
-                                                        className="h-2.5 w-2.5 rounded-full border border-black/15"
-                                                        style={{ backgroundColor: homeKitShirt }}
-                                                    />
-                                                    Home Strip
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setStoryKitMode("away")}
-                                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-all cursor-pointer ${
-                                                        storyKitMode === "away"
-                                                            ? "bg-white text-zinc-900 shadow-xs"
-                                                            : "text-zinc-600 hover:text-zinc-900"
-                                                    }`}
-                                                >
-                                                    <span
-                                                        className="h-2.5 w-2.5 rounded-full border border-black/15"
-                                                        style={{ backgroundColor: awayKitShirt }}
-                                                    />
-                                                    Away Strip
-                                                </button>
-                                            </div>
-
-                                            <button
-                                                type="button"
-                                                onClick={() =>
-                                                    fireClubConfettiBurst([
-                                                        homeKitShirt,
-                                                        awayKitShirt,
-                                                        accentHex,
-                                                        gkKitColor,
-                                                        "#fbbf24",
-                                                    ])
-                                                }
-                                                title="Test club confetti"
-                                                className="px-2.5 py-1.5 rounded-xl bg-white border border-zinc-200 hover:border-zinc-300 text-[11px] font-extrabold text-zinc-700 hover:text-zinc-900 shadow-2xs transition-all cursor-pointer"
-                                            >
-                                                🎉 Pop
-                                            </button>
+                                {/* Visual Snapshot: Base Formation Pitch + Your 7-Day ClubFlow & Readiness */}
+                                <div className="p-4 sm:p-6 bg-zinc-50/70 border-b border-zinc-100 grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+                                    <div className="space-y-1.5">
+                                        <div className="flex items-center justify-between text-xs font-bold text-zinc-700">
+                                            <span>{preferredFormation} Base Shape</span>
+                                            <span className="text-zinc-400">{existingPlayers.length} in squad</span>
                                         </div>
-
-                                        {/* 9:16 Phone Story Frame */}
-                                        <div className="relative w-[228px] sm:w-[238px] aspect-[9/16] rounded-[28px] border-[5px] border-zinc-950 bg-[#070b14] text-white shadow-2xl overflow-hidden flex flex-col justify-between p-3.5 select-none">
-                                            {/* Floodlight & Diagonal Kit Sash */}
-                                            <div
-                                                className="absolute inset-0 pointer-events-none transition-all duration-500"
-                                                style={{
-                                                    backgroundImage: `radial-gradient(circle at 50% 18%, ${safeStoryGlowHex}75 0%, transparent 58%), linear-gradient(155deg, ${safeStoryGlowHex}28 0%, transparent 45%, ${accentHex}26 100%)`,
-                                                }}
-                                            />
-                                            <div
-                                                className="absolute -right-12 top-20 w-40 h-8 rotate-[-28deg] opacity-35 pointer-events-none transition-colors duration-300"
-                                                style={{ backgroundColor: activeStoryHex }}
-                                            />
-
-                                            {/* Top Story Chrome */}
-                                            <div className="relative z-10 space-y-2">
-                                                <div className="grid grid-cols-3 gap-1">
-                                                    <div className="h-0.5 rounded-full bg-white" />
-                                                    <div className="h-0.5 rounded-full bg-white/35" />
-                                                    <div className="h-0.5 rounded-full bg-white/35" />
-                                                </div>
-                                                <div className="flex items-center justify-between text-[9px] font-extrabold uppercase tracking-wider text-white/80">
-                                                    <span className="truncate max-w-[130px]">
-                                                        {competition.trim() || "MATCHDAY LIVE"}
-                                                    </span>
-                                                    <span className="px-1.5 py-0.5 rounded bg-white/15 text-[8px] text-white">
-                                                        9:16 STORY
-                                                    </span>
-                                                </div>
-                                            </div>
-
-                                            {/* Center Crest, Club Title & Captain / Squad Spotlight */}
-                                            <div className="relative z-10 flex flex-col items-center text-center my-auto py-2 space-y-2.5">
-                                                {logoPreview ? (
-                                                    <div className="h-16 w-16 rounded-2xl bg-white/10 backdrop-blur-xs border border-white/20 p-2 flex items-center justify-center shadow-lg">
-                                                        <img
-                                                            src={logoPreview}
-                                                            alt={displayClubName || "Club crest"}
-                                                            className="h-full w-full object-contain drop-shadow"
-                                                        />
-                                                    </div>
-                                                ) : (
-                                                    <div
-                                                        className="h-16 w-16 rounded-2xl flex items-center justify-center font-black text-xl border-2 border-white/30 shadow-lg transition-colors duration-300"
-                                                        style={{
-                                                            backgroundColor: getAccessibleClubPalette(activeStoryHex).buttonBgHex,
-                                                            color: getAccessibleClubPalette(activeStoryHex).buttonTextHex,
-                                                        }}
-                                                    >
-                                                        {getClubInitials(displayClubName)}
-                                                    </div>
-                                                )}
-
-                                                <div className="space-y-0.5 px-1">
-                                                    <p className="text-[9px] font-extrabold uppercase tracking-[0.2em] text-amber-300">
-                                                        IT&apos;S MATCHDAY
-                                                    </p>
-                                                    <h3 className="text-base font-black uppercase tracking-tight leading-tight text-white line-clamp-2">
-                                                        {displayClubName || "YOUR FOOTBALL CLUB"}
-                                                    </h3>
-                                                    <p className="text-[10px] font-bold text-zinc-300">
-                                                        {teamName.trim() || "First Team"} • {preferredFormation}
-                                                    </p>
-                                                </div>
-
-                                                {/* Captain / Starting XI Card */}
-                                                <div className="w-full rounded-xl bg-black/45 backdrop-blur-xs border border-white/15 p-2.5 text-left space-y-1.5">
-                                                    {captainDisplayName ? (
-                                                        <>
-                                                            <div className="flex items-center justify-between gap-1">
-                                                                <span className="text-[8px] font-extrabold uppercase tracking-wider text-amber-300">
-                                                                    ★ Featured Skipper
-                                                                </span>
-                                                                <span className="text-[8px] font-bold px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200 border border-amber-300/30">
-                                                                    CAPT (C)
-                                                                </span>
-                                                            </div>
-                                                            <p className="text-xs font-black text-white truncate">
-                                                                {captainDisplayName}
-                                                            </p>
-                                                            {existingPlayers.length > 1 && (
-                                                                <div className="pt-1 border-t border-white/10 grid grid-cols-2 gap-1">
-                                                                    {existingPlayers.slice(1, 5).map((pl) => (
-                                                                        <span
-                                                                            key={pl.id}
-                                                                            className="text-[9px] font-semibold text-zinc-300 truncate"
-                                                                        >
-                                                                            {pl.squadNumber ? `${pl.squadNumber}. ` : ""}
-                                                                            {pl.lastName || pl.firstName}
-                                                                        </span>
-                                                                    ))}
-                                                                </div>
-                                                            )}
-                                                        </>
-                                                    ) : (
-                                                        <div className="text-center py-1 space-y-0.5">
-                                                            <p className="text-[10px] font-extrabold text-white">
-                                                                {preferredFormation} Starting XI Graphic
-                                                            </p>
-                                                            <p className="text-[9px] text-zinc-300 leading-snug">
-                                                                Your starters, subs &amp; captain badge export in 1 tap
-                                                            </p>
-                                                        </div>
-                                                    )}
-                                                </div>
-                                            </div>
-
-                                            {/* Bottom Matchday Venue & Kit Strip Bar */}
-                                            <div className="relative z-10 rounded-xl bg-white/10 backdrop-blur-xs border border-white/15 px-2.5 py-2 space-y-1">
-                                                <div className="flex items-center justify-between text-[9px] font-extrabold text-white">
-                                                    <span>
-                                                        {normalMatchday || "Saturday"} • {effectiveKoTime} KO
-                                                    </span>
-                                                    <span className="inline-flex items-center gap-1">
-                                                        <span
-                                                            className="h-2 w-2 rounded-full border border-white/40"
-                                                            style={{ backgroundColor: homeKitShirt }}
-                                                            title="Home kit"
-                                                        />
-                                                        <span
-                                                            className="h-2 w-2 rounded-full border border-white/40"
-                                                            style={{ backgroundColor: awayKitShirt }}
-                                                            title="Away kit"
-                                                        />
-                                                        <span
-                                                            className="h-2 w-2 rounded-full border border-white/40"
-                                                            style={{ backgroundColor: gkKitColor }}
-                                                            title="GK kit"
-                                                        />
-                                                    </span>
-                                                </div>
-                                                <div className="flex items-center justify-between text-[8px] text-zinc-300 font-medium">
-                                                    <span className="truncate max-w-[135px]">
-                                                        📍 {effectiveGroundLabel}
-                                                    </span>
-                                                    <span className="font-bold text-white/70">ClubFlow</span>
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                        <p className="mt-2.5 text-[11px] font-semibold text-zinc-500 text-center">
-                                            Live preview of your 1-tap Instagram &amp; WhatsApp Story export
-                                        </p>
+                                        <LiveTacticsPitchPreview
+                                            players={existingPlayers}
+                                            formation={preferredFormation}
+                                            shirtHex={homeKitShirt}
+                                            gkShirtHex={gkKitColor}
+                                            pinnedSlotPlayers={pinnedSlotPlayers}
+                                            compact
+                                        />
                                     </div>
 
-                                    {/* Right (7 cols): Tactics Pitch + Workspace Setup Blueprint */}
-                                    <div className="md:col-span-7 space-y-4">
-                                        <div className="space-y-1.5">
-                                            <div className="flex items-center justify-between text-xs font-bold text-zinc-700">
-                                                <span>
-                                                    {preferredFormation} Tactics Board ({storyKitMode === "home" ? "Home" : "Away"} Kit)
-                                                </span>
-                                                <span className="text-zinc-400">{existingPlayers.length} in squad</span>
-                                            </div>
-                                            <LiveTacticsPitchPreview
-                                                players={existingPlayers}
-                                                formation={preferredFormation}
-                                                shirtHex={activeStoryHex}
-                                                compact
-                                            />
-                                        </div>
+                                    <div className="space-y-3">
+                                        <MatchweekRhythmChart
+                                            trainingDays={normalTrainingDays}
+                                            trainingTime={normalTrainingTime}
+                                            matchday={normalMatchday}
+                                            selectionDay={normalSelectionDay}
+                                            accentHex={accentHex}
+                                            compact
+                                        />
 
-                                        <div className="bg-white border border-zinc-200/90 rounded-xl p-4 space-y-2.5">
+                                        <div className="bg-white border border-zinc-200/90 rounded-xl p-3.5 space-y-2">
                                             <div className="flex items-center justify-between">
                                                 <span className="text-xs font-extrabold text-zinc-900">
-                                                    Dugout Readiness Blueprint
+                                                    Setup Summary
                                                 </span>
                                                 <span className="text-[11px] font-extrabold text-emerald-600">
                                                     {workspaceReadinessItems.filter((i) => i.done).length}/
                                                     {workspaceReadinessItems.length} Configured
                                                 </span>
                                             </div>
-                                            <div className="h-2 w-full rounded-full bg-zinc-100 overflow-hidden">
+                                            <div className="h-1.5 w-full rounded-full bg-zinc-100 overflow-hidden">
                                                 <div
                                                     className="h-full rounded-full bg-emerald-500 transition-all"
                                                     style={{
@@ -4403,23 +4987,6 @@ function OnboardingFlowInner() {
                                                         )}%`,
                                                     }}
                                                 />
-                                            </div>
-                                            <div className="space-y-1.5 pt-1">
-                                                {workspaceReadinessItems.map((item) => (
-                                                    <div
-                                                        key={item.label}
-                                                        className="flex items-center justify-between text-xs"
-                                                    >
-                                                        <span className="text-zinc-600 font-medium">{item.label}</span>
-                                                        <span
-                                                            className={`font-bold ${
-                                                                item.done ? "text-emerald-600" : "text-zinc-400"
-                                                            }`}
-                                                        >
-                                                            {item.done ? "Ready ✓" : "Add later"}
-                                                        </span>
-                                                    </div>
-                                                ))}
                                             </div>
                                         </div>
                                     </div>
@@ -4465,6 +5032,7 @@ function OnboardingFlowInner() {
                                                 <p className="text-xs text-zinc-500 mt-0.5">
                                                     {positionalCounts.GK} GK • {positionalCounts.DEF} DEF •{" "}
                                                     {positionalCounts.MID} MID • {positionalCounts.FWD} FWD
+                                                    {positionalCounts.TBC > 0 ? ` • ${positionalCounts.TBC} TBC` : ""}
                                                 </p>
                                             )}
                                         </div>
@@ -4477,27 +5045,25 @@ function OnboardingFlowInner() {
                                         </button>
                                     </div>
 
-                                    {/* Training & Matchweek Preference */}
+                                    {/* Your 7-Day ClubFlow */}
                                     <div className="p-4 sm:px-6 flex items-center justify-between gap-4">
                                         <div>
                                             <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                                                Football Week Preference
+                                                Your 7-Day ClubFlow
                                             </p>
                                             <p className="text-sm font-bold text-zinc-900 mt-0.5">
-                                                {normalTrainingDay || normalMatchday
+                                                {trainingSummaryStr || normalMatchday
                                                     ? [
-                                                          normalTrainingDay
-                                                              ? `Training: ${normalTrainingDay}${
-                                                                    normalTrainingDay !== "Flexible" && normalTrainingTime
-                                                                        ? ` at ${normalTrainingTime}`
-                                                                        : ""
-                                                                }`
-                                                              : null,
+                                                          trainingSummaryStr,
+                                                          normalSelectionDay ? `Selection: ${normalSelectionDay}` : null,
                                                           normalMatchday ? `Matchday: ${normalMatchday}` : null,
                                                       ]
                                                           .filter(Boolean)
                                                           .join(" • ")
                                                     : "Flexible weekly schedule"}
+                                            </p>
+                                            <p className="text-xs text-zinc-500 mt-0.5">
+                                                Meet times: {homeMeetOffsetMinutes}m (Home) • {awayMeetOffsetMinutes}m (Away)
                                             </p>
                                         </div>
                                         <button
@@ -4552,7 +5118,7 @@ function OnboardingFlowInner() {
                                     <div className="flex items-center gap-2.5 text-xs text-zinc-700">
                                         <Sparkles className="h-4 w-4 shrink-0" style={{ color: accentTextHex }} />
                                         <span>
-                                            First action waiting in your dugout:{" "}
+                                            First recommended action on your dashboard:{" "}
                                             <strong className="text-zinc-900">{recommendedNextActionLabel}</strong>
                                         </span>
                                     </div>
@@ -4575,23 +5141,14 @@ function OnboardingFlowInner() {
                                     type="button"
                                     disabled={isSaving}
                                     onClick={handleFinishOnboarding}
-                                    className="h-13 px-8 rounded-xl font-extrabold text-sm sm:text-base shadow-lg transition-transform active:scale-[0.99] cursor-pointer"
-                                    style={{
-                                        backgroundColor: accentHex,
-                                        color: accentFgHex,
-                                        boxShadow: clubPalette.useDarkForeground
-                                            ? `inset 0 0 0 1px rgba(15, 23, 42, 0.18), 0 10px 26px -6px ${accentHex}75`
-                                            : `0 10px 26px -6px ${accentHex}75`,
-                                    }}
+                                    className="h-13 px-8 rounded-xl font-extrabold text-sm sm:text-base shadow-md cursor-pointer"
+                                    style={accentFillStyle}
                                 >
                                     {isSaving ? (
-                                        <span className="inline-flex items-center gap-2">
-                                            <Loader2 className="h-5 w-5 animate-spin" />
-                                            {isWalkingOut ? "Whistle blown — entering dugout..." : "Saving..."}
-                                        </span>
+                                        <Loader2 className="h-5 w-5 animate-spin" />
                                     ) : (
                                         <>
-                                            Enter Your Dugout <ArrowRight className="ml-2 h-5 w-5" />
+                                            Open your ClubFlow dashboard <ArrowRight className="ml-2 h-5 w-5" />
                                         </>
                                     )}
                                 </Button>
