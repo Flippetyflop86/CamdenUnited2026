@@ -89,38 +89,44 @@ export function VisualScoutingCard({
         switch (report.threatTier) {
             case "TOP OF THE TABLE":
                 return {
-                    badgeBg: "bg-amber-500/20 border-amber-400/50 text-amber-300",
+                    badgeBg:
+                        "bg-amber-500/12 border-amber-500/35 text-amber-700 dark:text-amber-300",
                     ringHex: "#10b981",
                     accentHex: "#fbbf24",
                 };
             case "TOP 3":
                 return {
-                    badgeBg: "bg-emerald-500/20 border-emerald-400/50 text-emerald-300",
+                    badgeBg:
+                        "bg-emerald-500/12 border-emerald-500/35 text-emerald-700 dark:text-emerald-300",
                     ringHex: "#10b981",
                     accentHex: "#34d399",
                 };
             case "TOP HALF":
                 return {
-                    badgeBg: "bg-sky-500/20 border-sky-400/50 text-sky-300",
-                    ringHex: "#38bdf8",
+                    badgeBg:
+                        "bg-sky-500/12 border-sky-500/35 text-sky-700 dark:text-sky-300",
+                    ringHex: "#0284c7",
                     accentHex: "#7dd3fc",
                 };
             case "BOTTOM HALF":
                 return {
-                    badgeBg: "bg-amber-500/15 border-amber-400/40 text-amber-200",
+                    badgeBg:
+                        "bg-amber-500/12 border-amber-500/35 text-amber-700 dark:text-amber-300",
                     ringHex: "#f59e0b",
                     accentHex: "#fbbf24",
                 };
             case "IN RELEGATION ZONE":
                 return {
-                    badgeBg: "bg-rose-500/20 border-rose-400/50 text-rose-300",
-                    ringHex: "#f43f5e",
+                    badgeBg:
+                        "bg-rose-500/12 border-rose-500/35 text-rose-700 dark:text-rose-300",
+                    ringHex: "#e11d48",
                     accentHex: "#fb7185",
                 };
             default:
                 return {
-                    badgeBg: "bg-slate-700/50 border-slate-500/50 text-slate-200",
-                    ringHex: "#38bdf8",
+                    badgeBg:
+                        "bg-surface-2 border-border text-muted-foreground",
+                    ringHex: "#0284c7",
                     accentHex: "#cbd5e1",
                 };
         }
@@ -752,18 +758,17 @@ export function VisualScoutingCard({
 
     return (
         <div className="space-y-3">
-            {/* Broadcast Visual Scouting Card */}
-            <div className="relative rounded-3xl bg-gradient-to-br from-[#060b17] via-[#0c1528] to-[#070d1a] text-white border border-slate-700/70 shadow-2xl overflow-hidden">
-                {/* Top Stadium Accent Gradient */}
-                <div className="h-1.5 w-full bg-gradient-to-r from-emerald-400 via-sky-400 to-amber-400" />
-                <div className="pointer-events-none absolute -top-24 -right-24 w-80 h-80 rounded-full bg-emerald-500/15 blur-3xl" />
+            {/* Native ClubFlow Visual Scouting Card */}
+            <div className="relative rounded-2xl bg-surface-1 text-foreground border border-border shadow-sm overflow-hidden">
+                {/* Club Brand Accent Top Bar */}
+                <div className="h-1.5 w-full bg-brand" />
 
-                <div className="p-5 sm:p-7 space-y-5 relative">
+                <div className="p-5 sm:p-6 space-y-5 relative">
                     {/* Header Row */}
                     <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                         <div className="space-y-2 min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-[11px] font-extrabold uppercase tracking-wider">
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-brand/10 border border-brand/25 text-brand text-[11px] font-extrabold uppercase tracking-wider">
                                     <BarChart3 className="h-3 w-3" />
                                     Opposition Scouting Card
                                 </span>
@@ -775,13 +780,13 @@ export function VisualScoutingCard({
                                 </span>
                             </div>
 
-                            <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-white break-words">
+                            <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-foreground break-words">
                                 {report.teamName}
                             </h2>
-                            <p className="text-xs sm:text-sm font-semibold text-slate-300 flex flex-wrap items-center gap-2">
+                            <p className="text-xs sm:text-sm font-semibold text-muted-foreground flex flex-wrap items-center gap-2">
                                 {report.position && (
-                                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-800/90 border border-slate-700 text-white font-black text-xs">
-                                        <Trophy className="h-3.5 w-3.5 text-amber-400" />#{report.position}
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-surface-2 border border-border text-foreground font-black text-xs">
+                                        <Trophy className="h-3.5 w-3.5 text-amber-500" />#{report.position}
                                         {report.totalTeams ? ` of ${report.totalTeams}` : ""}
                                     </span>
                                 )}
@@ -790,23 +795,21 @@ export function VisualScoutingCard({
 
                             {/* Last 5 Form + Full-Season Uncapped Streak + #8 Rest/Midweek Alert */}
                             <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                                {report.last5.map(
-                                    (res, idx) => (
-                                        <span
-                                            key={idx}
-                                            className={`w-7 h-7 rounded-lg text-xs font-black flex items-center justify-center shadow-sm ${
-                                                res === "W"
-                                                    ? "bg-emerald-500 text-white"
-                                                    : res === "D"
-                                                      ? "bg-amber-400 text-slate-950"
-                                                      : "bg-rose-500 text-white"
-                                            }`}
-                                        >
-                                            {res}
-                                        </span>
-                                    )
-                                )}
-                                <span className="ml-1 px-2.5 py-1 rounded-lg bg-slate-800/90 border border-slate-700 text-xs font-extrabold text-slate-100">
+                                {report.last5.map((res, idx) => (
+                                    <span
+                                        key={idx}
+                                        className={`w-7 h-7 rounded-lg text-xs font-black flex items-center justify-center shadow-xs ${
+                                            res === "W"
+                                                ? "bg-emerald-500 text-white"
+                                                : res === "D"
+                                                  ? "bg-amber-400 text-slate-950"
+                                                  : "bg-rose-500 text-white"
+                                        }`}
+                                    >
+                                        {res}
+                                    </span>
+                                ))}
+                                <span className="ml-1 px-2.5 py-1 rounded-lg bg-surface-2 border border-border text-xs font-extrabold text-foreground">
                                     🔥 {report.streakLabel}
                                 </span>
 
@@ -814,8 +817,8 @@ export function VisualScoutingCard({
                                     <span
                                         className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-bold ${
                                             report.restAlert.isShortTurnaround
-                                                ? "bg-amber-500/15 border-amber-400/40 text-amber-200"
-                                                : "bg-slate-800/80 border-slate-700 text-slate-300"
+                                                ? "bg-amber-500/12 border-amber-500/35 text-amber-700 dark:text-amber-300"
+                                                : "bg-surface-2 border-border text-muted-foreground"
                                         }`}
                                     >
                                         <Clock className="h-3.5 w-3.5 shrink-0" />
@@ -826,121 +829,124 @@ export function VisualScoutingCard({
                         </div>
 
                         {/* Season Rating Ring */}
-                        <div className="flex items-center gap-3 sm:flex-col sm:items-center shrink-0 bg-slate-900/80 border border-slate-700/80 rounded-2xl px-4 py-3">
+                        <div className="flex items-center gap-3 sm:flex-col sm:items-center shrink-0 bg-surface-2 border border-border rounded-2xl px-4 py-3">
                             <div
-                                className="w-14 h-14 rounded-full flex flex-col items-center justify-center border-4 shadow-inner"
+                                className="w-14 h-14 rounded-full flex flex-col items-center justify-center border-4 bg-surface-1 shadow-xs"
                                 style={{ borderColor: tierConfig.ringHex }}
                             >
-                                <span className="text-xl font-black leading-none text-white">
+                                <span className="text-xl font-black leading-none text-foreground">
                                     {report.threatScore}
                                 </span>
-                                <span className="text-[8px] font-black uppercase tracking-wider text-slate-400 mt-0.5">
+                                <span className="text-[8px] font-black uppercase tracking-wider text-muted-foreground mt-0.5">
                                     Rating
                                 </span>
                             </div>
-                            <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">
+                            <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">
                                 Season Rating
                             </span>
                         </div>
                     </div>
 
-                    {/* 4 Core Metric Tiles (with #2 Division Attack & Defence Ranks) */}
+                    {/* 4 Core Metric Tiles (with PPG Rank, Attack Rank & Defence Rank) */}
                     <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-                        <div className="rounded-2xl bg-slate-900/85 border border-slate-800 p-3.5">
+                        <div className="rounded-xl bg-surface-2/60 border border-border p-3.5">
                             <div className="flex items-center justify-between gap-1.5">
-                                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+                                <span className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">
                                     Points Per Game
                                 </span>
                                 {report.ppgRank && (
-                                    <span className="px-1.5 py-0.5 rounded bg-amber-400/15 border border-amber-400/35 text-amber-300 text-[10px] font-black">
+                                    <span className="px-1.5 py-0.5 rounded bg-brand/10 border border-brand/25 text-brand text-[10px] font-black">
                                         #{report.ppgRank} PPG
                                     </span>
                                 )}
                             </div>
-                            <div className="text-xl sm:text-2xl font-black text-white mt-1">
+                            <div className="text-xl sm:text-2xl font-black text-foreground mt-1">
                                 {report.ppg.toFixed(2)}{" "}
-                                <span className="text-xs font-bold text-slate-400">PPG</span>
+                                <span className="text-xs font-bold text-muted-foreground">PPG</span>
                             </div>
-                            <div className="text-xs font-semibold text-slate-300 mt-0.5">
+                            <div className="text-xs font-semibold text-muted-foreground mt-0.5">
                                 {report.won}W • {report.drawn}D • {report.lost}L ({report.points} pts)
                             </div>
                         </div>
 
-                        <div className="rounded-2xl bg-slate-900/85 border border-slate-800 p-3.5">
+                        <div className="rounded-xl bg-surface-2/60 border border-border p-3.5">
                             <div className="flex items-center justify-between gap-1.5">
-                                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+                                <span className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">
                                     Goals Scored
                                 </span>
                                 {report.attackRank && (
-                                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-[10px] font-black">
+                                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/12 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-[10px] font-black">
                                         #{report.attackRank} Attack
                                     </span>
                                 )}
                             </div>
-                            <div className="text-xl sm:text-2xl font-black text-emerald-400 mt-1">
+                            <div className="text-xl sm:text-2xl font-black text-emerald-600 dark:text-emerald-400 mt-1">
                                 {report.goalsPerGame.toFixed(2)}{" "}
-                                <span className="text-xs font-bold text-slate-400">/ game</span>
+                                <span className="text-xs font-bold text-muted-foreground">/ game</span>
                             </div>
-                            <div className="text-xs font-semibold text-slate-300 mt-0.5">
+                            <div className="text-xs font-semibold text-muted-foreground mt-0.5">
                                 {report.goalsFor} scored in {report.played} games
                             </div>
                         </div>
 
-                        <div className="rounded-2xl bg-slate-900/85 border border-slate-800 p-3.5">
+                        <div className="rounded-xl bg-surface-2/60 border border-border p-3.5">
                             <div className="flex items-center justify-between gap-1.5">
-                                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+                                <span className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">
                                     Goals Conceded
                                 </span>
                                 {report.defenceRank && (
-                                    <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/35 text-sky-300 text-[10px] font-black">
+                                    <span className="px-1.5 py-0.5 rounded bg-sky-500/12 border border-sky-500/30 text-sky-700 dark:text-sky-300 text-[10px] font-black">
                                         #{report.defenceRank} Defence
                                     </span>
                                 )}
                             </div>
                             <div
                                 className={`text-xl sm:text-2xl font-black mt-1 ${
-                                    report.concededPerGame >= 1.9 ? "text-rose-400" : "text-sky-400"
+                                    report.concededPerGame >= 1.9
+                                        ? "text-rose-600 dark:text-rose-400"
+                                        : "text-sky-600 dark:text-sky-400"
                                 }`}
                             >
                                 {report.concededPerGame.toFixed(2)}{" "}
-                                <span className="text-xs font-bold text-slate-400">/ game</span>
+                                <span className="text-xs font-bold text-muted-foreground">/ game</span>
                             </div>
-                            <div className="text-xs font-semibold text-slate-300 mt-0.5">
+                            <div className="text-xs font-semibold text-muted-foreground mt-0.5">
                                 {report.goalsAgainst} conceded • {report.cleanSheetPct}% clean sheets
                             </div>
                         </div>
 
-                        <div className="rounded-2xl bg-slate-900/85 border border-slate-800 p-3.5">
-                            <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+                        <div className="rounded-xl bg-surface-2/60 border border-border p-3.5">
+                            <div className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">
                                 Home vs Away PPG
                             </div>
-                            <div className="text-xl sm:text-2xl font-black text-amber-300 mt-1">
+                            <div className="text-xl sm:text-2xl font-black text-foreground mt-1">
                                 {report.homeRecord.ppg.toFixed(2)}{" "}
-                                <span className="text-xs font-bold text-slate-500">vs</span>{" "}
+                                <span className="text-xs font-bold text-muted-foreground">vs</span>{" "}
                                 {report.awayRecord.ppg.toFixed(2)}
                             </div>
-                            <div className="text-xs font-semibold text-slate-300 mt-0.5">
-                                H: {report.homeRecord.won}W-{report.homeRecord.drawn}D-{report.homeRecord.lost}L • A:{" "}
-                                {report.awayRecord.won}W-{report.awayRecord.drawn}D-{report.awayRecord.lost}L
+                            <div className="text-xs font-semibold text-muted-foreground mt-0.5">
+                                H: {report.homeRecord.won}W-{report.homeRecord.drawn}D-
+                                {report.homeRecord.lost}L • A: {report.awayRecord.won}W-
+                                {report.awayRecord.drawn}D-{report.awayRecord.lost}L
                             </div>
                         </div>
                     </div>
 
                     {/* Season Summary Banner */}
-                    <div className="rounded-2xl bg-emerald-500/10 border border-emerald-400/35 p-4">
-                        <div className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-300 mb-1">
+                    <div className="rounded-xl bg-brand/5 border border-brand/25 p-4">
+                        <div className="text-[11px] font-extrabold uppercase tracking-wider text-brand mb-1">
                             Season Summary
                         </div>
-                        <p className="text-sm sm:text-base font-bold text-white leading-snug">
+                        <p className="text-sm sm:text-base font-bold text-foreground leading-snug">
                             {report.headlineVerdict}
                         </p>
                     </div>
 
                     {/* Top Goalscorers + #20 Top-Scorer Recent Squad Availability */}
                     {report.dangerPlayers.length > 0 && (
-                        <div className="rounded-2xl bg-slate-900/90 border border-amber-400/30 p-4 space-y-3">
+                        <div className="rounded-xl bg-surface-1 border border-amber-500/35 border-l-4 border-l-amber-500 p-4 space-y-3 shadow-xs">
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="text-xs font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                                <span className="text-xs font-black uppercase tracking-wider text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
                                     <Award className="h-4 w-4" />
                                     Top Goalscorers
                                 </span>
@@ -949,20 +955,20 @@ export function VisualScoutingCard({
                                         <span
                                             className={`inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-full border ${
                                                 report.topScorerAvailability.status === "present"
-                                                    ? "bg-emerald-500/15 border-emerald-400/40 text-emerald-200"
-                                                    : "bg-amber-500/20 border-amber-400/50 text-amber-200"
+                                                    ? "bg-emerald-500/12 border-emerald-500/35 text-emerald-700 dark:text-emerald-300"
+                                                    : "bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-300"
                                             }`}
                                         >
                                             {report.topScorerAvailability.status === "present" ? (
-                                                <Check className="h-3.5 w-3.5 text-emerald-400" />
+                                                <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                                             ) : (
-                                                <AlertCircle className="h-3.5 w-3.5 text-amber-300" />
+                                                <AlertCircle className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
                                             )}
                                             {report.topScorerAvailability.label}
                                         </span>
                                     )}
                                     {report.disciplineTarget && (
-                                        <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-rose-500/15 border border-rose-400/35 text-rose-200">
+                                        <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-rose-500/12 border border-rose-500/30 text-rose-700 dark:text-rose-300">
                                             🟨 Most Booked: {report.disciplineTarget.name} (
                                             {report.disciplineTarget.yellowCards}Y
                                             {report.disciplineTarget.redCards > 0
@@ -977,19 +983,19 @@ export function VisualScoutingCard({
                                 {report.dangerPlayers.map((p, idx) => (
                                     <div
                                         key={p.name}
-                                        className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5 space-y-1.5"
+                                        className="rounded-xl bg-surface-2/70 border border-border p-3.5 space-y-1.5"
                                     >
                                         <div className="flex items-start justify-between gap-2">
-                                            <span className="text-xs sm:text-sm font-extrabold text-white leading-snug">
+                                            <span className="text-xs sm:text-sm font-extrabold text-foreground leading-snug">
                                                 #{idx + 1} {p.name}
                                             </span>
-                                            <span className="px-2 py-0.5 rounded-md bg-amber-400/15 border border-amber-400/30 text-amber-300 text-[11px] font-extrabold shrink-0">
+                                            <span className="px-2 py-0.5 rounded-md bg-amber-500/12 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-[11px] font-extrabold shrink-0">
                                                 {p.goals} {p.goals === 1 ? "Goal" : "Goals"}
                                                 {p.appearances > 0 ? ` • ${p.appearances} Apps` : ""}
                                             </span>
                                         </div>
                                         {p.tacticalNote && (
-                                            <p className="text-xs text-slate-300 font-medium leading-snug">
+                                            <p className="text-xs text-muted-foreground font-medium leading-snug">
                                                 {p.tacticalNote}
                                             </p>
                                         )}
@@ -1004,17 +1010,17 @@ export function VisualScoutingCard({
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                             {/* #1 — Record vs Top-Half vs Bottom-Half */}
                             {(report.vsTopHalf || report.vsBottomHalf) && (
-                                <div className="rounded-2xl bg-slate-900/85 border border-slate-800 p-3.5 space-y-1.5">
-                                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
+                                <div className="rounded-xl bg-surface-2/60 border border-border p-3.5 space-y-1.5">
+                                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-sky-600 dark:text-sky-400 flex items-center gap-1.5">
                                         <Trophy className="h-3.5 w-3.5" />
                                         vs Top / Bottom Half
                                     </div>
                                     {report.vsTopHalf && (
                                         <div className="flex items-center justify-between text-xs">
-                                            <span className="text-slate-300 font-semibold">
+                                            <span className="text-muted-foreground font-semibold">
                                                 vs Top Half:
                                             </span>
-                                            <span className="text-white font-extrabold">
+                                            <span className="text-foreground font-extrabold">
                                                 {report.vsTopHalf.won}W-{report.vsTopHalf.drawn}D-
                                                 {report.vsTopHalf.lost}L ({report.vsTopHalf.ppg.toFixed(2)})
                                             </span>
@@ -1022,12 +1028,13 @@ export function VisualScoutingCard({
                                     )}
                                     {report.vsBottomHalf && (
                                         <div className="flex items-center justify-between text-xs">
-                                            <span className="text-slate-300 font-semibold">
+                                            <span className="text-muted-foreground font-semibold">
                                                 vs Bottom Half:
                                             </span>
-                                            <span className="text-emerald-300 font-extrabold">
+                                            <span className="text-emerald-600 dark:text-emerald-400 font-extrabold">
                                                 {report.vsBottomHalf.won}W-{report.vsBottomHalf.drawn}D-
-                                                {report.vsBottomHalf.lost}L ({report.vsBottomHalf.ppg.toFixed(2)})
+                                                {report.vsBottomHalf.lost}L (
+                                                {report.vsBottomHalf.ppg.toFixed(2)})
                                             </span>
                                         </div>
                                     )}
@@ -1036,15 +1043,15 @@ export function VisualScoutingCard({
 
                             {/* #15 — Squad Rotation / Total Players Used */}
                             {report.squadIntel && (
-                                <div className="rounded-2xl bg-slate-900/85 border border-slate-800 p-3.5 space-y-1">
-                                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-violet-300 flex items-center gap-1.5">
+                                <div className="rounded-xl bg-surface-2/60 border border-border p-3.5 space-y-1">
+                                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-violet-600 dark:text-violet-400 flex items-center gap-1.5">
                                         <Users className="h-3.5 w-3.5" />
                                         Squad Rotation
                                     </div>
-                                    <div className="text-base sm:text-lg font-black text-white">
+                                    <div className="text-base sm:text-lg font-black text-foreground">
                                         {report.squadIntel.totalPlayersUsed} Players Used
                                     </div>
-                                    <div className="text-xs font-semibold text-slate-300">
+                                    <div className="text-xs font-semibold text-muted-foreground">
                                         {report.squadIntel.rotationLabel}
                                     </div>
                                 </div>
@@ -1052,8 +1059,8 @@ export function VisualScoutingCard({
 
                             {/* #16 — Ever-Present Spine (minimum 3 league games into season) */}
                             {showEverPresents && report.squadIntel && (
-                                <div className="rounded-2xl bg-slate-900/85 border border-slate-800 p-3.5 space-y-1">
-                                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
+                                <div className="rounded-xl bg-surface-2/60 border border-border p-3.5 space-y-1">
+                                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
                                         <ShieldCheck className="h-3.5 w-3.5" />
                                         Ever-Present Spine
                                     </div>
@@ -1063,10 +1070,10 @@ export function VisualScoutingCard({
                                                 key={ep.name}
                                                 className="flex items-center justify-between gap-2 text-xs"
                                             >
-                                                <span className="text-white font-bold truncate">
+                                                <span className="text-foreground font-bold truncate">
                                                     {ep.name}
                                                 </span>
-                                                <span className="text-slate-300 font-extrabold shrink-0">
+                                                <span className="text-muted-foreground font-extrabold shrink-0">
                                                     {ep.appearances} {ep.appearances === 1 ? "app" : "apps"}
                                                 </span>
                                             </div>
@@ -1077,29 +1084,29 @@ export function VisualScoutingCard({
 
                             {/* #18 — Team Discipline Totals (or Separate Cup Summary when cards aren't tracked on source site) */}
                             {hasCardStats && report.squadIntel ? (
-                                <div className="rounded-2xl bg-slate-900/85 border border-slate-800 p-3.5 space-y-1">
-                                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-rose-300 flex items-center gap-1.5">
+                                <div className="rounded-xl bg-surface-2/60 border border-border p-3.5 space-y-1">
+                                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-rose-600 dark:text-rose-400 flex items-center gap-1.5">
                                         <span>🟨</span>
                                         Team Discipline
                                     </div>
-                                    <div className="text-base sm:text-lg font-black text-white">
+                                    <div className="text-base sm:text-lg font-black text-foreground">
                                         {report.squadIntel.totalYellows}Y • {report.squadIntel.totalReds}R
                                     </div>
-                                    <div className="text-xs font-semibold text-slate-300">
+                                    <div className="text-xs font-semibold text-muted-foreground">
                                         {report.squadIntel.cardsPerGame.toFixed(1)} cards per game
                                     </div>
                                 </div>
                             ) : report.cupSummary && report.cupSummary.played > 0 ? (
-                                <div className="rounded-2xl bg-slate-900/85 border border-slate-800 p-3.5 space-y-1">
-                                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                                <div className="rounded-xl bg-surface-2/60 border border-border p-3.5 space-y-1">
+                                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
                                         <Trophy className="h-3.5 w-3.5" />
                                         Cup Runs (Separate)
                                     </div>
-                                    <div className="text-base sm:text-lg font-black text-white">
+                                    <div className="text-base sm:text-lg font-black text-foreground">
                                         {report.cupSummary.won}W • {report.cupSummary.drawn}D •{" "}
                                         {report.cupSummary.lost}L
                                     </div>
-                                    <div className="text-xs font-semibold text-slate-300">
+                                    <div className="text-xs font-semibold text-muted-foreground">
                                         {report.cupSummary.goalsFor} GF • {report.cupSummary.goalsAgainst} GA (
                                         {report.cupSummary.played}{" "}
                                         {report.cupSummary.played === 1 ? "cup tie" : "cup ties"})
@@ -1111,58 +1118,62 @@ export function VisualScoutingCard({
 
                     {/* 2-Column Factual Strengths vs Where They Drop Points (or Early-Season Sample Guard when < 5 league games) */}
                     {isEarlySeason ? (
-                        <div className="rounded-2xl bg-slate-900/85 border border-amber-400/35 p-4 space-y-1.5">
-                            <div className="text-xs font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                        <div className="rounded-xl bg-amber-500/8 border border-amber-500/35 p-4 space-y-1.5">
+                            <div className="text-xs font-black uppercase tracking-wider text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
                                 <AlertCircle className="h-4 w-4" />
                                 Early Season Sample ({report.played} League{" "}
                                 {report.played === 1 ? "Game" : "Games"} Played)
                             </div>
-                            <p className="text-xs sm:text-sm text-slate-200 font-medium leading-relaxed">
+                            <p className="text-xs sm:text-sm text-muted-foreground font-medium leading-relaxed">
                                 Key Strengths and Where They Drop Points unlock once{" "}
-                                <span className="font-extrabold text-white">{report.teamName}</span>{" "}
+                                <span className="font-extrabold text-foreground">{report.teamName}</span>{" "}
                                 have played at least 5 league matches — avoiding unreliable early-season
                                 extrapolations.
                             </p>
                         </div>
                     ) : (
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                            <div className="rounded-2xl bg-slate-900/85 border border-sky-400/25 p-4 space-y-2.5">
-                                <div className="text-xs font-black uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
+                            <div className="rounded-xl bg-surface-2/50 border border-emerald-500/30 border-l-4 border-l-emerald-500 p-4 space-y-2.5">
+                                <div className="text-xs font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
                                     <TrendingUp className="h-4 w-4" />
                                     Key Strengths
                                 </div>
                                 {report.strengths.length > 0 ? (
-                                    <ul className="space-y-2 text-xs sm:text-sm text-slate-100 font-medium leading-relaxed">
+                                    <ul className="space-y-2 text-xs sm:text-sm text-foreground font-medium leading-relaxed">
                                         {report.strengths.map((s, i) => (
                                             <li key={i} className="flex items-start gap-2">
-                                                <span className="text-sky-400 font-black mt-0.5">•</span>
+                                                <span className="text-emerald-500 font-black mt-0.5">
+                                                    •
+                                                </span>
                                                 <span>{s}</span>
                                             </li>
                                         ))}
                                     </ul>
                                 ) : (
-                                    <p className="text-xs sm:text-sm text-slate-200 font-medium leading-relaxed">
+                                    <p className="text-xs sm:text-sm text-muted-foreground font-medium leading-relaxed">
                                         {noStrengthNote}
                                     </p>
                                 )}
                             </div>
 
-                            <div className="rounded-2xl bg-slate-900/85 border border-emerald-400/35 p-4 space-y-2.5">
-                                <div className="text-xs font-black uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
+                            <div className="rounded-xl bg-surface-2/50 border border-rose-500/30 border-l-4 border-l-rose-500 p-4 space-y-2.5">
+                                <div className="text-xs font-black uppercase tracking-wider text-rose-600 dark:text-rose-400 flex items-center gap-1.5">
                                     <TrendingDown className="h-4 w-4" />
                                     Where They Drop Points
                                 </div>
                                 {report.weaknesses.length > 0 ? (
-                                    <ul className="space-y-2 text-xs sm:text-sm text-slate-100 font-medium leading-relaxed">
+                                    <ul className="space-y-2 text-xs sm:text-sm text-foreground font-medium leading-relaxed">
                                         {report.weaknesses.map((w, i) => (
                                             <li key={i} className="flex items-start gap-2">
-                                                <span className="text-emerald-400 font-black mt-0.5">•</span>
+                                                <span className="text-rose-500 font-black mt-0.5">
+                                                    •
+                                                </span>
                                                 <span>{w}</span>
                                             </li>
                                         ))}
                                     </ul>
                                 ) : (
-                                    <p className="text-xs sm:text-sm text-slate-200 font-medium leading-relaxed">
+                                    <p className="text-xs sm:text-sm text-muted-foreground font-medium leading-relaxed">
                                         {noWeaknessNote}
                                     </p>
                                 )}
@@ -1176,14 +1187,14 @@ export function VisualScoutingCard({
                         <div className="pt-1 space-y-2.5">
                             {report.cupSummary && report.cupSummary.played > 0 && (
                                 <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-950/90 border border-slate-800">
+                                    <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-surface-2 border border-border">
                                         <button
                                             type="button"
                                             onClick={() => setResultsTab("league")}
                                             className={`px-3 py-1 rounded-lg text-xs font-extrabold transition-all ${
                                                 resultsTab === "league"
-                                                    ? "bg-emerald-500 text-slate-950 shadow-sm"
-                                                    : "text-slate-300 hover:text-white"
+                                                    ? "bg-brand text-brand-foreground shadow-xs"
+                                                    : "text-muted-foreground hover:text-foreground"
                                             }`}
                                         >
                                             League Results (Priority • {report.played})
@@ -1193,8 +1204,8 @@ export function VisualScoutingCard({
                                             onClick={() => setResultsTab("cup")}
                                             className={`px-3 py-1 rounded-lg text-xs font-extrabold transition-all ${
                                                 resultsTab === "cup"
-                                                    ? "bg-amber-400 text-slate-950 shadow-sm"
-                                                    : "text-slate-300 hover:text-white"
+                                                    ? "bg-brand text-brand-foreground shadow-xs"
+                                                    : "text-muted-foreground hover:text-foreground"
                                             }`}
                                         >
                                             Cup Competitions ({report.cupSummary.played} •{" "}
@@ -1202,22 +1213,22 @@ export function VisualScoutingCard({
                                             {report.cupSummary.lost}L)
                                         </button>
                                     </div>
-                                    <span className="text-[11px] font-semibold text-slate-400">
+                                    <span className="text-[11px] font-semibold text-muted-foreground">
                                         All ratings &amp; PPG above reflect League games only
                                     </span>
                                 </div>
                             )}
 
                             {resultsTab === "cup" && report.cupSummary ? (
-                                <div className="rounded-xl bg-slate-950/70 border border-amber-400/25 p-3 space-y-2">
+                                <div className="rounded-xl bg-surface-2/60 border border-border p-3 space-y-2">
                                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                                        <span className="font-extrabold text-amber-300 uppercase tracking-wider text-[11px]">
+                                        <span className="font-extrabold text-amber-600 dark:text-amber-400 uppercase tracking-wider text-[11px]">
                                             Cup Record: {report.cupSummary.won}W • {report.cupSummary.drawn}D •{" "}
                                             {report.cupSummary.lost}L ({report.cupSummary.goalsFor} scored,{" "}
                                             {report.cupSummary.goalsAgainst} conceded)
                                         </span>
                                         {report.cupSummary.competitions.length > 0 && (
-                                            <span className="text-[11px] text-slate-300 font-medium">
+                                            <span className="text-[11px] text-muted-foreground font-medium">
                                                 {report.cupSummary.competitions.slice(0, 3).join(" • ")}
                                             </span>
                                         )}
@@ -1227,23 +1238,21 @@ export function VisualScoutingCard({
                                             <span
                                                 key={`cup-${m.date}-${idx}`}
                                                 title={m.competitionLabel || "Cup Competition"}
-                                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/90 border border-slate-800 text-slate-200 font-bold"
+                                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-1 border border-border text-foreground font-semibold"
                                             >
                                                 <span
                                                     className={`w-2 h-2 rounded-full ${
                                                         m.outcome === "W"
-                                                            ? "bg-emerald-400"
+                                                            ? "bg-emerald-500"
                                                             : m.outcome === "D"
                                                               ? "bg-amber-400"
-                                                              : "bg-rose-400"
+                                                              : "bg-rose-500"
                                                     }`}
                                                 />
                                                 <span>
                                                     {m.isHome ? "vs" : "@"} {m.opponent}
                                                 </span>
-                                                <span className="text-white font-black">
-                                                    {m.scoreLabel}
-                                                </span>
+                                                <span className="font-black">{m.scoreLabel}</span>
                                             </span>
                                         ))}
                                     </div>
@@ -1251,29 +1260,27 @@ export function VisualScoutingCard({
                             ) : (
                                 report.recentMatches.length > 0 && (
                                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                                        <span className="text-slate-400 font-extrabold uppercase tracking-wider text-[11px] mr-1">
+                                        <span className="text-muted-foreground font-extrabold uppercase tracking-wider text-[11px] mr-1">
                                             Latest League Results:
                                         </span>
                                         {report.recentMatches.map((m, idx) => (
                                             <span
                                                 key={`${m.date}-${idx}`}
-                                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/90 border border-slate-800 text-slate-200 font-bold"
+                                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-2/80 border border-border text-foreground font-semibold"
                                             >
                                                 <span
                                                     className={`w-2 h-2 rounded-full ${
                                                         m.outcome === "W"
-                                                            ? "bg-emerald-400"
+                                                            ? "bg-emerald-500"
                                                             : m.outcome === "D"
                                                               ? "bg-amber-400"
-                                                              : "bg-rose-400"
+                                                              : "bg-rose-500"
                                                     }`}
                                                 />
                                                 <span>
                                                     {m.isHome ? "vs" : "@"} {m.opponent}
                                                 </span>
-                                                <span className="text-white font-black">
-                                                    {m.scoreLabel}
-                                                </span>
+                                                <span className="font-black">{m.scoreLabel}</span>
                                             </span>
                                         ))}
                                     </div>
@@ -1285,13 +1292,13 @@ export function VisualScoutingCard({
             </div>
 
             {/* Action Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5 bg-slate-900/95 border border-slate-800 rounded-2xl p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 bg-surface-1 border border-border rounded-2xl p-3 shadow-xs">
                 <div className="flex flex-wrap items-center gap-2">
                     <Button
                         type="button"
                         onClick={handleDownloadScoutingPng}
                         disabled={isExportingPng}
-                        className="bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs h-9"
+                        className="bg-brand hover:bg-brand-hover text-brand-foreground font-extrabold text-xs h-9"
                     >
                         <Download className="h-3.5 w-3.5 mr-1.5" />
                         {isExportingPng ? "Rendering Card..." : "Download Scouting Card (PNG)"}
@@ -1299,17 +1306,18 @@ export function VisualScoutingCard({
 
                     <Button
                         type="button"
+                        variant="outline"
                         onClick={handleCopyWhatsApp}
-                        className="bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 font-extrabold text-xs h-9"
+                        className="border-border font-extrabold text-xs h-9"
                     >
                         {copiedWhatsapp ? (
                             <>
-                                <Check className="h-3.5 w-3.5 mr-1.5 text-emerald-400" />
+                                <Check className="h-3.5 w-3.5 mr-1.5 text-emerald-600 dark:text-emerald-400" />
                                 Copied WhatsApp Briefing!
                             </>
                         ) : (
                             <>
-                                <Share2 className="h-3.5 w-3.5 mr-1.5 text-slate-300" />
+                                <Share2 className="h-3.5 w-3.5 mr-1.5 text-muted-foreground" />
                                 Copy WhatsApp Briefing
                             </>
                         )}
@@ -1319,9 +1327,10 @@ export function VisualScoutingCard({
                 {onSaveToReports ? (
                     <Button
                         type="button"
+                        variant="outline"
                         onClick={() => onSaveToReports(report)}
                         disabled={isSaving || savedSuccess}
-                        className="bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs h-9"
+                        className="border-brand/40 text-brand hover:bg-brand/10 font-black text-xs h-9"
                     >
                         {savedSuccess ? (
                             <>
@@ -1338,7 +1347,7 @@ export function VisualScoutingCard({
                 ) : isPublicMode ? (
                     <Link
                         href="/signup"
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs transition-all shadow-sm"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand hover:bg-brand-hover text-brand-foreground font-black text-xs transition-all shadow-xs"
                     >
                         Build Your Starting XI Free
                         <ArrowRight className="h-3.5 w-3.5" />

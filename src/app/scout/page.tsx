@@ -979,22 +979,20 @@ export default function OppositionScoutPage() {
     };
 
     return (
-        <div className="space-y-6 pb-12">
-            {/* Hero / Page Header */}
-            <div className="rounded-3xl bg-gradient-to-br from-[#060b17] via-[#0c1629] to-[#070d1a] border border-slate-800 p-5 sm:p-7 text-white shadow-xl space-y-4">
+        <div className="space-y-5 pb-12">
+            {/* Native ClubFlow Page Header & League Input */}
+            <div className="rounded-2xl bg-surface-1 border border-border p-5 sm:p-6 shadow-xs space-y-4">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                    <div className="space-y-1.5">
-                        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-[11px] font-black uppercase tracking-wider">
-                            <Sparkles className="h-3.5 w-3.5" />
-                            Season-Long Division &amp; Opposition Scout
+                    <div className="space-y-1">
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-brand/10 border border-brand/25 text-brand text-[11px] font-extrabold uppercase tracking-wider">
+                            <Sparkles className="h-3 w-3" />
+                            Opposition Scout
                         </div>
-                        <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white leading-tight">
+                        <h1 className="text-xl sm:text-2xl font-black tracking-tight text-foreground leading-tight">
                             Paste Link to Your League.{" "}
-                            <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 via-sky-400 to-amber-300">
-                                Get Opposition Scouting Cards.
-                            </span>
+                            <span className="text-brand">Get Opposition Scouting Cards.</span>
                         </h1>
-                        <p className="text-xs sm:text-sm text-slate-300 font-medium max-w-2xl">
+                        <p className="text-xs sm:text-sm text-muted-foreground font-medium max-w-2xl">
                             Enter your FA Full-Time or Football Mitoo league link once — ClubFlow
                             saves your searched leagues so you can switch divisions in one click and
                             pull live updated stats whenever you tap an opponent.
@@ -1007,10 +1005,10 @@ export default function OppositionScoutPage() {
                                 type="button"
                                 disabled={isLoading}
                                 onClick={() => runScout(activeDivision.sourceUrl)}
-                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-xs font-extrabold text-slate-200 transition-all disabled:opacity-60"
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-surface-2 hover:bg-accent border border-border text-xs font-extrabold text-foreground transition-all disabled:opacity-60"
                             >
                                 <RefreshCw
-                                    className={`h-3.5 w-3.5 text-emerald-400 ${isLoading && !activeLoadingTeam ? "animate-spin" : ""}`}
+                                    className={`h-3.5 w-3.5 text-brand ${isLoading && !activeLoadingTeam ? "animate-spin" : ""}`}
                                 />
                                 Refresh Division
                             </button>
@@ -1020,7 +1018,7 @@ export default function OppositionScoutPage() {
                                     setUrlInput("");
                                     setShowUrlBar(true);
                                 }}
-                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-xs font-extrabold text-emerald-300 transition-all"
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brand hover:bg-brand-hover text-brand-foreground text-xs font-extrabold transition-all shadow-xs"
                             >
                                 <Plus className="h-3.5 w-3.5" />
                                 Add Another League
@@ -1040,20 +1038,20 @@ export default function OppositionScoutPage() {
                             className="flex flex-col sm:flex-row gap-2.5"
                         >
                             <div className="relative flex-1">
-                                <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                                <Search className="h-4 w-4 text-muted-foreground absolute left-3.5 top-1/2 -translate-y-1/2" />
                                 <input
                                     type="text"
                                     inputMode="url"
                                     value={urlInput}
                                     onChange={(e) => setUrlInput(e.target.value)}
                                     placeholder="Paste FA Full-Time or Football Mitoo league / division link..."
-                                    className="w-full h-12 pl-10 pr-4 rounded-2xl bg-slate-950 border border-slate-700/90 text-sm font-semibold text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                                    className="w-full h-11 pl-10 pr-4 rounded-xl bg-background border border-border text-sm font-semibold text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-brand/40 focus:border-brand"
                                 />
                             </div>
                             <button
                                 type="submit"
                                 disabled={isLoading}
-                                className="h-12 px-6 rounded-2xl bg-gradient-to-r from-emerald-400 to-teal-400 hover:from-emerald-300 hover:to-teal-300 text-slate-950 font-black text-sm flex items-center justify-center gap-2 shrink-0 shadow-lg transition-all disabled:opacity-60"
+                                className="h-11 px-5 rounded-xl bg-brand hover:bg-brand-hover text-brand-foreground font-extrabold text-sm flex items-center justify-center gap-2 shrink-0 shadow-xs transition-all disabled:opacity-60"
                             >
                                 {isLoading && !activeLoadingTeam ? (
                                     <>
@@ -1070,7 +1068,7 @@ export default function OppositionScoutPage() {
                         </form>
 
                         <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
-                            <span className="text-slate-400 font-medium">
+                            <span className="text-muted-foreground font-medium">
                                 Supports FA Full-Time &amp; Football Mitoo — saved automatically to
                                 your Saved Leagues dropdown.
                             </span>
@@ -1079,7 +1077,7 @@ export default function OppositionScoutPage() {
                                     <button
                                         type="button"
                                         onClick={() => setShowUrlBar(false)}
-                                        className="text-slate-400 hover:text-white font-bold"
+                                        className="text-muted-foreground hover:text-foreground font-bold"
                                     >
                                         Hide URL Bar
                                     </button>
@@ -1087,7 +1085,7 @@ export default function OppositionScoutPage() {
                                 <button
                                     type="button"
                                     onClick={handleLoadInstantDemo}
-                                    className="text-emerald-400 hover:text-emerald-300 font-extrabold underline underline-offset-2"
+                                    className="text-brand hover:underline font-extrabold underline-offset-2"
                                 >
                                     ⚡ Preview Demo Card
                                 </button>
@@ -1095,7 +1093,7 @@ export default function OppositionScoutPage() {
                         </div>
 
                         {errorMsg && (
-                            <div className="rounded-xl bg-rose-500/15 border border-rose-400/40 px-3.5 py-2.5 text-xs font-bold text-rose-200">
+                            <div className="rounded-xl bg-rose-500/10 border border-rose-500/35 px-3.5 py-2.5 text-xs font-bold text-rose-700 dark:text-rose-300">
                                 {errorMsg}
                             </div>
                         )}
@@ -1103,7 +1101,7 @@ export default function OppositionScoutPage() {
                 )}
 
                 {!showUrlBar && errorMsg && (
-                    <div className="rounded-xl bg-rose-500/15 border border-rose-400/40 px-3.5 py-2.5 text-xs font-bold text-rose-200">
+                    <div className="rounded-xl bg-rose-500/10 border border-rose-500/35 px-3.5 py-2.5 text-xs font-bold text-rose-700 dark:text-rose-300">
                         {errorMsg}
                     </div>
                 )}
@@ -1111,15 +1109,15 @@ export default function OppositionScoutPage() {
 
             {/* Remembered Season Division Roster + Saved Leagues Clickable Dropdown */}
             {activeDivision && displayTeams.length > 0 && (
-                <div className="rounded-3xl bg-[#091020] border border-slate-800 p-5 sm:p-6 space-y-4 text-white shadow-xl">
+                <div className="rounded-2xl bg-surface-1 border border-border p-5 sm:p-6 space-y-4 shadow-xs">
                     <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                         <div className="space-y-1.5 min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
-                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-[10px] font-black uppercase tracking-widest text-emerald-300">
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-brand/10 border border-brand/25 text-[10px] font-black uppercase tracking-widest text-brand">
                                     <Check className="h-3 w-3" />
                                     Saved Leagues ({savedLeagues.length}) • {displayTeams.length} Clubs
                                 </span>
-                                <span className="text-[11px] font-semibold text-slate-400">
+                                <span className="text-[11px] font-medium text-muted-foreground">
                                     Click the league selector below to switch or remove saved searches
                                 </span>
                             </div>
@@ -1129,31 +1127,31 @@ export default function OppositionScoutPage() {
                                 <button
                                     type="button"
                                     onClick={() => setLeagueMenuOpen((o) => !o)}
-                                    className="inline-flex items-center gap-2.5 px-3.5 py-2 rounded-2xl bg-slate-950 hover:bg-slate-900 border border-slate-700 hover:border-emerald-400/60 text-left transition-all max-w-full group"
+                                    className="inline-flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-surface-2/80 hover:bg-accent border border-border hover:border-brand/50 text-left transition-all max-w-full group"
                                 >
-                                    <Trophy className="h-4 w-4 text-amber-400 shrink-0" />
-                                    <span className="text-base sm:text-xl font-black text-white tracking-tight truncate">
+                                    <Trophy className="h-4 w-4 text-brand shrink-0" />
+                                    <span className="text-base sm:text-lg font-black text-foreground tracking-tight truncate">
                                         {activeDivision.leagueName}
                                     </span>
                                     <ChevronDown
-                                        className={`h-4 w-4 text-emerald-400 shrink-0 transition-transform ${
+                                        className={`h-4 w-4 text-muted-foreground group-hover:text-foreground shrink-0 transition-transform ${
                                             leagueMenuOpen ? "rotate-180" : ""
                                         }`}
                                     />
                                 </button>
 
                                 {leagueMenuOpen && (
-                                    <div className="absolute left-0 mt-2 w-[min(92vw,460px)] rounded-2xl bg-slate-950 border border-slate-700/90 shadow-2xl z-30 overflow-hidden">
-                                        <div className="px-3.5 py-2.5 border-b border-slate-800 flex items-center justify-between">
-                                            <span className="text-[11px] font-black uppercase tracking-wider text-slate-400">
+                                    <div className="absolute left-0 mt-2 w-[min(92vw,460px)] rounded-2xl bg-popover border border-border shadow-xl z-30 overflow-hidden">
+                                        <div className="px-3.5 py-2.5 border-b border-border bg-surface-2/50 flex items-center justify-between">
+                                            <span className="text-[11px] font-black uppercase tracking-wider text-muted-foreground">
                                                 Your Saved Leagues ({savedLeagues.length})
                                             </span>
-                                            <span className="text-[11px] text-slate-500 font-semibold">
+                                            <span className="text-[11px] text-muted-foreground font-medium">
                                                 Click to switch • Trash to remove
                                             </span>
                                         </div>
 
-                                        <div className="max-h-72 overflow-y-auto divide-y divide-slate-800/80">
+                                        <div className="max-h-72 overflow-y-auto divide-y divide-border">
                                             {savedLeagues.map((lg) => {
                                                 const isCurrent = lg.id === activeDivision.id;
                                                 return (
@@ -1161,8 +1159,8 @@ export default function OppositionScoutPage() {
                                                         key={lg.id}
                                                         className={`flex items-center justify-between gap-2 px-3.5 py-2.5 transition-colors ${
                                                             isCurrent
-                                                                ? "bg-emerald-500/15"
-                                                                : "hover:bg-slate-900"
+                                                                ? "bg-brand/8"
+                                                                : "hover:bg-accent/60"
                                                         }`}
                                                     >
                                                         <button
@@ -1173,15 +1171,15 @@ export default function OppositionScoutPage() {
                                                             <div
                                                                 className={`w-2 h-2 rounded-full shrink-0 ${
                                                                     isCurrent
-                                                                        ? "bg-emerald-400"
-                                                                        : "bg-slate-600"
+                                                                        ? "bg-brand"
+                                                                        : "bg-muted-foreground/40"
                                                                 }`}
                                                             />
                                                             <div className="min-w-0">
-                                                                <div className="text-xs sm:text-sm font-extrabold text-white truncate">
+                                                                <div className="text-xs sm:text-sm font-extrabold text-foreground truncate">
                                                                     {lg.leagueName}
                                                                 </div>
-                                                                <div className="text-[11px] font-semibold text-slate-400">
+                                                                <div className="text-[11px] font-medium text-muted-foreground">
                                                                     {lg.teams.length} clubs saved
                                                                     {isCurrent ? " • Active default" : ""}
                                                                 </div>
@@ -1194,7 +1192,7 @@ export default function OppositionScoutPage() {
                                                                 handleDeleteSavedLeague(lg.id, e)
                                                             }
                                                             title={`Remove ${lg.leagueName} from saved searches`}
-                                                            className="p-2 rounded-xl text-slate-400 hover:text-rose-300 hover:bg-rose-500/15 transition-colors shrink-0"
+                                                            className="p-2 rounded-xl text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition-colors shrink-0"
                                                         >
                                                             <Trash2 className="h-3.5 w-3.5" />
                                                         </button>
@@ -1203,7 +1201,7 @@ export default function OppositionScoutPage() {
                                             })}
                                         </div>
 
-                                        <div className="p-2.5 bg-slate-900/90 border-t border-slate-800">
+                                        <div className="p-2.5 bg-surface-2/60 border-t border-border">
                                             <button
                                                 type="button"
                                                 onClick={() => {
@@ -1211,7 +1209,7 @@ export default function OppositionScoutPage() {
                                                     setUrlInput("");
                                                     setShowUrlBar(true);
                                                 }}
-                                                className="w-full py-2 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-300 text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all"
+                                                className="w-full py-2 px-3 rounded-xl bg-brand hover:bg-brand-hover text-brand-foreground text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all"
                                             >
                                                 <Plus className="h-3.5 w-3.5" />
                                                 Search &amp; Save Another League
@@ -1223,14 +1221,14 @@ export default function OppositionScoutPage() {
                         </div>
 
                         {/* Table Position vs PPG Ranking Sort Toggle */}
-                        <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-950 border border-slate-800 self-start lg:self-auto shrink-0">
+                        <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-surface-2 border border-border self-start lg:self-auto shrink-0">
                             <button
                                 type="button"
                                 onClick={() => setSortBy("table")}
                                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all ${
                                     sortBy === "table"
-                                        ? "bg-emerald-500 text-slate-950 shadow-sm"
-                                        : "text-slate-300 hover:text-white"
+                                        ? "bg-brand text-brand-foreground shadow-xs"
+                                        : "text-muted-foreground hover:text-foreground"
                                 }`}
                             >
                                 <Trophy className="h-3.5 w-3.5" />
@@ -1241,8 +1239,8 @@ export default function OppositionScoutPage() {
                                 onClick={() => setSortBy("ppg")}
                                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all ${
                                     sortBy === "ppg"
-                                        ? "bg-amber-400 text-slate-950 shadow-sm"
-                                        : "text-slate-300 hover:text-white"
+                                        ? "bg-brand text-brand-foreground shadow-xs"
+                                        : "text-muted-foreground hover:text-foreground"
                                 }`}
                             >
                                 <TrendingUp className="h-3.5 w-3.5" />
@@ -1276,48 +1274,48 @@ export default function OppositionScoutPage() {
                                             t.teamName
                                         )
                                     }
-                                    className={`flex items-center justify-between gap-2.5 p-3.5 rounded-2xl border text-left transition-all group disabled:opacity-70 ${
+                                    className={`flex items-center justify-between gap-2.5 p-3.5 rounded-xl border text-left transition-all group disabled:opacity-70 ${
                                         isSelected
-                                            ? "bg-emerald-500/15 border-emerald-400/70 shadow-md"
-                                            : "bg-slate-950/90 hover:bg-slate-900 border-slate-800 hover:border-emerald-400/45"
+                                            ? "bg-brand/8 border-brand shadow-xs"
+                                            : "bg-surface-2/45 hover:bg-surface-2 border-border hover:border-brand/45"
                                     }`}
                                 >
                                     <div className="min-w-0">
                                         <div className="flex items-center gap-2">
                                             <span
-                                                className={`w-7 h-7 rounded-lg text-xs font-black flex items-center justify-center shrink-0 ${
-                                                    sortBy === "ppg"
-                                                        ? "bg-amber-400/15 text-amber-300 border border-amber-400/35"
-                                                        : "bg-slate-800 text-slate-200 group-hover:bg-emerald-400 group-hover:text-slate-950"
+                                                className={`w-7 h-7 rounded-lg text-xs font-black flex items-center justify-center shrink-0 transition-colors ${
+                                                    isSelected
+                                                        ? "bg-brand text-brand-foreground"
+                                                        : "bg-surface-1 border border-border text-foreground group-hover:bg-brand group-hover:text-brand-foreground group-hover:border-brand"
                                                 }`}
                                             >
                                                 {sortBy === "ppg"
                                                     ? t.ppgRank ?? t.position
                                                     : t.position}
                                             </span>
-                                            <span className="text-xs sm:text-sm font-extrabold text-white truncate">
+                                            <span className="text-xs sm:text-sm font-extrabold text-foreground truncate">
                                                 {t.teamName}
                                             </span>
                                         </div>
 
-                                        <div className="flex flex-wrap items-center gap-1.5 mt-1.5 pl-9 text-[11px] font-bold text-slate-400">
+                                        <div className="flex flex-wrap items-center gap-1.5 mt-1.5 pl-9 text-[11px] font-semibold text-muted-foreground">
                                             <span>
                                                 {t.points} pts ({t.played}P)
                                             </span>
                                             {t.played > 0 && (
                                                 <>
                                                     <span>•</span>
-                                                    <span className="text-slate-200">
+                                                    <span className="font-bold text-foreground">
                                                         {t.ppg.toFixed(2)} PPG
                                                     </span>
                                                 </>
                                             )}
                                             {t.ppgRank && (
                                                 <span
-                                                    className={`px-1.5 py-0.2 rounded text-[10px] font-black ${
+                                                    className={`px-1.5 py-0.5 rounded text-[10px] font-black ${
                                                         ppgOutperformsTable
-                                                            ? "bg-amber-400/20 text-amber-300 border border-amber-400/35"
-                                                            : "bg-slate-800/90 text-slate-300"
+                                                            ? "bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30"
+                                                            : "bg-surface-1 border border-border text-muted-foreground"
                                                     }`}
                                                     title={
                                                         ppgOutperformsTable
@@ -1333,9 +1331,9 @@ export default function OppositionScoutPage() {
 
                                     <div className="shrink-0">
                                         {isTeamLoading ? (
-                                            <Loader2 className="h-4 w-4 text-emerald-400 animate-spin" />
+                                            <Loader2 className="h-4 w-4 text-brand animate-spin" />
                                         ) : (
-                                            <span className="text-[11px] font-extrabold text-emerald-400 opacity-80 group-hover:opacity-100">
+                                            <span className="text-[11px] font-extrabold text-brand opacity-80 group-hover:opacity-100">
                                                 Scout →
                                             </span>
                                         )}
@@ -1347,17 +1345,17 @@ export default function OppositionScoutPage() {
                 </div>
             )}
 
-            {/* Animated Radar Loading State */}
+            {/* Native ClubFlow Loading State */}
             {isLoading && (
                 <div
                     ref={cardAnchorRef}
-                    className="max-w-xl mx-auto rounded-3xl bg-[#091020] border border-emerald-400/35 p-7 text-center space-y-3 text-white shadow-xl"
+                    className="max-w-xl mx-auto rounded-2xl bg-surface-1 border border-border p-7 text-center space-y-3 shadow-xs"
                 >
-                    <div className="mx-auto w-12 h-12 rounded-full bg-emerald-500/15 border-2 border-emerald-400 flex items-center justify-center animate-pulse">
-                        <Sparkles className="h-5 w-5 text-emerald-300" />
+                    <div className="mx-auto w-12 h-12 rounded-full bg-brand/10 border-2 border-brand flex items-center justify-center animate-pulse">
+                        <Sparkles className="h-5 w-5 text-brand" />
                     </div>
-                    <p className="text-base font-black text-white">{loadingStepText}</p>
-                    <p className="text-xs text-slate-400">
+                    <p className="text-base font-black text-foreground">{loadingStepText}</p>
+                    <p className="text-xs text-muted-foreground">
                         Pulling live league table, PPG rank, full-season streak, home/away splits
                         &amp; player appearances…
                     </p>
