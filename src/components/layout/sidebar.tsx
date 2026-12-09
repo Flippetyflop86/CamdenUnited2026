@@ -47,7 +47,7 @@ import { canAccess } from "@/lib/permissions";
 import { SUBS_PAYMENTS_COMING_SOON, canAccessSubsPayments } from "@/lib/feature-flags";
 import { Button } from "@/components/ui/button";
 import { FeedbackDialog } from "@/components/feedback/feedback-dialog";
-import { MessageSquarePlus, Plus, Pin } from "lucide-react";
+import { MessageSquarePlus, Plus, Pin, Sparkles } from "lucide-react";
 
 
 type NavItem = {
@@ -69,6 +69,7 @@ const navItems: NavItem[] = [
     { label: "Training", href: "/training", icon: Activity },
     { label: "Fixtures", href: "/matches", icon: CalendarDays },
     { label: "League Table", href: "/league", icon: Trophy },
+    { label: "Opposition Scout", href: "/scout", icon: Sparkles },
     { label: "Opposition Reports", href: "/opposition", icon: Target },
     { label: "Recruitment", href: "/recruitment", icon: UserPlus },
     { label: "Subs & Payments", href: "/player-payments", icon: CreditCard },
@@ -149,6 +150,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
         { label: "Training", href: "/training", icon: Activity },
         { label: "Fixtures", href: "/matches", icon: CalendarDays },
         { label: "League Table", href: "/league", icon: Trophy },
+        { label: "Opposition Scout", href: "/scout", icon: Sparkles },
         { label: "Opposition Reports", href: "/opposition", icon: Target },
         { label: "Recruitment", href: "/recruitment", icon: UserPlus },
         { label: "Documents", href: "/documents", icon: FileText },

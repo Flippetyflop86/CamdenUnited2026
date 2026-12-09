@@ -61,7 +61,7 @@ function JoinPageInner() {
             });
     }, [token]);
 
-    const acceptMembershipWithToken = async (accessToken: string) => {
+    const acceptMembershipWithToken = async (accessToken: string, isNewSignup = false) => {
         if (!token) return;
         const res = await fetch("/api/staff/invite", {
             method: "PUT",
@@ -72,6 +72,7 @@ function JoinPageInner() {
             body: JSON.stringify({
                 token,
                 displayName: name.trim() || invite?.display_name || undefined,
+                isNewSignup,
             }),
         });
         if (!res.ok) {
@@ -106,6 +107,8 @@ function JoinPageInner() {
 
         try {
             let activeSessionToken: string | null = null;
+            let createdNewAccount = false;
+            let newUserId: string | null = null;
 
             if (mode === "signin") {
                 const { data: signInData, error: signInErr } = await supabase.auth.signInWithPassword({
@@ -146,12 +149,26 @@ function JoinPageInner() {
                     }
                 } else {
                     if (!authData.user) throw new Error("Signup failed — no user returned.");
+                    createdNewAccount = true;
+                    newUserId = authData.user.id;
                     activeSessionToken = authData.session?.access_token || null;
                 }
             }
 
             if (activeSessionToken) {
-                await acceptMembershipWithToken(activeSessionToken);
+                await acceptMembershipWithToken(activeSessionToken, createdNewAccount);
+            } else if (createdNewAccount && newUserId && invite?.email) {
+                await fetch("/api/auth/welcome", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        userId: newUserId,
+                        email: invite.email,
+                        clubName: invite?.clubs?.name || "Your Club",
+                        recipientName: name.trim() || invite?.display_name || "Coach",
+                        role: invite?.role || "coach",
+                    }),
+                }).catch(() => {});
             }
 
             if (typeof window !== "undefined") {

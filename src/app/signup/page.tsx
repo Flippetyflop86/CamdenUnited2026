@@ -197,6 +197,7 @@ export default function SignupPage() {
                         body: JSON.stringify({
                             clubName: clubName.trim(),
                             provisionIfOrphaned: true,
+                            sendWelcome: true,
                         }),
                     });
                     if (syncRes.ok) {
@@ -224,6 +225,18 @@ export default function SignupPage() {
                 });
                 window.location.href = provisionedNew ? "/onboarding" : "/dashboard";
             } else {
+                if (data.user?.id) {
+                    await fetch("/api/auth/welcome", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                            userId: data.user.id,
+                            email: email.trim(),
+                            clubName: clubName.trim(),
+                            role: "manager",
+                        }),
+                    }).catch(() => {});
+                }
                 trackAnalyticsEvent("signup_completed", {
                     userId: data.user?.id,
                     onceKey: `signup_completed_${data.user?.id || "email_confirm"}`,

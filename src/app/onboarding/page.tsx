@@ -200,6 +200,23 @@ const MATCHDAY_OPTIONS = [
     { id: "Midweek", label: "Midweek", defaultKo: "19:45", sub: "Evening floodlit fixtures" },
 ];
 
+const KICKOFF_TIME_PRESETS_BY_DAY: Record<string, string[]> = {
+    Saturday: ["12:30", "13:00", "13:30", "14:00", "14:30", "15:00"],
+    Sunday: ["09:30", "10:00", "10:30", "11:00", "13:00", "14:00"],
+    Midweek: ["18:30", "19:00", "19:30", "19:45", "20:00"],
+};
+
+function computePreviewMeetTime(koTime: string, offsetMins: number): string {
+    if (!koTime || !koTime.includes(":")) return "";
+    const [h, m] = koTime.split(":").map((v) => parseInt(v, 10));
+    if (isNaN(h) || isNaN(m)) return "";
+    let total = h * 60 + m - Math.max(0, offsetMins || 0);
+    if (total < 0) total = ((total % 1440) + 1440) % 1440;
+    const nh = Math.floor(total / 60) % 24;
+    const nm = total % 60;
+    return `${String(nh).padStart(2, "0")}:${String(nm).padStart(2, "0")}`;
+}
+
 const WORKSPACE_STEPS: { step: OnboardingStepId; shortLabel: string; required: boolean }[] = [
     { step: 2, shortLabel: "Your Club", required: true },
     { step: 3, shortLabel: "Your Role", required: true },
@@ -921,6 +938,9 @@ function OnboardingFlowInner() {
     const [normalTrainingDays, setNormalTrainingDays] = useState<string[]>([]);
     const [normalTrainingTime, setNormalTrainingTime] = useState<string>("19:30");
     const [normalMatchday, setNormalMatchday] = useState<string>("Saturday");
+    const [normalKickOffTime, setNormalKickOffTime] = useState<string>("15:00");
+    const [hasCustomKickOffTime, setHasCustomKickOffTime] = useState<boolean>(false);
+    const [detectedLeagueKickOff, setDetectedLeagueKickOff] = useState<string | null>(null);
     const [normalSelectionDay, setNormalSelectionDay] = useState<string>("Thursday");
     const [hasCustomSelectionDay, setHasCustomSelectionDay] = useState<boolean>(false);
     const [autoCreateWeeklyTraining, setAutoCreateWeeklyTraining] = useState<boolean>(false);
@@ -1037,6 +1057,17 @@ function OnboardingFlowInner() {
         }
         if (settings.normalMatchday) {
             setNormalMatchday(settings.normalMatchday);
+        }
+        if (settings.defaultHomeKickOff && /^\d{2}:\d{2}$/.test(settings.defaultHomeKickOff.trim())) {
+            setNormalKickOffTime(settings.defaultHomeKickOff.trim());
+            if (settings.isOnboarded) {
+                setHasCustomKickOffTime(true);
+            }
+        } else if (settings.normalMatchday) {
+            const matchedDay = MATCHDAY_OPTIONS.find((m) => m.id === settings.normalMatchday);
+            if (matchedDay) {
+                setNormalKickOffTime(matchedDay.defaultKo);
+            }
         }
         if (settings.normalSelectionDay) {
             setNormalSelectionDay(settings.normalSelectionDay);
@@ -1524,6 +1555,53 @@ function OnboardingFlowInner() {
                 ...(Array.isArray(leagueData?.matches) ? leagueData.matches : []),
             ];
 
+            if (mergedIncomingFixtures.length > 0) {
+                // Auto-detect typical matchday & league kick-off time from synced fixtures
+                const dayCounts = { Saturday: 0, Sunday: 0, Midweek: 0 };
+                const koCounts = new Map<string, number>();
+                for (const m of mergedIncomingFixtures) {
+                    if (m?.date) {
+                        const d = new Date(`${String(m.date).slice(0, 10)}T12:00:00`);
+                        if (!isNaN(d.getTime())) {
+                            const dow = d.getDay();
+                            if (dow === 6) dayCounts.Saturday++;
+                            else if (dow === 0) dayCounts.Sunday++;
+                            else dayCounts.Midweek++;
+                        }
+                    }
+                    const cleanT = typeof m?.time === "string" ? m.time.trim().slice(0, 5) : "";
+                    if (/^\d{2}:\d{2}$/.test(cleanT)) {
+                        koCounts.set(cleanT, (koCounts.get(cleanT) || 0) + 1);
+                    }
+                }
+                const dominantDay =
+                    dayCounts.Sunday > dayCounts.Saturday && dayCounts.Sunday >= dayCounts.Midweek
+                        ? "Sunday"
+                        : dayCounts.Midweek > dayCounts.Saturday && dayCounts.Midweek > dayCounts.Sunday
+                          ? "Midweek"
+                          : "Saturday";
+                setNormalMatchday(dominantDay);
+                if (!hasCustomSelectionDay) {
+                    setNormalSelectionDay(
+                        dominantDay === "Sunday" ? "Friday" : dominantDay === "Midweek" ? "Monday" : "Thursday"
+                    );
+                }
+                let bestKo: string | null = null;
+                let bestCount = 0;
+                koCounts.forEach((cnt, t) => {
+                    if (cnt > bestCount) {
+                        bestCount = cnt;
+                        bestKo = t;
+                    }
+                });
+                if (bestKo && !hasCustomKickOffTime) {
+                    setNormalKickOffTime(bestKo);
+                    setDetectedLeagueKickOff(bestKo);
+                } else if (!hasCustomKickOffTime && dominantDay === "Sunday" && normalKickOffTime === "15:00") {
+                    setNormalKickOffTime("10:30");
+                }
+            }
+
             if (mergedIncomingFixtures.length > 0 && clubId) {
                 const { data: existingMatches } = await supabase
                     .from("matches")
@@ -1545,7 +1623,7 @@ function OnboardingFlowInner() {
                     .map((m: any) => ({
                         club_id: clubId,
                         date: m.date,
-                        time: m.time || "15:00",
+                        time: m.time || normalKickOffTime || "15:00",
                         opponent: m.opponent,
                         is_home: Boolean(m.is_home),
                         result: m.result || "Pending",
@@ -2233,7 +2311,10 @@ function OnboardingFlowInner() {
                 });
             } else {
                 const matchdayObj = MATCHDAY_OPTIONS.find((m) => m.id === normalMatchday);
-                const inferredKo = matchdayObj?.defaultKo || settings.defaultHomeKickOff || "15:00";
+                const selectedKo =
+                    normalKickOffTime && /^\d{2}:\d{2}$/.test(normalKickOffTime.trim())
+                        ? normalKickOffTime.trim()
+                        : matchdayObj?.defaultKo || settings.defaultHomeKickOff || "15:00";
                 const activeWeekdays = normalTrainingDays.filter((d) => d !== "Flexible");
                 const serializedTrainingDay = normalTrainingDays.includes("Flexible")
                     ? "Flexible"
@@ -2258,9 +2339,42 @@ function OnboardingFlowInner() {
                         pollAdditionalNotes: matchdayRulesNote.trim(),
                     },
                     defaultCompetition: competition.trim() || settings.defaultCompetition || "League",
-                    defaultHomeKickOff: inferredKo,
+                    defaultHomeKickOff: selectedKo,
                     ...(!isRerun ? { onboardingStep: nextStep } : {}),
                 });
+
+                // If fixtures were synced in Step 2 with the generic 15:00 fallback because the league table omitted KO times,
+                // align pending weekend fixtures to the club's chosen typical league kick-off time.
+                if (
+                    clubId &&
+                    !isRerun &&
+                    selectedKo !== "15:00" &&
+                    (!detectedLeagueKickOff || detectedLeagueKickOff === "15:00") &&
+                    normalMatchday !== "Midweek"
+                ) {
+                    try {
+                        const { data: pendingRows } = await supabase
+                            .from("matches")
+                            .select("id, date, time")
+                            .eq("club_id", clubId)
+                            .eq("result", "Pending");
+                        const idsToAlign = (pendingRows || [])
+                            .filter((r: any) => {
+                                if ((r.time || "").trim().slice(0, 5) !== "15:00") return false;
+                                const d = new Date(`${String(r.date).slice(0, 10)}T12:00:00`);
+                                if (isNaN(d.getTime())) return false;
+                                const dow = d.getDay();
+                                return dow === 0 || dow === 6;
+                            })
+                            .map((r: any) => r.id);
+                        if (idsToAlign.length > 0) {
+                            await supabase
+                                .from("matches")
+                                .update({ time: selectedKo })
+                                .in("id", idsToAlign);
+                        }
+                    } catch {}
+                }
 
                 trackAnalyticsEvent("weekly_schedule_completed", {
                     clubId,
@@ -2270,6 +2384,7 @@ function OnboardingFlowInner() {
                         normal_training_day: serializedTrainingDay || "unset",
                         training_days_count: activeWeekdays.length,
                         normal_matchday: normalMatchday || "unset",
+                        default_kickoff_time: selectedKo,
                         normal_selection_day: normalSelectionDay || "unset",
                         has_competition: Boolean(competition.trim()),
                         step_duration_seconds: duration,
@@ -4233,6 +4348,12 @@ function OnboardingFlowInner() {
 
                     const handlePickMatchday = (matchId: string) => {
                         setNormalMatchday(matchId);
+                        if (!hasCustomKickOffTime) {
+                            const matchedOpt = MATCHDAY_OPTIONS.find((m) => m.id === matchId);
+                            if (matchedOpt) {
+                                setNormalKickOffTime(matchedOpt.defaultKo);
+                            }
+                        }
                         if (!hasCustomSelectionDay) {
                             setNormalSelectionDay(
                                 matchId === "Sunday" ? "Friday" : matchId === "Midweek" ? "Monday" : "Thursday"
@@ -4427,6 +4548,81 @@ function OnboardingFlowInner() {
                                             );
                                         })}
                                     </div>
+                                </div>
+
+                                {/* Typical League Kick-Off Time */}
+                                <div className="space-y-2.5">
+                                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                                        <label
+                                            htmlFor="cf-typical-kickoff-time"
+                                            className="block text-xs font-bold text-zinc-800"
+                                        >
+                                            Typical kick-off time in your league
+                                        </label>
+                                        {detectedLeagueKickOff && detectedLeagueKickOff === normalKickOffTime ? (
+                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-700">
+                                                <Check className="h-3 w-3" /> Detected from synced fixtures
+                                            </span>
+                                        ) : (
+                                            <span className="text-[11px] text-zinc-500 font-medium">
+                                                Sets default kick-off &amp; meet times for {normalMatchday || "league"} games
+                                            </span>
+                                        )}
+                                    </div>
+
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        {(
+                                            KICKOFF_TIME_PRESETS_BY_DAY[normalMatchday] ||
+                                            KICKOFF_TIME_PRESETS_BY_DAY.Saturday
+                                        ).map((ko) => {
+                                            const active = normalKickOffTime === ko;
+                                            return (
+                                                <button
+                                                    key={`ko-${ko}`}
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setNormalKickOffTime(ko);
+                                                        setHasCustomKickOffTime(true);
+                                                    }}
+                                                    className={`h-10 px-3.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                                                        active
+                                                            ? "border-transparent shadow-2xs"
+                                                            : "bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100"
+                                                    }`}
+                                                    style={active ? accentFillStyle : undefined}
+                                                >
+                                                    {ko}
+                                                </button>
+                                            );
+                                        })}
+                                        <Input
+                                            id="cf-typical-kickoff-time"
+                                            type="time"
+                                            value={normalKickOffTime}
+                                            onChange={(e) => {
+                                                setNormalKickOffTime(e.target.value);
+                                                setHasCustomKickOffTime(true);
+                                            }}
+                                            className="h-10 w-32 rounded-xl bg-white border-zinc-300 text-zinc-900 text-xs font-semibold"
+                                        />
+                                    </div>
+
+                                    {normalKickOffTime && (
+                                        <p className="text-[11px] text-zinc-500 font-semibold">
+                                            Typical matchday timings:{" "}
+                                            <strong className="text-zinc-800">{normalKickOffTime} Kick-Off</strong>
+                                            {" • "}
+                                            Home meet{" "}
+                                            <strong className="text-zinc-800">
+                                                {computePreviewMeetTime(normalKickOffTime, homeMeetOffsetMinutes)}
+                                            </strong>
+                                            {" • "}
+                                            Away meet{" "}
+                                            <strong className="text-zinc-800">
+                                                {computePreviewMeetTime(normalKickOffTime, awayMeetOffsetMinutes)}
+                                            </strong>
+                                        </p>
+                                    )}
                                 </div>
 
                                 {/* Customisable Squad Selection & Availability Check Day */}
@@ -4995,7 +5191,11 @@ function OnboardingFlowInner() {
                                                     ? [
                                                           trainingSummaryStr,
                                                           normalSelectionDay ? `Selection: ${normalSelectionDay}` : null,
-                                                          normalMatchday ? `Matchday: ${normalMatchday}` : null,
+                                                          normalMatchday
+                                                              ? `Matchday: ${normalMatchday}${
+                                                                    normalKickOffTime ? ` (${normalKickOffTime} KO)` : ""
+                                                                }`
+                                                              : null,
                                                       ]
                                                           .filter(Boolean)
                                                           .join(" • ")

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getServerSupabase } from "@/lib/supabase";
-import { sendEmail } from "@/lib/email-service";
+import { sendEmail, sendWelcomeEmail } from "@/lib/email-service";
 
 // Send an automatic invitation email to an invited coach/staff member
 export async function POST(request: Request) {
@@ -87,7 +87,11 @@ export async function PUT(request: Request) {
         }
 
         const body = await request.json();
-        const { token, displayName } = body as { token?: string; displayName?: string };
+        const { token, displayName, isNewSignup } = body as {
+            token?: string;
+            displayName?: string;
+            isNewSignup?: boolean;
+        };
         if (!token) {
             return NextResponse.json({ error: "Missing invite token" }, { status: 400 });
         }
@@ -148,6 +152,27 @@ export async function PUT(request: Request) {
             .from("club_invitations")
             .update({ accepted_at: new Date().toISOString() })
             .eq("id", invite.id);
+
+        if (isNewSignup && user.email) {
+            try {
+                const { data: clubRow } = await supabase
+                    .from("clubs")
+                    .select("name")
+                    .eq("id", invite.club_id)
+                    .maybeSingle();
+
+                await sendWelcomeEmail({
+                    to: user.email,
+                    clubName: clubRow?.name || "Your Club",
+                    recipientName: finalName,
+                    role: invite.role || "coach",
+                    siteOrigin: request.headers.get("origin"),
+                    dedupeKey: `staff:${user.id}:${invite.club_id}`,
+                });
+            } catch (welcomeErr) {
+                console.warn("Non-blocking staff welcome email error:", welcomeErr);
+            }
+        }
 
         return NextResponse.json({ success: true, clubId: invite.club_id });
     } catch (err: any) {

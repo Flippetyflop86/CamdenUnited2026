@@ -90,6 +90,17 @@ function PlayerSignupForm() {
                 if (!linkRes.ok || !linkData?.success) {
                     throw new Error(linkData?.error || "Failed to link player profile.");
                 }
+            } else {
+                await fetch("/api/auth/welcome", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        userId,
+                        email,
+                        recipientName: firstName,
+                        role: "player",
+                    }),
+                }).catch(() => {});
             }
 
             setSuccess(true);

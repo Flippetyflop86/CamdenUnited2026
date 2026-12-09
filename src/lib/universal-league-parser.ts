@@ -1051,7 +1051,7 @@ function defaultKickoffForDateIso(dateIso: string): string {
 
 function classifyCompetitionLabel(compContext: string): string {
     if (
-        /\b(cup|trophy|vase|shield|plate|bowl|memorial|challenge|fa\s+cup|quarter[\s\-]*finals?|semi[\s\-]*finals?|round\s+\d+|first\s+round|second\s+round|third\s+round|fourth\s+round|preliminary)\b/i.test(
+        /\b(cup|trophy|vase|shield|plate|bowl|memorial|challenge|fa\s+cup|fav|fac|fat|fayc|pcc|msc|hsc|bsc|ssc|quarter[\s\-]*finals?|semi[\s\-]*finals?|round\s+\d+|first\s+round|second\s+round|third\s+round|fourth\s+round|preliminary)\b/i.test(
             compContext
         )
     ) {
@@ -1175,15 +1175,18 @@ export function extractUniversalClubFixtures(
         }
     };
 
-    // Convert raw HTML tags (like <B>, <U>, <TR>, <DIV>, <BR>) to clean lines while preserving multi-space <PRE> columns
+    // Convert raw HTML tags (like <TD>, <TH>, <TR>, <DIV>, <BR>) to clean pipe/line rows while preserving multi-space <PRE> columns
     const preCleaned = rawInput
         .replace(/<!--[\s\S]*?-->/g, '\n')
         .replace(/<(?:script|style|noscript|svg)\b[\s\S]*?<\/(?:script|style|noscript|svg)>/gi, '\n')
+        .replace(/<\/(?:td|th)>/gi, ' | ')
         .replace(/<\/?(?:tr|div|p|li|h[1-6]|pre|br|hr)\b[^>]*>/gi, '\n');
 
     const lines = preCleaned.split(/\r?\n/);
     let currentDateIso: string | null = null;
     let currentCompHeader = 'League';
+    const isMetaTimestampLine = (s: string) =>
+        /\b(updated|generated|printed|accessed|compiled|as\s+at|as\s+of|current\s+date|report\s+date)\b/i.test(s);
 
     for (const rawLine of lines) {
         const noHtmlLine = rawLine.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&');
@@ -1198,11 +1201,12 @@ export function extractUniversalClubFixtures(
                 .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
         );
         if (!plainLine) continue;
+        if (isMetaTimestampLine(plainLine) && !isUniversalClubMatch(plainLine, clubName)) continue;
 
         // Postponed / abandoned / void match rows — skip so P-P never pollutes fixtures
         if (/\b(postponed|abandoned|void|walkover)\b|\bP\s*[\-–]\s*P\b|\bA\s*[\-–]\s*A\b/i.test(plainLine)) {
             const dOnly = parseSeasonAwareDateKey(plainLine, seasonStartYear);
-            if (dOnly && plainLine.length < 44) currentDateIso = dOnly;
+            if (dOnly && plainLine.length < 44 && !isMetaTimestampLine(plainLine)) currentDateIso = dOnly;
             continue;
         }
 
@@ -1214,10 +1218,15 @@ export function extractUniversalClubFixtures(
                 ' '
             )
             .replace(/\(?\b\d{1,2}:\d{2}\b\)?/g, ' ')
+            .replace(/\|/g, ' ')
             .trim();
 
         // Standalone date header (e.g. "Tuesday 1st December" or "Saturday, 12 December 2026")
-        if (lineDate && (!plainNoDateOrTime || (!/\b(vs?)\b|\d+\s*[\-–]\s*\d+/i.test(plainNoDateOrTime) && plainLine.length < 48))) {
+        if (
+            lineDate &&
+            !isMetaTimestampLine(plainLine) &&
+            (!plainNoDateOrTime || (!/\b(vs?)\b|\d+\s*[\-–]\s*\d+/i.test(plainNoDateOrTime) && plainLine.length < 48))
+        ) {
             currentDateIso = lineDate;
             continue;
         }
@@ -1291,6 +1300,28 @@ export function extractUniversalClubFixtures(
                         cells[i - 1],
                         cells[i + 1],
                         { h: parseInt(cScore[1], 10), a: parseInt(cScore[2], 10) },
+                        `${currentCompHeader} ${cells.join(' ')}`
+                    );
+                    handledPipe = true;
+                    break;
+                }
+                // Two-cell score format (e.g. Mitoo HTML/Markdown: | HomeTeam | 5 | 0 | AwayTeam | Date |)
+                if (
+                    /^\d{1,2}$/.test(cells[i]) &&
+                    i >= 1 &&
+                    i + 2 < cells.length &&
+                    /^\d{1,2}$/.test(cells[i + 1]) &&
+                    !/^[+\-]?\d+$/.test(cells[i - 1]) &&
+                    !/^[+\-]?\d+$/.test(cells[i + 2]) &&
+                    !parseSeasonAwareDateKey(cells[i - 1], seasonStartYear) &&
+                    !parseSeasonAwareDateKey(cells[i + 2], seasonStartYear)
+                ) {
+                    recordMatch(
+                        effectiveDate,
+                        explicitTime,
+                        cells[i - 1],
+                        cells[i + 2],
+                        { h: parseInt(cells[i], 10), a: parseInt(cells[i + 1], 10) },
                         `${currentCompHeader} ${cells.join(' ')}`
                     );
                     handledPipe = true;
@@ -1376,11 +1407,17 @@ export function extractUniversalClubFixtures(
                 .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
         );
         if (!plain) continue;
+        if (isMetaTimestampLine(plain) && !isUniversalClubMatch(plain, clubName)) continue;
         if (/^(?:ft|full[\-\s]?time|ht|aet|result|match\s*centre|details|report)$/i.test(plain)) continue;
         if (/\b(postponed|abandoned|void)\b|\bP\s*[\-–]\s*P\b/i.test(plain)) continue;
 
         const d = parseSeasonAwareDateKey(plain, seasonStartYear);
-        if (d && plain.length < 48 && !/\d+\s*[\-–]\s*\d+/.test(plain.replace(/\b\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}\b/g, ''))) {
+        if (
+            d &&
+            !isMetaTimestampLine(plain) &&
+            plain.length < 48 &&
+            !/\d+\s*[\-–]\s*\d+/.test(plain.replace(/\b\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}\b/g, ''))
+        ) {
             rollingDate = d;
             continue;
         }

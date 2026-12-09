@@ -91,9 +91,11 @@ export function SearchCommand() {
 
         // 1. Static Pages
         const pages = [
-            { label: 'Dashboard', link: '/dashboard', subLabel: 'Ovreview & Stats', icon: LayoutDashboard },
+            { label: 'Dashboard', link: '/dashboard', subLabel: 'Overview & Stats', icon: LayoutDashboard },
             { label: 'Squad Management', link: '/squad', subLabel: 'Players & Availability', icon: Users },
             { label: 'Match Hub', link: '/matches', subLabel: 'Fixtures & Results', icon: Trophy },
+            { label: 'Opposition Scout', link: '/scout', subLabel: 'Paste League Link & Scouting Cards', icon: Search },
+            { label: 'Opposition Reports', link: '/opposition', subLabel: 'Tactical Dossiers & Notes', icon: ClipboardList },
             { label: 'Recruitment Hub', link: '/recruitment', subLabel: 'Scouting & Targets', icon: Search },
             { label: 'Club Sponsors', link: '/sponsors', subLabel: 'Partners & Deals', icon: ShieldCheck },
             { label: 'Documents', link: '/documents', subLabel: 'Club Library', icon: BookOpen },

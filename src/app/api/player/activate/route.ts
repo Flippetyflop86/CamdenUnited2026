@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getServerSupabase } from "@/lib/supabase";
+import { sendWelcomeEmail } from "@/lib/email-service";
 import crypto from "crypto";
 
 // Verify an invitation token for /signup/player without exposing full player table via client RLS
@@ -54,7 +55,7 @@ export async function PUT(request: Request) {
 
         const { data: player, error: fetchError } = await supabase
             .from("players")
-            .select("id, club_id, email, activation_expires_at")
+            .select("id, club_id, first_name, email, activation_expires_at")
             .eq("activation_token", token)
             .maybeSingle();
 
@@ -101,6 +102,28 @@ export async function PUT(request: Request) {
                 .eq("id", player.id);
 
             if (playerUpdateErr) throw playerUpdateErr;
+
+            const recipientEmail = (email || player.email || "").trim().toLowerCase();
+            if (recipientEmail) {
+                try {
+                    const { data: clubRow } = await supabase
+                        .from("clubs")
+                        .select("name")
+                        .eq("id", player.club_id)
+                        .maybeSingle();
+
+                    await sendWelcomeEmail({
+                        to: recipientEmail,
+                        clubName: clubRow?.name || null,
+                        recipientName: player.first_name || "Player",
+                        role: "player",
+                        siteOrigin: request.headers.get("origin"),
+                        dedupeKey: `player:${userId}`,
+                    });
+                } catch (welcomeErr) {
+                    console.warn("Non-blocking player welcome email error:", welcomeErr);
+                }
+            }
         }
 
         return NextResponse.json({ success: true });

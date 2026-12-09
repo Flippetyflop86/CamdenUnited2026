@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
     Sparkles,
@@ -10,100 +10,767 @@ import {
     Zap,
     Trophy,
     Loader2,
+    RefreshCw,
+    Check,
+    Plus,
+    TrendingUp,
+    ChevronDown,
+    Trash2,
 } from "lucide-react";
 import { VisualScoutingCard } from "@/components/scouting/visual-scouting-card";
-import type { ScoutOppositionReportData } from "@/app/api/public/scout-opposition/route";
+import { normalizeClubBadgeKey } from "@/components/scouting/club-badge";
+import { useAuth } from "@/context/auth-context";
+import { useClub } from "@/context/club-context";
+import { supabase } from "@/lib/supabase";
+import type {
+    ScoutDivisionTeamItem,
+    ScoutOppositionReportData,
+} from "@/app/api/public/scout-opposition/route";
 
-interface CandidateDivisionTeam {
-    position: number;
-    teamName: string;
-    played: number;
-    points: number;
-    goalDifference: number;
-    teamUrl: string | null;
+interface SavedLeagueEntry {
+    id: string;
+    leagueName: string;
+    sourceUrl: string;
+    updatedAt: string;
+    teams: ScoutDivisionTeamItem[];
 }
 
-export default function PublicOppositionScoutPage() {
+function makeLeagueId(sourceUrl: string, leagueName: string): string {
+    const cleanUrl = String(sourceUrl || "")
+        .trim()
+        .toLowerCase()
+        .replace(/^https?:\/\/(www\.)?/, "")
+        .replace(/\/+$/, "");
+    const cleanName = normalizeClubBadgeKey(leagueName);
+    return `${cleanName || "league"}__${cleanUrl.slice(0, 120)}`;
+}
+
+function isSameClubName(a: string, b: string): boolean {
+    const ka = normalizeClubBadgeKey(a);
+    const kb = normalizeClubBadgeKey(b);
+    if (!ka || !kb) return false;
+    return ka === kb;
+}
+
+function normalizeSavedTeamList(rawTeams: any[]): ScoutDivisionTeamItem[] {
+    return (rawTeams || []).map((t: any, idx: number) => ({
+        position: t.position || idx + 1,
+        teamName: t.teamName,
+        played: t.played || 0,
+        won: t.won ?? 0,
+        drawn: t.drawn ?? 0,
+        lost: t.lost ?? 0,
+        goalsFor: t.goalsFor ?? 0,
+        goalsAgainst: t.goalsAgainst ?? 0,
+        goalDifference: t.goalDifference || 0,
+        points: t.points || 0,
+        ppg:
+            typeof t.ppg === "number"
+                ? t.ppg
+                : t.played > 0
+                  ? Math.round((t.points / t.played) * 100) / 100
+                  : 0,
+        ppgRank: t.ppgRank ?? null,
+        teamUrl: t.teamUrl || null,
+        badgeUrl: t.badgeUrl || null,
+    }));
+}
+
+export default function OppositionScoutPage() {
+    const { user, clubId } = useAuth();
+    const { settings, isLoaded: clubLoaded, updateSettings } = useClub();
+
     const [urlInput, setUrlInput] = useState("");
-    const [teamHint, setTeamHint] = useState("");
+    const [showUrlBar, setShowUrlBar] = useState(true);
+    const [leagueMenuOpen, setLeagueMenuOpen] = useState(false);
+    const [sortBy, setSortBy] = useState<"table" | "ppg">("table");
     const [isLoading, setIsLoading] = useState(false);
-    const [loadingStepText, setLoadingStepText] = useState("Connecting to FA Full-Time...");
+    const [activeLoadingTeam, setActiveLoadingTeam] = useState<string | null>(null);
+    const [loadingStepText, setLoadingStepText] = useState("Connecting to league...");
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
     const [report, setReport] = useState<ScoutOppositionReportData | null>(null);
-    const [divisionPicker, setDivisionPicker] = useState<{
-        leagueName: string;
-        sourceUrl: string;
-        teams: CandidateDivisionTeam[];
-    } | null>(null);
+    const [savedLeagues, setSavedLeagues] = useState<SavedLeagueEntry[]>([]);
+    const [activeLeagueId, setActiveLeagueId] = useState<string | null>(null);
+    const [badgeMap, setBadgeMap] = useState<Record<string, string>>({});
+    const [isSavingToReports, setIsSavingToReports] = useState(false);
+    const [savedToReportsSuccess, setSavedToReportsSuccess] = useState(false);
 
-    const runScout = async (targetUrl: string, targetTeamName = "") => {
-        const cleanUrl = targetUrl.trim();
-        if (!cleanUrl) {
-            setErrorMsg("Paste an FA Full-Time team or division table link first.");
-            return;
+    const cardAnchorRef = useRef<HTMLDivElement | null>(null);
+    const dropdownRef = useRef<HTMLDivElement | null>(null);
+    const autoSyncedRef = useRef(false);
+    const hydratedCrestsSetRef = useRef<Set<string>>(new Set());
+
+    const storageScope = clubId || "public";
+    const leaguesStorageKey = `clubflow_scout_leagues_v2_${storageScope}`;
+    const activeLeagueStorageKey = `clubflow_scout_active_league_v2_${storageScope}`;
+    const legacyDivisionStorageKey = `clubflow_scout_division_v1_${storageScope}`;
+    const badgesStorageKey = `clubflow_club_badges_v2_${storageScope}`;
+
+    const activeDivision = useMemo(() => {
+        if (savedLeagues.length === 0) return null;
+        return savedLeagues.find((l) => l.id === activeLeagueId) || savedLeagues[0];
+    }, [activeLeagueId, savedLeagues]);
+
+    // Close league dropdown on outside click
+    useEffect(() => {
+        const handleOutside = (e: MouseEvent) => {
+            if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+                setLeagueMenuOpen(false);
+            }
+        };
+        if (leagueMenuOpen) {
+            document.addEventListener("mousedown", handleOutside);
         }
-        setErrorMsg(null);
-        setIsLoading(true);
-        setLoadingStepText("Reading FA Full-Time standings & results...");
+        return () => document.removeEventListener("mousedown", handleOutside);
+    }, [leagueMenuOpen]);
 
-        const t1 = setTimeout(
-            () => setLoadingStepText("Scanning home/away splits & goal threats..."),
-            950
-        );
-        const t2 = setTimeout(
-            () => setLoadingStepText("Building matchday gameplan & dossier card..."),
-            1900
-        );
+    const persistLeaguesList = useCallback(
+        (nextList: SavedLeagueEntry[], nextActiveId: string | null) => {
+            setSavedLeagues(nextList);
+            setActiveLeagueId(nextActiveId);
+            if (nextList.length > 0) {
+                setShowUrlBar(false);
+            } else {
+                setShowUrlBar(true);
+            }
 
-        try {
-            const res = await fetch("/api/public/scout-opposition", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    url: cleanUrl,
-                    targetTeamName: targetTeamName.trim() || undefined,
-                }),
-            });
-            const data = await res.json();
-            if (!res.ok || !data?.success) {
-                setErrorMsg(
-                    data?.error || "Could not scout that link. Check the URL and try again."
+            const activeObj =
+                nextList.find((l) => l.id === nextActiveId) || nextList[0] || null;
+
+            if (typeof window !== "undefined") {
+                try {
+                    localStorage.setItem(leaguesStorageKey, JSON.stringify(nextList));
+                    if (nextActiveId) {
+                        localStorage.setItem(activeLeagueStorageKey, nextActiveId);
+                    } else {
+                        localStorage.removeItem(activeLeagueStorageKey);
+                    }
+                    if (activeObj) {
+                        localStorage.setItem(legacyDivisionStorageKey, JSON.stringify(activeObj));
+                    } else {
+                        localStorage.removeItem(legacyDivisionStorageKey);
+                    }
+                } catch {}
+            }
+
+            if (user && clubId) {
+                updateSettings({
+                    savedScoutLeagues: nextList,
+                    activeScoutLeagueId: nextActiveId,
+                    savedScoutDivision: activeObj
+                        ? {
+                              leagueName: activeObj.leagueName,
+                              sourceUrl: activeObj.sourceUrl,
+                              updatedAt: activeObj.updatedAt,
+                              teams: activeObj.teams,
+                          }
+                        : null,
+                }).catch(() => {});
+            }
+        },
+        [
+            activeLeagueStorageKey,
+            clubId,
+            leaguesStorageKey,
+            legacyDivisionStorageKey,
+            updateSettings,
+            user,
+        ]
+    );
+
+    const upsertSavedLeague = useCallback(
+        (entry: Omit<SavedLeagueEntry, "id">) => {
+            const newId = makeLeagueId(entry.sourceUrl, entry.leagueName);
+            const normName = normalizeClubBadgeKey(entry.leagueName);
+
+            setSavedLeagues((prev) => {
+                const existingIdx = prev.findIndex(
+                    (l) =>
+                        l.id === newId ||
+                        l.sourceUrl.trim().toLowerCase() ===
+                            entry.sourceUrl.trim().toLowerCase() ||
+                        (normName && normalizeClubBadgeKey(l.leagueName) === normName)
                 );
+
+                const fullEntry: SavedLeagueEntry = {
+                    ...entry,
+                    id: existingIdx >= 0 ? prev[existingIdx].id : newId,
+                };
+
+                let nextList: SavedLeagueEntry[];
+                if (existingIdx >= 0) {
+                    nextList = [
+                        fullEntry,
+                        ...prev.filter((_, idx) => idx !== existingIdx),
+                    ].slice(0, 12);
+                } else {
+                    nextList = [fullEntry, ...prev].slice(0, 12);
+                }
+
+                // Persist to localStorage & ClubSettings
+                if (typeof window !== "undefined") {
+                    try {
+                        localStorage.setItem(leaguesStorageKey, JSON.stringify(nextList));
+                        localStorage.setItem(activeLeagueStorageKey, fullEntry.id);
+                        localStorage.setItem(legacyDivisionStorageKey, JSON.stringify(fullEntry));
+                    } catch {}
+                }
+                if (user && clubId) {
+                    updateSettings({
+                        savedScoutLeagues: nextList,
+                        activeScoutLeagueId: fullEntry.id,
+                        savedScoutDivision: {
+                            leagueName: fullEntry.leagueName,
+                            sourceUrl: fullEntry.sourceUrl,
+                            updatedAt: fullEntry.updatedAt,
+                            teams: fullEntry.teams,
+                        },
+                    }).catch(() => {});
+                }
+
+                setActiveLeagueId(fullEntry.id);
+                setShowUrlBar(false);
+                return nextList;
+            });
+        },
+        [
+            activeLeagueStorageKey,
+            clubId,
+            leaguesStorageKey,
+            legacyDivisionStorageKey,
+            updateSettings,
+            user,
+        ]
+    );
+
+    const handleSelectSavedLeague = (league: SavedLeagueEntry) => {
+        setLeagueMenuOpen(false);
+        setReport(null);
+        setErrorMsg(null);
+        persistLeaguesList(savedLeagues, league.id);
+    };
+
+    const handleDeleteSavedLeague = (leagueId: string, e: React.MouseEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const remaining = savedLeagues.filter((l) => l.id !== leagueId);
+        const nextActive =
+            activeDivision?.id === leagueId
+                ? remaining[0]?.id || null
+                : activeDivision?.id || remaining[0]?.id || null;
+
+        if (activeDivision?.id === leagueId) {
+            setReport(null);
+        }
+        if (remaining.length === 0) {
+            setLeagueMenuOpen(false);
+            setUrlInput("");
+        }
+        persistLeaguesList(remaining, nextActive);
+    };
+
+    const handleUploadClubBadge = useCallback(
+        (teamName: string, dataUrl: string) => {
+            const key = normalizeClubBadgeKey(teamName);
+            if (!key) return;
+            setBadgeMap((prev) => {
+                const next = { ...prev, [key]: dataUrl };
+                if (typeof window !== "undefined") {
+                    try {
+                        localStorage.setItem(badgesStorageKey, JSON.stringify(next));
+                    } catch {}
+                }
+                if (user && clubId) {
+                    updateSettings({
+                        clubBadges: {
+                            ...(settings.clubBadges || {}),
+                            [key]: dataUrl,
+                        },
+                    }).catch(() => {});
+                }
+                return next;
+            });
+        },
+        [badgesStorageKey, clubId, settings.clubBadges, updateSettings, user]
+    );
+
+    // 1. Hydrate saved leagues list & custom badges from ClubSettings + localStorage
+    useEffect(() => {
+        if (typeof window === "undefined") return;
+
+        // Badges
+        let initialBadges: Record<string, string> = {};
+        try {
+            const rawLocalBadges = localStorage.getItem(badgesStorageKey);
+            if (rawLocalBadges) {
+                const parsed = JSON.parse(rawLocalBadges);
+                if (parsed && typeof parsed === "object") {
+                    initialBadges = { ...parsed };
+                }
+            }
+        } catch {}
+        if (settings.clubBadges && typeof settings.clubBadges === "object") {
+            initialBadges = { ...initialBadges, ...settings.clubBadges };
+        }
+        if (settings.name && settings.logo) {
+            const ownKey = normalizeClubBadgeKey(settings.name);
+            if (ownKey && !initialBadges[ownKey]) {
+                initialBadges[ownKey] = settings.logo;
+            }
+        }
+        setBadgeMap((prev) => ({ ...prev, ...initialBadges }));
+
+        // Saved Leagues List (settings.savedScoutLeagues -> localStorage v2 -> migrate legacy v1)
+        let loadedList: SavedLeagueEntry[] = [];
+        if (
+            Array.isArray(settings.savedScoutLeagues) &&
+            settings.savedScoutLeagues.length > 0
+        ) {
+            loadedList = settings.savedScoutLeagues
+                .filter((l) => l && Array.isArray(l.teams) && l.teams.length > 0)
+                .map((l) => ({
+                    id: l.id || makeLeagueId(l.sourceUrl, l.leagueName),
+                    leagueName: l.leagueName,
+                    sourceUrl: l.sourceUrl,
+                    updatedAt: l.updatedAt || new Date().toISOString(),
+                    teams: normalizeSavedTeamList(l.teams),
+                }));
+        }
+
+        if (loadedList.length === 0) {
+            try {
+                const rawV2 = localStorage.getItem(leaguesStorageKey);
+                if (rawV2) {
+                    const parsed = JSON.parse(rawV2);
+                    if (Array.isArray(parsed) && parsed.length > 0) {
+                        loadedList = parsed
+                            .filter((l: any) => l && Array.isArray(l.teams) && l.teams.length > 0)
+                            .map((l: any) => ({
+                                id: l.id || makeLeagueId(l.sourceUrl, l.leagueName),
+                                leagueName: l.leagueName,
+                                sourceUrl: l.sourceUrl,
+                                updatedAt: l.updatedAt || new Date().toISOString(),
+                                teams: normalizeSavedTeamList(l.teams),
+                            }));
+                    }
+                }
+            } catch {}
+        }
+
+        // Migrate single savedScoutDivision if v2 list was empty
+        if (loadedList.length === 0) {
+            const legacySource =
+                settings.savedScoutDivision &&
+                Array.isArray(settings.savedScoutDivision.teams) &&
+                settings.savedScoutDivision.teams.length > 0
+                    ? settings.savedScoutDivision
+                    : (() => {
+                          try {
+                              const rawLegacy = localStorage.getItem(legacyDivisionStorageKey);
+                              if (!rawLegacy) return null;
+                              const p = JSON.parse(rawLegacy);
+                              return p && Array.isArray(p.teams) && p.teams.length > 0 ? p : null;
+                          } catch {
+                              return null;
+                          }
+                      })();
+
+            if (legacySource) {
+                loadedList = [
+                    {
+                        id: makeLeagueId(legacySource.sourceUrl, legacySource.leagueName),
+                        leagueName: legacySource.leagueName,
+                        sourceUrl: legacySource.sourceUrl,
+                        updatedAt: legacySource.updatedAt || new Date().toISOString(),
+                        teams: normalizeSavedTeamList(legacySource.teams),
+                    },
+                ];
+            }
+        }
+
+        if (loadedList.length > 0) {
+            let storedActiveId = settings.activeScoutLeagueId || null;
+            if (!storedActiveId) {
+                try {
+                    storedActiveId = localStorage.getItem(activeLeagueStorageKey);
+                } catch {}
+            }
+            const validActive =
+                loadedList.find((l) => l.id === storedActiveId)?.id || loadedList[0].id;
+
+            setSavedLeagues((prev) => (prev.length > 0 ? prev : loadedList));
+            setActiveLeagueId((prev) => prev || validActive);
+            setShowUrlBar(false);
+        }
+    }, [
+        activeLeagueStorageKey,
+        badgesStorageKey,
+        leaguesStorageKey,
+        legacyDivisionStorageKey,
+        settings.activeScoutLeagueId,
+        settings.clubBadges,
+        settings.logo,
+        settings.name,
+        settings.savedScoutDivision,
+        settings.savedScoutLeagues,
+    ]);
+
+    // 2. Background crest fetch intentionally disabled (badges omitted for clean IP & club privacy)
+
+    const runScout = useCallback(
+        async (targetUrl: string, targetTeamName = "") => {
+            const rawTrimmed = targetUrl.trim();
+            if (!rawTrimmed) {
+                setErrorMsg("Paste your FA Full-Time or Football Mitoo league link first.");
                 return;
             }
+            const cleanUrl = /^https?:\/\//i.test(rawTrimmed)
+                ? rawTrimmed
+                : `https://${rawTrimmed}`;
 
-            if (data.mode === "pick_team" && Array.isArray(data.teams)) {
-                setReport(null);
-                setDivisionPicker({
-                    leagueName: data.leagueName || "Select Opposition Team",
-                    sourceUrl: data.sourceUrl || cleanUrl,
-                    teams: data.teams,
-                });
-                return;
+            setErrorMsg(null);
+            setSavedToReportsSuccess(false);
+            setIsLoading(true);
+            setActiveLoadingTeam(targetTeamName || null);
+            setLoadingStepText(
+                targetTeamName
+                    ? `Pulling live updated stats for ${targetTeamName}...`
+                    : "Loading division clubs & league standings..."
+            );
+
+            const t1 = setTimeout(
+                () =>
+                    setLoadingStepText(
+                        targetTeamName
+                            ? `Scanning ${targetTeamName} home/away splits, streaks & goalscorers...`
+                            : "Reading full division table & PPG rankings..."
+                    ),
+                900
+            );
+            const t2 = setTimeout(
+                () => setLoadingStepText("Building opposition scouting card..."),
+                1850
+            );
+
+            try {
+                let res: Response | null = null;
+                let data: any = null;
+                for (let attempt = 0; attempt < 2; attempt++) {
+                    try {
+                        res = await fetch("/api/public/scout-opposition", {
+                            method: "POST",
+                            cache: "no-store",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({
+                                url: cleanUrl,
+                                targetTeamName: targetTeamName.trim() || undefined,
+                            }),
+                        });
+                        data = await res.json();
+                        if (res.ok && data?.success) break;
+                        if (res.status < 500 && res.status !== 429) break;
+                    } catch {
+                        if (attempt === 1) throw new Error("Network error");
+                    }
+                    if (attempt === 0) {
+                        setLoadingStepText("Retrying live league connection...");
+                        await new Promise((r) => setTimeout(r, 500));
+                    }
+                }
+
+                if (!res || !res.ok || !data?.success) {
+                    setErrorMsg(
+                        data?.error ||
+                            "Could not read that league link. Check the URL and try again."
+                    );
+                    return;
+                }
+
+                if (data.mode === "pick_team" && Array.isArray(data.teams)) {
+                    setReport(null);
+                    setUrlInput("");
+                    upsertSavedLeague({
+                        leagueName: data.leagueName || "League Division",
+                        sourceUrl: data.sourceUrl || cleanUrl,
+                        updatedAt: new Date().toISOString(),
+                        teams: data.teams,
+                    });
+
+                    const inlineBadges: Record<string, string> = {};
+                    for (const t of data.teams as ScoutDivisionTeamItem[]) {
+                        if (t.badgeUrl) {
+                            inlineBadges[normalizeClubBadgeKey(t.teamName)] = t.badgeUrl;
+                        }
+                    }
+                    if (Object.keys(inlineBadges).length > 0) {
+                        setBadgeMap((prev) => ({ ...inlineBadges, ...prev }));
+                    }
+                    return;
+                }
+
+                if (data.report) {
+                    const freshReport: ScoutOppositionReportData = data.report;
+                    setReport(freshReport);
+
+                    if (freshReport.badgeUrl) {
+                        const rKey = normalizeClubBadgeKey(freshReport.teamName);
+                        setBadgeMap((prev) =>
+                            prev[rKey] ? prev : { ...prev, [rKey]: freshReport.badgeUrl! }
+                        );
+                    }
+
+                    if (
+                        data.division &&
+                        Array.isArray(data.division.teams) &&
+                        data.division.teams.length > 1
+                    ) {
+                        upsertSavedLeague({
+                            leagueName: data.division.leagueName || freshReport.leagueName,
+                            sourceUrl: data.division.sourceUrl || cleanUrl,
+                            updatedAt: new Date().toISOString(),
+                            teams: data.division.teams,
+                        });
+                    } else if (activeDivision) {
+                        const updatedTeams = activeDivision.teams.map((item) =>
+                            isSameClubName(item.teamName, freshReport.teamName)
+                                ? {
+                                      ...item,
+                                      position: freshReport.position ?? item.position,
+                                      played: freshReport.played,
+                                      won: freshReport.won,
+                                      drawn: freshReport.drawn,
+                                      lost: freshReport.lost,
+                                      goalsFor: freshReport.goalsFor,
+                                      goalsAgainst: freshReport.goalsAgainst,
+                                      goalDifference: freshReport.goalDifference,
+                                      points: freshReport.points,
+                                      ppg: freshReport.ppg,
+                                      ppgRank: freshReport.ppgRank ?? item.ppgRank,
+                                  }
+                                : item
+                        );
+                        upsertSavedLeague({
+                            leagueName:
+                                freshReport.leagueName &&
+                                freshReport.leagueName.length > activeDivision.leagueName.length
+                                    ? freshReport.leagueName
+                                    : activeDivision.leagueName,
+                            sourceUrl: activeDivision.sourceUrl,
+                            updatedAt: new Date().toISOString(),
+                            teams: updatedTeams,
+                        });
+                    }
+
+                    setTimeout(() => {
+                        cardAnchorRef.current?.scrollIntoView({
+                            behavior: "smooth",
+                            block: "start",
+                        });
+                    }, 80);
+                }
+            } catch {
+                setErrorMsg("Network error while contacting ClubFlow Opposition Scout.");
+            } finally {
+                clearTimeout(t1);
+                clearTimeout(t2);
+                setIsLoading(false);
+                setActiveLoadingTeam(null);
+            }
+        },
+        [activeDivision, upsertSavedLeague]
+    );
+
+    // 3. Auto-populate division on first visit if logged-in club already connected settings.leagueUrl during onboarding
+    useEffect(() => {
+        if (!clubLoaded || autoSyncedRef.current) return;
+        if (savedLeagues.length > 0) return;
+        if (user && settings.leagueUrl) {
+            autoSyncedRef.current = true;
+            setUrlInput(settings.leagueUrl);
+            runScout(settings.leagueUrl);
+        }
+    }, [clubLoaded, runScout, savedLeagues.length, settings.leagueUrl, user]);
+
+    // Compute PPG ranks client-side too if an older cached division lacked ppgRank
+    const displayTeams = useMemo(() => {
+        if (!activeDivision) return [];
+        const base = activeDivision.teams.map((t) => {
+            const ppg =
+                typeof t.ppg === "number"
+                    ? t.ppg
+                    : t.played > 0
+                      ? Math.round((t.points / t.played) * 100) / 100
+                      : 0;
+            return { ...t, ppg };
+        });
+
+        const activeByPpg = [...base]
+            .filter((t) => t.played > 0)
+            .sort((a, b) => {
+                if (Math.abs(b.ppg - a.ppg) > 1e-6) return b.ppg - a.ppg;
+                const aGdPg = a.goalDifference / Math.max(1, a.played);
+                const bGdPg = b.goalDifference / Math.max(1, b.played);
+                if (Math.abs(bGdPg - aGdPg) > 1e-6) return bGdPg - aGdPg;
+                return b.points - a.points || b.goalDifference - a.goalDifference;
+            });
+
+        const ppgRankByTeam = new Map<string, number>();
+        activeByPpg.forEach((t, i) => {
+            ppgRankByTeam.set(normalizeClubBadgeKey(t.teamName), i + 1);
+        });
+
+        const enriched = base.map((t) => ({
+            ...t,
+            ppgRank:
+                t.ppgRank ??
+                (t.played > 0 ? ppgRankByTeam.get(normalizeClubBadgeKey(t.teamName)) ?? null : null),
+        }));
+
+        if (sortBy === "ppg") {
+            return [...enriched].sort((a, b) => {
+                const ra = a.ppgRank ?? 999;
+                const rb = b.ppgRank ?? 999;
+                return ra - rb || a.position - b.position;
+            });
+        }
+        return [...enriched].sort((a, b) => a.position - b.position);
+    }, [activeDivision, sortBy]);
+
+    const handleSaveToOppositionReports = async (scouted: ScoutOppositionReportData) => {
+        if (!user) return;
+        setIsSavingToReports(true);
+        try {
+            const { data: existingRows } = await supabase
+                .from("opposition_teams")
+                .select("*")
+                .order("updated_at", { ascending: false });
+
+            const existing = (existingRows || []).find((r: any) =>
+                isSameClubName(r.name || "", scouted.teamName)
+            );
+            const prevNotes =
+                existing && existing.notes && typeof existing.notes === "object"
+                    ? existing.notes
+                    : {};
+
+            const newDangerList = scouted.dangerPlayers.map((dp, idx) => ({
+                id: `ai-dm-${Date.now()}-${idx}`,
+                number: "",
+                name: dp.name,
+                position: "",
+                foot: "Right",
+                strengths:
+                    dp.goals > 0
+                        ? `${dp.goals} ${dp.goals === 1 ? "goal" : "goals"}${dp.appearances ? ` in ${dp.appearances} apps` : ""} (${dp.goalsPerGame.toFixed(2)}/game)`
+                        : `${dp.appearances} apps`,
+                weaknesses:
+                    dp.yellowCards > 0 || dp.redCards > 0
+                        ? `${dp.yellowCards} yellow${dp.yellowCards === 1 ? "" : "s"}${dp.redCards > 0 ? `, ${dp.redCards} red` : ""}`
+                        : "",
+                notes: dp.tacticalNote,
+            }));
+
+            const extraStrengths: string[] = [];
+            if (scouted.ppgRank && scouted.ppgRank <= 5) {
+                extraStrengths.push(
+                    `• #${scouted.ppgRank} in division on Points Per Game (${scouted.ppg.toFixed(2)} PPG).`
+                );
+            }
+            if (scouted.attackRank && scouted.attackRank <= 5) {
+                extraStrengths.push(
+                    `• #${scouted.attackRank} attack in division (${scouted.goalsFor} goals scored).`
+                );
+            }
+            if (scouted.defenceRank && scouted.defenceRank <= 5) {
+                extraStrengths.push(
+                    `• #${scouted.defenceRank} defence in division (${scouted.goalsAgainst} goals conceded).`
+                );
+            }
+            if (
+                scouted.played >= 3 &&
+                scouted.squadIntel &&
+                scouted.squadIntel.everPresents.length > 0
+            ) {
+                extraStrengths.push(
+                    `• Ever-present spine: ${scouted.squadIntel.everPresents
+                        .map((ep) => `${ep.name} (${ep.appearances} apps)`)
+                        .join(", ")}.`
+                );
             }
 
-            if (data.report) {
-                setDivisionPicker(null);
-                setReport(data.report);
+            const mergedStrengths = [
+                ...scouted.strengths.map((s) => `• ${s}`),
+                ...extraStrengths,
+                ...(prevNotes.strengths ? [String(prevNotes.strengths)] : []),
+            ]
+                .filter(Boolean)
+                .join("\n");
+
+            const mergedWeaknesses = [
+                ...scouted.weaknesses.map((w) => `• ${w}`),
+                ...(prevNotes.weaknesses ? [String(prevNotes.weaknesses)] : []),
+            ]
+                .filter(Boolean)
+                .join("\n");
+
+            const prevDangerList = Array.isArray(prevNotes.dangerMenList)
+                ? prevNotes.dangerMenList
+                : [];
+            const combinedDangerList = [
+                ...newDangerList,
+                ...prevDangerList.filter(
+                    (old: any) =>
+                        !newDangerList.some(
+                            (n) => n.name.toLowerCase() === String(old?.name || "").toLowerCase()
+                        )
+                ),
+            ];
+
+            const payload = {
+                name: existing ? existing.name : scouted.teamName,
+                formation: existing?.formation || "4-2-3-1",
+                lineup: existing?.lineup || [],
+                notes: {
+                    ...prevNotes,
+                    competition: prevNotes.competition || scouted.leagueName,
+                    strengths: mergedStrengths,
+                    weaknesses: mergedWeaknesses,
+                    dangerMenList: combinedDangerList,
+                },
+                updated_at: new Date().toISOString(),
+            };
+
+            if (existing?.id) {
+                const { error } = await supabase
+                    .from("opposition_teams")
+                    .update(payload)
+                    .eq("id", existing.id);
+                if (error) throw error;
+            } else {
+                const { error } = await supabase.from("opposition_teams").insert([payload]);
+                if (error) throw error;
             }
-        } catch {
-            setErrorMsg("Network error while contacting ClubFlow AI Scout.");
+
+            setSavedToReportsSuccess(true);
+        } catch (err: any) {
+            alert("Could not save to Opposition Reports: " + (err?.message || "Unknown error"));
         } finally {
-            clearTimeout(t1);
-            clearTimeout(t2);
-            setIsLoading(false);
+            setIsSavingToReports(false);
         }
     };
 
     const handleLoadInstantDemo = () => {
         setErrorMsg(null);
-        setDivisionPicker(null);
+        setSavedToReportsSuccess(false);
         setReport({
             teamName: "Burnham FC",
             leagueName: "Combined Counties Football League — Premier Division North",
             sourceUrl: "https://fulltime.thefa.com",
             position: 4,
             totalTeams: 20,
+            ppgRank: 4,
+            attackRank: 3,
+            defenceRank: 5,
             played: 20,
             won: 11,
             drawn: 4,
@@ -121,8 +788,8 @@ export default function PublicOppositionScoutPage() {
             failedToScorePct: 15,
             bttsPct: 70,
             over25Pct: 65,
-            last5: ["W", "W", "W", "D", "L"],
-            streakLabel: "3W from Last 5",
+            last5: ["W", "W", "W", "D", "W"],
+            streakLabel: "7 Games Unbeaten",
             homeRecord: {
                 played: 10,
                 won: 7,
@@ -147,15 +814,67 @@ export default function PublicOppositionScoutPage() {
                 concededPerGame: 1.6,
                 cleanSheets: 1,
             },
+            vsTopHalf: {
+                played: 9,
+                won: 3,
+                drawn: 2,
+                lost: 4,
+                goalsFor: 15,
+                goalsAgainst: 16,
+                ppg: 1.22,
+                goalsPerGame: 1.67,
+                concededPerGame: 1.78,
+                cleanSheets: 1,
+            },
+            vsBottomHalf: {
+                played: 11,
+                won: 8,
+                drawn: 2,
+                lost: 1,
+                goalsFor: 31,
+                goalsAgainst: 9,
+                ppg: 2.36,
+                goalsPerGame: 2.82,
+                concededPerGame: 0.82,
+                cleanSheets: 4,
+            },
+            restAlert: {
+                daysSinceLastMatch: 3,
+                wasMidweek: true,
+                lastOpponent: "Reading City",
+                lastDate: "2026-12-06",
+                isShortTurnaround: true,
+                label: "Midweek game 3 days ago vs Reading City",
+            },
+            squadIntel: {
+                totalPlayersUsed: 26,
+                rotationLabel: "Standard squad size",
+                everPresents: [
+                    { name: "Callum Reid", appearances: 19 },
+                    { name: "Sam Clarke", appearances: 19 },
+                    { name: "Leo Mitchell", appearances: 18 },
+                ],
+                totalYellows: 38,
+                totalReds: 2,
+                cardsPerGame: 2.0,
+            },
+            topScorerAvailability: {
+                playerName: "Leo Mitchell",
+                goals: 14,
+                status: "present",
+                checkedMatches: 2,
+                latestOpponent: "Reading City",
+                label: "Leo Mitchell in latest squad vs Reading City",
+            },
             recentMatches: [
                 {
                     date: "2026-12-05",
                     opponent: "Reading City",
                     isHome: false,
-                    goalsFor: 1,
-                    goalsAgainst: 2,
-                    outcome: "L",
-                    scoreLabel: "1-2",
+                    goalsFor: 2,
+                    goalsAgainst: 1,
+                    outcome: "W",
+                    scoreLabel: "2-1",
                     competition: "League",
                 },
                 {
@@ -208,9 +927,8 @@ export default function PublicOppositionScoutPage() {
                     yellowCards: 2,
                     redCards: 0,
                     goalsPerGame: 0.78,
-                    roleTag: "Primary Goal Threat",
-                    tacticalNote:
-                        "14 goals in 18 games (0.78/game) — deny space in the box & cut early supply.",
+                    roleTag: "Top Scorer",
+                    tacticalNote: "0.78 goals/game • 30% of team goals • 2Y",
                 },
                 {
                     name: "Callum Reid",
@@ -219,20 +937,18 @@ export default function PublicOppositionScoutPage() {
                     yellowCards: 4,
                     redCards: 0,
                     goalsPerGame: 0.42,
-                    roleTag: "Secondary Scorer",
-                    tacticalNote:
-                        "8 goals (19 apps) — dangerous arriving late into half-spaces on cutbacks.",
+                    roleTag: "Goalscorer",
+                    tacticalNote: "0.42 goals/game • 17% of team goals • 4Y",
                 },
                 {
-                    name: "Dan O'Connor",
+                    name: "Marcus Barnes",
                     appearances: 17,
-                    goals: 2,
-                    yellowCards: 6,
-                    redCards: 1,
-                    goalsPerGame: 0.12,
-                    roleTag: "Discipline Risk",
-                    tacticalNote:
-                        "6 yellows & 1 red — isolate 1v1 with your quickest winger early.",
+                    goals: 6,
+                    yellowCards: 1,
+                    redCards: 0,
+                    goalsPerGame: 0.35,
+                    roleTag: "Goalscorer",
+                    tacticalNote: "0.35 goals/game • 13% of team goals • 1Y",
                 },
             ],
             disciplineTarget: {
@@ -242,222 +958,424 @@ export default function PublicOppositionScoutPage() {
                 yellowCards: 6,
                 redCards: 1,
                 goalsPerGame: 0.12,
-                roleTag: "Discipline Risk",
-                tacticalNote: "6 yellows & 1 red",
+                roleTag: "Most Booked",
+                tacticalNote: "17 apps • 6 yellows, 1 red",
             },
-            threatTier: "HIGH-POWERED ATTACK",
+            threatTier: "TOP HALF",
             threatScore: 81,
             headlineVerdict:
-                "Dominant at home (2.30 PPG) — but drop to 1.40 PPG away from home with just 1 clean sheet in 10 road trips.",
+                "Stronger at home (2.30 PPG) than away (1.40 PPG), conceding 1.60 goals per away game.",
             strengths: [
-                "High-volume attack averaging 2.30 goals per game (46 scored in 20 matches).",
-                "Focal threat Leo Mitchell accounts for 30% of total team goals (14G in 18 apps).",
-                "Strong home comfort (7W-2D-1L, conceding just 0.90/game on home turf).",
+                "Average 2.30 goals scored per game (46 goals in 20 league matches).",
+                "Top two scorers (Leo Mitchell 14G, Callum Reid 8G) account for 22 goals (48% of all-comps total).",
+                "Home record: 7W-2D-1L (2.30 PPG, 2.70 goals/game).",
             ],
             weaknesses: [
-                "Away vulnerability: concede 1.60 goals/game on the road with only 1 away clean sheet all season.",
-                "70% of their games see Both Teams Score — back line leaves wide transition gaps when full-backs push on.",
-                "Discipline flashpoint: Dan O'Connor (6Y / 1R) — drive 1v1 at their back line early.",
+                "Drop from 2.30 PPG at home to 1.40 PPG away (4W-2D-4L on the road).",
+                "Concede 1.60 goals per away game (16 conceded in 10 away trips).",
+                "Only 1.22 PPG against top-half sides (3W-2D-4L).",
             ],
-            gameplanCues: {
-                restDefenceShape:
-                    "3-2 Rest-Defence (RB/LB tucks) — keep 5 screening Centre + Half-Spaces against fast counters",
-                outOfPossession:
-                    "Screen passes into Leo Mitchell (14G) — force buildup toward touchlines",
-                keyExploit:
-                    "70% of their games see both teams score — hit half-spaces immediately after turnovers",
-            },
         });
     };
 
     return (
-        <div className="min-h-screen bg-[#050914] text-white selection:bg-emerald-500/30">
-            {/* Top Nav */}
-            <header className="border-b border-slate-800/80 bg-[#050914]/90 backdrop-blur-md sticky top-0 z-30">
-                <div className="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between gap-3">
-                    <Link href="/" className="flex items-center gap-2.5">
-                        <div className="h-9 w-9 rounded-xl bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center">
-                            <ShieldHalf className="h-5 w-5 text-emerald-400" />
+        <div className="space-y-6 pb-12">
+            {/* Hero / Page Header */}
+            <div className="rounded-3xl bg-gradient-to-br from-[#060b17] via-[#0c1629] to-[#070d1a] border border-slate-800 p-5 sm:p-7 text-white shadow-xl space-y-4">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div className="space-y-1.5">
+                        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-[11px] font-black uppercase tracking-wider">
+                            <Sparkles className="h-3.5 w-3.5" />
+                            Season-Long Division &amp; Opposition Scout
                         </div>
-                        <div>
-                            <span className="font-black text-base tracking-tight text-white">
-                                ClubFlow
+                        <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white leading-tight">
+                            Paste Link to Your League.{" "}
+                            <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 via-sky-400 to-amber-300">
+                                Get Opposition Scouting Cards.
                             </span>
-                            <span className="ml-2 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 text-[10px] font-black uppercase tracking-wider">
-                                AI Scout
-                            </span>
-                        </div>
-                    </Link>
-
-                    <div className="flex items-center gap-2">
-                        <Link
-                            href="/login"
-                            className="px-3 py-1.5 rounded-xl text-xs font-bold text-slate-300 hover:text-white transition-colors"
-                        >
-                            Sign In
-                        </Link>
-                        <Link
-                            href="/signup"
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black transition-all"
-                        >
-                            Start Free Club Hub
-                            <ArrowRight className="h-3.5 w-3.5" />
-                        </Link>
-                    </div>
-                </div>
-            </header>
-
-            <main className="max-w-5xl mx-auto px-4 py-8 sm:py-12 space-y-8">
-                {/* Hero Header */}
-                <div className="text-center max-w-2xl mx-auto space-y-3">
-                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-xs font-black uppercase tracking-wider">
-                        <Sparkles className="h-3.5 w-3.5" />
-                        3-Second Grassroots &amp; Non-League Scouting
-                    </div>
-                    <h1 className="text-3xl sm:text-5xl font-black tracking-tight leading-tight">
-                        Paste Any{" "}
-                        <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 via-sky-400 to-amber-300">
-                            FA Full-Time Link
-                        </span>
-                        . Know How To Beat Them.
-                    </h1>
-                    <p className="text-sm sm:text-base text-slate-400 font-medium">
-                        Paste Saturday&apos;s opposition team page or league table URL. ClubFlow
-                        instantly pulls their form, home vs away leaks, top goalscorers, and builds
-                        a shareable WhatsApp scouting card.
-                    </p>
-                </div>
-
-                {/* URL Input Bar */}
-                <div className="max-w-3xl mx-auto rounded-3xl bg-slate-900/90 border border-slate-700/80 p-3 sm:p-4 shadow-2xl space-y-3">
-                    <form
-                        onSubmit={(e) => {
-                            e.preventDefault();
-                            runScout(urlInput, teamHint);
-                        }}
-                        className="flex flex-col sm:flex-row gap-2.5"
-                    >
-                        <div className="relative flex-1">
-                            <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                            <input
-                                type="url"
-                                value={urlInput}
-                                onChange={(e) => setUrlInput(e.target.value)}
-                                placeholder="Paste fulltime.thefa.com team or division table link..."
-                                className="w-full h-12 pl-10 pr-4 rounded-2xl bg-slate-950 border border-slate-700/90 text-sm font-semibold text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-400"
-                            />
-                        </div>
-                        <button
-                            type="submit"
-                            disabled={isLoading}
-                            className="h-12 px-6 rounded-2xl bg-gradient-to-r from-emerald-400 to-teal-400 hover:from-emerald-300 hover:to-teal-300 text-slate-950 font-black text-sm flex items-center justify-center gap-2 shrink-0 shadow-lg transition-all disabled:opacity-60"
-                        >
-                            {isLoading ? (
-                                <>
-                                    <Loader2 className="h-4 w-4 animate-spin" />
-                                    Scouting...
-                                </>
-                            ) : (
-                                <>
-                                    <Zap className="h-4 w-4" />
-                                    Generate Scouting Card
-                                </>
-                            )}
-                        </button>
-                    </form>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
-                        <div className="flex items-center gap-2 text-slate-400">
-                            <span>Optional team filter (if pasting a division table):</span>
-                            <input
-                                type="text"
-                                value={teamHint}
-                                onChange={(e) => setTeamHint(e.target.value)}
-                                placeholder="e.g. Burnham"
-                                className="h-7 px-2.5 rounded-lg bg-slate-950 border border-slate-800 text-xs font-semibold text-white placeholder:text-slate-600 w-36 focus:outline-none focus:border-emerald-400"
-                            />
-                        </div>
-                        <button
-                            type="button"
-                            onClick={handleLoadInstantDemo}
-                            className="text-emerald-400 hover:text-emerald-300 font-extrabold underline underline-offset-2"
-                        >
-                            ⚡ Preview Instant Demo Card
-                        </button>
+                        </h1>
+                        <p className="text-xs sm:text-sm text-slate-300 font-medium max-w-2xl">
+                            Enter your FA Full-Time or Football Mitoo league link once — ClubFlow
+                            saves your searched leagues so you can switch divisions in one click and
+                            pull live updated stats whenever you tap an opponent.
+                        </p>
                     </div>
 
-                    {errorMsg && (
-                        <div className="rounded-xl bg-rose-500/15 border border-rose-400/40 px-3.5 py-2.5 text-xs font-bold text-rose-200">
-                            {errorMsg}
+                    {activeDivision && !showUrlBar && (
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <button
+                                type="button"
+                                disabled={isLoading}
+                                onClick={() => runScout(activeDivision.sourceUrl)}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-xs font-extrabold text-slate-200 transition-all disabled:opacity-60"
+                            >
+                                <RefreshCw
+                                    className={`h-3.5 w-3.5 text-emerald-400 ${isLoading && !activeLoadingTeam ? "animate-spin" : ""}`}
+                                />
+                                Refresh Division
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setUrlInput("");
+                                    setShowUrlBar(true);
+                                }}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-xs font-extrabold text-emerald-300 transition-all"
+                            >
+                                <Plus className="h-3.5 w-3.5" />
+                                Add Another League
+                            </button>
                         </div>
                     )}
                 </div>
 
-                {/* Animated Radar Loading State */}
-                {isLoading && (
-                    <div className="max-w-xl mx-auto rounded-3xl bg-slate-900/80 border border-emerald-400/30 p-8 text-center space-y-3">
-                        <div className="mx-auto w-14 h-14 rounded-full bg-emerald-500/15 border-2 border-emerald-400 flex items-center justify-center animate-pulse">
-                            <Sparkles className="h-6 w-6 text-emerald-300" />
-                        </div>
-                        <p className="text-base font-black text-white">{loadingStepText}</p>
-                        <p className="text-xs text-slate-400">
-                            Checking league table, recent scorelines, home/away PPG &amp; player
-                            records…
-                        </p>
-                    </div>
-                )}
+                {/* Single Clean League URL Input Bar */}
+                {(showUrlBar || !activeDivision) && (
+                    <div className="pt-1 space-y-2.5">
+                        <form
+                            onSubmit={(e) => {
+                                e.preventDefault();
+                                runScout(urlInput);
+                            }}
+                            className="flex flex-col sm:flex-row gap-2.5"
+                        >
+                            <div className="relative flex-1">
+                                <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                                <input
+                                    type="text"
+                                    inputMode="url"
+                                    value={urlInput}
+                                    onChange={(e) => setUrlInput(e.target.value)}
+                                    placeholder="Paste FA Full-Time or Football Mitoo league / division link..."
+                                    className="w-full h-12 pl-10 pr-4 rounded-2xl bg-slate-950 border border-slate-700/90 text-sm font-semibold text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                                />
+                            </div>
+                            <button
+                                type="submit"
+                                disabled={isLoading}
+                                className="h-12 px-6 rounded-2xl bg-gradient-to-r from-emerald-400 to-teal-400 hover:from-emerald-300 hover:to-teal-300 text-slate-950 font-black text-sm flex items-center justify-center gap-2 shrink-0 shadow-lg transition-all disabled:opacity-60"
+                            >
+                                {isLoading && !activeLoadingTeam ? (
+                                    <>
+                                        <Loader2 className="h-4 w-4 animate-spin" />
+                                        Loading League...
+                                    </>
+                                ) : (
+                                    <>
+                                        <Zap className="h-4 w-4" />
+                                        Save &amp; Load League
+                                    </>
+                                )}
+                            </button>
+                        </form>
 
-                {/* Division Team Picker (When User Pastes a League Table URL) */}
-                {!isLoading && divisionPicker && (
-                    <div className="rounded-3xl bg-slate-900/90 border border-slate-700/80 p-5 sm:p-6 space-y-4">
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                            <div>
-                                <span className="text-[10px] font-black uppercase tracking-widest text-emerald-400">
-                                    Division Detected • {divisionPicker.teams.length} Clubs Found
-                                </span>
-                                <h2 className="text-lg sm:text-xl font-black text-white">
-                                    {divisionPicker.leagueName} — Tap Saturday&apos;s Opponent
-                                </h2>
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
+                            <span className="text-slate-400 font-medium">
+                                Supports FA Full-Time &amp; Football Mitoo — saved automatically to
+                                your Saved Leagues dropdown.
+                            </span>
+                            <div className="flex items-center gap-3">
+                                {activeDivision && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowUrlBar(false)}
+                                        className="text-slate-400 hover:text-white font-bold"
+                                    >
+                                        Hide URL Bar
+                                    </button>
+                                )}
+                                <button
+                                    type="button"
+                                    onClick={handleLoadInstantDemo}
+                                    className="text-emerald-400 hover:text-emerald-300 font-extrabold underline underline-offset-2"
+                                >
+                                    ⚡ Preview Demo Card
+                                </button>
                             </div>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                            {divisionPicker.teams.map((t) => (
-                                <button
-                                    key={`${t.position}-${t.teamName}`}
-                                    type="button"
-                                    onClick={() =>
-                                        runScout(
-                                            t.teamUrl || divisionPicker.sourceUrl,
-                                            t.teamName
-                                        )
-                                    }
-                                    className="flex items-center justify-between gap-2 p-3 rounded-2xl bg-slate-950/90 hover:bg-emerald-500/15 border border-slate-800 hover:border-emerald-400/50 text-left transition-all group"
-                                >
-                                    <div className="flex items-center gap-2.5 min-w-0">
-                                        <span className="w-6 h-6 rounded-lg bg-slate-800 text-slate-300 group-hover:bg-emerald-400 group-hover:text-slate-950 text-xs font-black flex items-center justify-center shrink-0">
-                                            {t.position}
-                                        </span>
-                                        <span className="text-xs sm:text-sm font-extrabold text-white truncate">
-                                            {t.teamName}
-                                        </span>
-                                    </div>
-                                    <span className="text-[11px] font-bold text-slate-400 shrink-0">
-                                        {t.points > 0 || t.played > 0
-                                            ? `${t.points} pts (${t.played}P)`
-                                            : "Scout →"}
-                                    </span>
-                                </button>
-                            ))}
-                        </div>
+                        {errorMsg && (
+                            <div className="rounded-xl bg-rose-500/15 border border-rose-400/40 px-3.5 py-2.5 text-xs font-bold text-rose-200">
+                                {errorMsg}
+                            </div>
+                        )}
                     </div>
                 )}
 
-                {/* Visual Scouting Card Output */}
-                {!isLoading && report && (
-                    <VisualScoutingCard report={report} isPublicMode={true} />
+                {!showUrlBar && errorMsg && (
+                    <div className="rounded-xl bg-rose-500/15 border border-rose-400/40 px-3.5 py-2.5 text-xs font-bold text-rose-200">
+                        {errorMsg}
+                    </div>
                 )}
-            </main>
+            </div>
+
+            {/* Remembered Season Division Roster + Saved Leagues Clickable Dropdown */}
+            {activeDivision && displayTeams.length > 0 && (
+                <div className="rounded-3xl bg-[#091020] border border-slate-800 p-5 sm:p-6 space-y-4 text-white shadow-xl">
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                        <div className="space-y-1.5 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-[10px] font-black uppercase tracking-widest text-emerald-300">
+                                    <Check className="h-3 w-3" />
+                                    Saved Leagues ({savedLeagues.length}) • {displayTeams.length} Clubs
+                                </span>
+                                <span className="text-[11px] font-semibold text-slate-400">
+                                    Click the league selector below to switch or remove saved searches
+                                </span>
+                            </div>
+
+                            {/* Clickable Saved Leagues Dropdown Switcher */}
+                            <div ref={dropdownRef} className="relative inline-block max-w-full">
+                                <button
+                                    type="button"
+                                    onClick={() => setLeagueMenuOpen((o) => !o)}
+                                    className="inline-flex items-center gap-2.5 px-3.5 py-2 rounded-2xl bg-slate-950 hover:bg-slate-900 border border-slate-700 hover:border-emerald-400/60 text-left transition-all max-w-full group"
+                                >
+                                    <Trophy className="h-4 w-4 text-amber-400 shrink-0" />
+                                    <span className="text-base sm:text-xl font-black text-white tracking-tight truncate">
+                                        {activeDivision.leagueName}
+                                    </span>
+                                    <ChevronDown
+                                        className={`h-4 w-4 text-emerald-400 shrink-0 transition-transform ${
+                                            leagueMenuOpen ? "rotate-180" : ""
+                                        }`}
+                                    />
+                                </button>
+
+                                {leagueMenuOpen && (
+                                    <div className="absolute left-0 mt-2 w-[min(92vw,460px)] rounded-2xl bg-slate-950 border border-slate-700/90 shadow-2xl z-30 overflow-hidden">
+                                        <div className="px-3.5 py-2.5 border-b border-slate-800 flex items-center justify-between">
+                                            <span className="text-[11px] font-black uppercase tracking-wider text-slate-400">
+                                                Your Saved Leagues ({savedLeagues.length})
+                                            </span>
+                                            <span className="text-[11px] text-slate-500 font-semibold">
+                                                Click to switch • Trash to remove
+                                            </span>
+                                        </div>
+
+                                        <div className="max-h-72 overflow-y-auto divide-y divide-slate-800/80">
+                                            {savedLeagues.map((lg) => {
+                                                const isCurrent = lg.id === activeDivision.id;
+                                                return (
+                                                    <div
+                                                        key={lg.id}
+                                                        className={`flex items-center justify-between gap-2 px-3.5 py-2.5 transition-colors ${
+                                                            isCurrent
+                                                                ? "bg-emerald-500/15"
+                                                                : "hover:bg-slate-900"
+                                                        }`}
+                                                    >
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleSelectSavedLeague(lg)}
+                                                            className="flex-1 min-w-0 text-left flex items-center gap-2.5"
+                                                        >
+                                                            <div
+                                                                className={`w-2 h-2 rounded-full shrink-0 ${
+                                                                    isCurrent
+                                                                        ? "bg-emerald-400"
+                                                                        : "bg-slate-600"
+                                                                }`}
+                                                            />
+                                                            <div className="min-w-0">
+                                                                <div className="text-xs sm:text-sm font-extrabold text-white truncate">
+                                                                    {lg.leagueName}
+                                                                </div>
+                                                                <div className="text-[11px] font-semibold text-slate-400">
+                                                                    {lg.teams.length} clubs saved
+                                                                    {isCurrent ? " • Active default" : ""}
+                                                                </div>
+                                                            </div>
+                                                        </button>
+
+                                                        <button
+                                                            type="button"
+                                                            onClick={(e) =>
+                                                                handleDeleteSavedLeague(lg.id, e)
+                                                            }
+                                                            title={`Remove ${lg.leagueName} from saved searches`}
+                                                            className="p-2 rounded-xl text-slate-400 hover:text-rose-300 hover:bg-rose-500/15 transition-colors shrink-0"
+                                                        >
+                                                            <Trash2 className="h-3.5 w-3.5" />
+                                                        </button>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+
+                                        <div className="p-2.5 bg-slate-900/90 border-t border-slate-800">
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setLeagueMenuOpen(false);
+                                                    setUrlInput("");
+                                                    setShowUrlBar(true);
+                                                }}
+                                                className="w-full py-2 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-300 text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all"
+                                            >
+                                                <Plus className="h-3.5 w-3.5" />
+                                                Search &amp; Save Another League
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+
+                        {/* Table Position vs PPG Ranking Sort Toggle */}
+                        <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-950 border border-slate-800 self-start lg:self-auto shrink-0">
+                            <button
+                                type="button"
+                                onClick={() => setSortBy("table")}
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all ${
+                                    sortBy === "table"
+                                        ? "bg-emerald-500 text-slate-950 shadow-sm"
+                                        : "text-slate-300 hover:text-white"
+                                }`}
+                            >
+                                <Trophy className="h-3.5 w-3.5" />
+                                League Table
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setSortBy("ppg")}
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all ${
+                                    sortBy === "ppg"
+                                        ? "bg-amber-400 text-slate-950 shadow-sm"
+                                        : "text-slate-300 hover:text-white"
+                                }`}
+                            >
+                                <TrendingUp className="h-3.5 w-3.5" />
+                                PPG Ranking
+                            </button>
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                        {displayTeams.map((t) => {
+                            const isSelected = Boolean(
+                                report && isSameClubName(report.teamName, t.teamName)
+                            );
+                            const isTeamLoading = Boolean(
+                                isLoading &&
+                                    activeLoadingTeam &&
+                                    isSameClubName(activeLoadingTeam, t.teamName)
+                            );
+                            const ppgOutperformsTable = Boolean(
+                                t.ppgRank && t.position - t.ppgRank >= 2
+                            );
+
+                            return (
+                                <button
+                                    key={`${t.position}-${t.teamName}`}
+                                    type="button"
+                                    disabled={isLoading}
+                                    onClick={() =>
+                                        runScout(
+                                            t.teamUrl || activeDivision.sourceUrl,
+                                            t.teamName
+                                        )
+                                    }
+                                    className={`flex items-center justify-between gap-2.5 p-3.5 rounded-2xl border text-left transition-all group disabled:opacity-70 ${
+                                        isSelected
+                                            ? "bg-emerald-500/15 border-emerald-400/70 shadow-md"
+                                            : "bg-slate-950/90 hover:bg-slate-900 border-slate-800 hover:border-emerald-400/45"
+                                    }`}
+                                >
+                                    <div className="min-w-0">
+                                        <div className="flex items-center gap-2">
+                                            <span
+                                                className={`w-7 h-7 rounded-lg text-xs font-black flex items-center justify-center shrink-0 ${
+                                                    sortBy === "ppg"
+                                                        ? "bg-amber-400/15 text-amber-300 border border-amber-400/35"
+                                                        : "bg-slate-800 text-slate-200 group-hover:bg-emerald-400 group-hover:text-slate-950"
+                                                }`}
+                                            >
+                                                {sortBy === "ppg"
+                                                    ? t.ppgRank ?? t.position
+                                                    : t.position}
+                                            </span>
+                                            <span className="text-xs sm:text-sm font-extrabold text-white truncate">
+                                                {t.teamName}
+                                            </span>
+                                        </div>
+
+                                        <div className="flex flex-wrap items-center gap-1.5 mt-1.5 pl-9 text-[11px] font-bold text-slate-400">
+                                            <span>
+                                                {t.points} pts ({t.played}P)
+                                            </span>
+                                            {t.played > 0 && (
+                                                <>
+                                                    <span>•</span>
+                                                    <span className="text-slate-200">
+                                                        {t.ppg.toFixed(2)} PPG
+                                                    </span>
+                                                </>
+                                            )}
+                                            {t.ppgRank && (
+                                                <span
+                                                    className={`px-1.5 py-0.2 rounded text-[10px] font-black ${
+                                                        ppgOutperformsTable
+                                                            ? "bg-amber-400/20 text-amber-300 border border-amber-400/35"
+                                                            : "bg-slate-800/90 text-slate-300"
+                                                    }`}
+                                                    title={
+                                                        ppgOutperformsTable
+                                                            ? `Games in hand: #${t.ppgRank} on PPG vs #${t.position} in table`
+                                                            : `Ranked #${t.ppgRank} on Points Per Game`
+                                                    }
+                                                >
+                                                    #{t.ppgRank} PPG
+                                                </span>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    <div className="shrink-0">
+                                        {isTeamLoading ? (
+                                            <Loader2 className="h-4 w-4 text-emerald-400 animate-spin" />
+                                        ) : (
+                                            <span className="text-[11px] font-extrabold text-emerald-400 opacity-80 group-hover:opacity-100">
+                                                Scout →
+                                            </span>
+                                        )}
+                                    </div>
+                                </button>
+                            );
+                        })}
+                    </div>
+                </div>
+            )}
+
+            {/* Animated Radar Loading State */}
+            {isLoading && (
+                <div
+                    ref={cardAnchorRef}
+                    className="max-w-xl mx-auto rounded-3xl bg-[#091020] border border-emerald-400/35 p-7 text-center space-y-3 text-white shadow-xl"
+                >
+                    <div className="mx-auto w-12 h-12 rounded-full bg-emerald-500/15 border-2 border-emerald-400 flex items-center justify-center animate-pulse">
+                        <Sparkles className="h-5 w-5 text-emerald-300" />
+                    </div>
+                    <p className="text-base font-black text-white">{loadingStepText}</p>
+                    <p className="text-xs text-slate-400">
+                        Pulling live league table, PPG rank, full-season streak, home/away splits
+                        &amp; player appearances…
+                    </p>
+                </div>
+            )}
+
+            {/* Visual Scouting Card Output */}
+            {!isLoading && report && (
+                <div ref={cardAnchorRef} className="scroll-mt-6">
+                    <VisualScoutingCard
+                        report={report}
+                        clubName={settings.name}
+                        onSaveToReports={handleSaveToOppositionReports}
+                        isSaving={isSavingToReports}
+                        savedSuccess={savedToReportsSuccess}
+                    />
+                </div>
+            )}
         </div>
     );
 }

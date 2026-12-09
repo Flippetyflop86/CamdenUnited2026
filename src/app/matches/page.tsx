@@ -198,25 +198,29 @@ export default function MatchesPage() {
     };
 
     // Form State
-    const [formData, setFormData] = useState<any>({
-        date: "",
-        time: "15:00",
-        meetTime: "14:00",
-        opponent: "",
-        isHome: true,
-        competition: "League Match",
-        scoreline: "",
-        homePens: "",
-        awayPens: "",
-        goalscorers: "",
-        assists: "",
-        yellow_cards: "",
-        red_cards: "",
-        notes: "",
-        surface: "4G",
-        location: "",
-        lockType: "Never",
-        lockTime: ""
+    const [formData, setFormData] = useState<any>(() => {
+        const initialKo = settings.defaultHomeKickOff || getDefaultKickoffTime();
+        const homeOffset = -(Math.abs(Number(settings.homeMeetOffsetMinutes) || 60));
+        return {
+            date: "",
+            time: initialKo,
+            meetTime: calculateMeetTime(initialKo, homeOffset),
+            opponent: "",
+            isHome: true,
+            competition: "League Match",
+            scoreline: "",
+            homePens: "",
+            awayPens: "",
+            goalscorers: "",
+            assists: "",
+            yellow_cards: "",
+            red_cards: "",
+            notes: "",
+            surface: "4G",
+            location: "",
+            lockType: "Never",
+            lockTime: ""
+        };
     });
 
     const hasLoadedRef = useRef(false);
@@ -595,19 +599,37 @@ export default function MatchesPage() {
     }
 
     const autoCalculateMeetTime = (kickoffTime: string, isHome: boolean): string => {
-        const defaultHomeOffset = settings.matchdayConfirmDefaults?.meetTimeOffset
-            ? parseInt(settings.matchdayConfirmDefaults.meetTimeOffset)
-            : -60;
-        const offset = isHome ? (isNaN(defaultHomeOffset) ? -60 : defaultHomeOffset) : -75;
+        const homeMins =
+            typeof settings.homeMeetOffsetMinutes === "number" && settings.homeMeetOffsetMinutes > 0
+                ? settings.homeMeetOffsetMinutes
+                : settings.matchdayConfirmDefaults?.meetTimeOffset
+                  ? Math.abs(parseInt(settings.matchdayConfirmDefaults.meetTimeOffset, 10)) || 60
+                  : 60;
+        const awayMins =
+            typeof settings.awayMeetOffsetMinutes === "number" && settings.awayMeetOffsetMinutes > 0
+                ? settings.awayMeetOffsetMinutes
+                : 75;
+        const offset = isHome ? -Math.abs(homeMins) : -Math.abs(awayMins);
         return calculateMeetTime(kickoffTime, offset);
     };
 
     const handleDateChange = (newDate: string) => {
         setFormData((prev: any) => {
             const currentKo = (prev.time || "").trim().slice(0, 5);
-            const isStandardDefault = !currentKo || currentKo === "15:00" || currentKo === "19:45" || currentKo === "14:00";
-            const nextTime = (!editingId || isStandardDefault) ? getDefaultKickoffTime(newDate) : prev.time;
-            const nextMeet = (!editingId || isStandardDefault) ? autoCalculateMeetTime(nextTime, prev.isHome) : prev.meetTime;
+            const clubKo = (settings.defaultHomeKickOff || "15:00").trim().slice(0, 5);
+            const isStandardDefault =
+                !currentKo ||
+                currentKo === clubKo ||
+                currentKo === "15:00" ||
+                currentKo === "19:45" ||
+                currentKo === "14:00" ||
+                currentKo === "10:30";
+            const nextTime = (!editingId || isStandardDefault)
+                ? getDefaultKickoffTime(newDate, settings.defaultHomeKickOff)
+                : prev.time;
+            const nextMeet = (!editingId || isStandardDefault)
+                ? autoCalculateMeetTime(nextTime, prev.isHome)
+                : prev.meetTime;
             return {
                 ...prev,
                 date: newDate,

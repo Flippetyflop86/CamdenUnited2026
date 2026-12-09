@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { sendWelcomeEmail } from "@/lib/email-service";
 
 function getAdminClient(token?: string) {
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -24,6 +25,39 @@ function getAdminClient(token?: string) {
     );
 }
 
+async function maybeSendManagerWelcome(
+    supabase: any,
+    user: any,
+    clubName: string | null | undefined,
+    role: string | null | undefined,
+    origin: string | null
+) {
+    try {
+        if (!user?.email || user?.user_metadata?.welcome_email_sent) return;
+        const sent = await sendWelcomeEmail({
+            to: user.email,
+            clubName: clubName || user.user_metadata?.club_name || "Your Club",
+            recipientName: user.user_metadata?.full_name || null,
+            role: role || "manager",
+            siteOrigin: origin,
+            dedupeKey: `user:${user.id}`,
+        });
+        if (sent && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+            await supabase.auth.admin
+                .updateUserById(user.id, {
+                    user_metadata: {
+                        ...user.user_metadata,
+                        welcome_email_sent: true,
+                        welcome_email_sent_at: new Date().toISOString(),
+                    },
+                })
+                .catch(() => {});
+        }
+    } catch (err) {
+        console.warn("Non-blocking welcome email error in auth sync:", err);
+    }
+}
+
 export async function POST(request: Request) {
     try {
         const authHeader = request.headers.get("Authorization");
@@ -32,7 +66,7 @@ export async function POST(request: Request) {
             return NextResponse.json({ success: false, error: "Unauthorized: Missing token" }, { status: 401 });
         }
 
-        let body: { clubName?: string; provisionIfOrphaned?: boolean } = {};
+        let body: { clubName?: string; provisionIfOrphaned?: boolean; sendWelcome?: boolean } = {};
         try {
             body = await request.json();
         } catch {
@@ -64,7 +98,7 @@ export async function POST(request: Request) {
             // Verify that the linked club actually still exists in public.clubs
             const { data: existingClub } = await supabase
                 .from("clubs")
-                .select("id")
+                .select("id, name")
                 .eq("id", member.club_id)
                 .maybeSingle();
 
@@ -80,6 +114,16 @@ export async function POST(request: Request) {
                     if (updateError) {
                         console.error("Failed to update user_id in sync API:", updateError);
                     }
+                }
+
+                if (body.sendWelcome) {
+                    await maybeSendManagerWelcome(
+                        supabase,
+                        user,
+                        existingClub.name || body.clubName,
+                        member.role,
+                        request.headers.get("origin")
+                    );
                 }
 
                 return NextResponse.json({
@@ -143,6 +187,14 @@ export async function POST(request: Request) {
                     { status: 500 }
                 );
             }
+
+            await maybeSendManagerWelcome(
+                supabase,
+                user,
+                desiredClubName,
+                "manager",
+                request.headers.get("origin")
+            );
 
             return NextResponse.json({
                 success: true,

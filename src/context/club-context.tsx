@@ -90,6 +90,51 @@ export interface ClubSettings {
     matchdayRulesNote?: string;
     defaultMatchSubsAmount?: number;
     pinnedNavHrefs?: string[];
+    savedScoutDivision?: {
+        leagueName: string;
+        sourceUrl: string;
+        updatedAt: string;
+        teams: Array<{
+            position: number;
+            teamName: string;
+            played: number;
+            won?: number;
+            drawn?: number;
+            lost?: number;
+            goalsFor?: number;
+            goalsAgainst?: number;
+            goalDifference: number;
+            points: number;
+            ppg?: number;
+            ppgRank?: number | null;
+            teamUrl: string | null;
+            badgeUrl?: string | null;
+        }>;
+    } | null;
+    savedScoutLeagues?: Array<{
+        id: string;
+        leagueName: string;
+        sourceUrl: string;
+        updatedAt: string;
+        teams: Array<{
+            position: number;
+            teamName: string;
+            played: number;
+            won?: number;
+            drawn?: number;
+            lost?: number;
+            goalsFor?: number;
+            goalsAgainst?: number;
+            goalDifference: number;
+            points: number;
+            ppg?: number;
+            ppgRank?: number | null;
+            teamUrl: string | null;
+            badgeUrl?: string | null;
+        }>;
+    }>;
+    activeScoutLeagueId?: string | null;
+    clubBadges?: Record<string, string>;
 }
 
 interface ClubContextType {
@@ -172,6 +217,10 @@ const defaultSettings: ClubSettings = {
     matchdayRulesNote: "",
     defaultMatchSubsAmount: 5,
     pinnedNavHrefs: [],
+    savedScoutDivision: null,
+    savedScoutLeagues: [],
+    activeScoutLeagueId: null,
+    clubBadges: {},
 };
 
 const ClubContext = createContext<ClubContextType | undefined>(undefined);
@@ -472,7 +521,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
                         contractsEnabled: data.contracts_enabled !== undefined ? !!data.contracts_enabled : false,
                         subsEnabled: data.subs_enabled !== undefined ? !!data.subs_enabled : true,
                         measurementUnit: data.measurement_unit || "metric",
-                        defaultHomeKickOff: data.default_home_kick_off || parsedOnboardingState.defaultHomeKickOff || "14:00",
+                        defaultHomeKickOff: data.default_home_kick_off || parsedOnboardingState.defaultHomeKickOff || "15:00",
                         defaultTrainingVenue: data.default_training_venue || null,
                         preferredSurface: data.preferred_surface || null,
                         primaryKit: data.primary_kit || null,
@@ -509,6 +558,23 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
                         pinnedNavHrefs: Array.isArray(parsedOnboardingState.pinnedNavHrefs)
                             ? parsedOnboardingState.pinnedNavHrefs
                             : [],
+                        savedScoutDivision:
+                            parsedOnboardingState.savedScoutDivision &&
+                            typeof parsedOnboardingState.savedScoutDivision === "object"
+                                ? parsedOnboardingState.savedScoutDivision
+                                : null,
+                        savedScoutLeagues: Array.isArray(parsedOnboardingState.savedScoutLeagues)
+                            ? parsedOnboardingState.savedScoutLeagues
+                            : [],
+                        activeScoutLeagueId:
+                            typeof parsedOnboardingState.activeScoutLeagueId === "string"
+                                ? parsedOnboardingState.activeScoutLeagueId
+                                : null,
+                        clubBadges:
+                            parsedOnboardingState.clubBadges &&
+                            typeof parsedOnboardingState.clubBadges === "object"
+                                ? parsedOnboardingState.clubBadges
+                                : {},
                     };
                     setSettings(loadedSettings);
                     if (typeof window !== 'undefined' && clubId) {
@@ -712,6 +778,22 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
                 newSettings.pinnedNavHrefs !== undefined
                     ? newSettings.pinnedNavHrefs
                     : settings.pinnedNavHrefs ?? [],
+            savedScoutDivision:
+                newSettings.savedScoutDivision !== undefined
+                    ? newSettings.savedScoutDivision
+                    : settings.savedScoutDivision ?? null,
+            savedScoutLeagues:
+                newSettings.savedScoutLeagues !== undefined
+                    ? newSettings.savedScoutLeagues
+                    : settings.savedScoutLeagues ?? [],
+            activeScoutLeagueId:
+                newSettings.activeScoutLeagueId !== undefined
+                    ? newSettings.activeScoutLeagueId
+                    : settings.activeScoutLeagueId ?? null,
+            clubBadges:
+                newSettings.clubBadges !== undefined
+                    ? newSettings.clubBadges
+                    : settings.clubBadges ?? {},
         };
 
         // Embed _matchdayConfig and _onboardingState into whatsapp_poll_message JSON so server-side state persists reliably across schema versions

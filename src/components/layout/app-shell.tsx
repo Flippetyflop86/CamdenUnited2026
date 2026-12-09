@@ -46,7 +46,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         cleanPath?.startsWith("/respond") ||
         cleanPath?.startsWith("/pay") ||
         cleanPath?.startsWith("/claim") ||
-        cleanPath?.startsWith("/scout") ||
         cleanPath?.startsWith("/squad-onboarding");
     const isLegalPage = cleanPath === "/privacy" || cleanPath === "/terms";
     const isAuthPage = ["/login", "/signup", "/reset-password", "/update-password", "/join", "/signup/player"].includes(cleanPath);
@@ -80,7 +79,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         );
     }
 
-    const hideMobileFab = cleanPath === "/opposition" || cleanPath === "/matchday-xi";
+    const hideMobileFab =
+        cleanPath === "/opposition" || cleanPath === "/scout" || cleanPath === "/matchday-xi";
 
     return (
         <div className="flex h-[100dvh] w-full bg-background overflow-hidden text-foreground">

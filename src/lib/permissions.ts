@@ -16,6 +16,7 @@ export const ALL_PAGE_PERMISSIONS: PagePermission[] = [
     { key: "matches",     label: "Fixtures",       href: "/matches",     description: "Fixtures and results",            group: "On the Pitch" },
     { key: "matchday-xi", label: "Matchday Planner", href: "/matchday-xi", description: "Lineup and tactics board",      group: "On the Pitch" },
     // Analysis
+    { key: "scout",      label: "Opposition Scout",   href: "/scout",      description: "Live division & opposition scouting cards", group: "Analysis" },
     { key: "opposition", label: "Opposition Reports", href: "/opposition", description: "Scouting and opposition notes", group: "Analysis" },
     { key: "league",     label: "League Table",        href: "/league",     description: "Live league standings",         group: "Analysis" },
     // Off the Pitch
@@ -65,6 +66,9 @@ export function canAccess(href: string, role: string | null, pagePermissions: st
     if (isManager && pagePermissions.length === 0) return true;
 
     // Check the permission key for this href
+    if (href.startsWith("/scout")) {
+        return pagePermissions.includes("scout") || pagePermissions.includes("opposition");
+    }
     const page = ALL_PAGE_PERMISSIONS.find(p => href.startsWith(p.href));
     if (!page) return true; // Unknown/unguarded page — allow by default
     return pagePermissions.includes(page.key);

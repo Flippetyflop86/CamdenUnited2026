@@ -23,38 +23,60 @@ export function calculateMeetTime(kickoffTime: string, offsetMinutes: number = -
     return `${String(newHours).padStart(2, '0')}:${String(newMinutes).padStart(2, '0')}`;
 }
 
-/**
- * Returns the default kick-off time for a given date:
- * - Midweek (Monday–Friday): "19:45" (7:45 PM)
- * - Saturday (or any other day/unspecified): "15:00" (3:00 PM)
- */
-export function getDefaultKickoffTime(dateStr?: string | null): string {
-    if (!dateStr) return "15:00";
-    const clean = dateStr.trim();
-    if (!clean) return "15:00";
-    const d = new Date(clean.includes("T") ? clean : `${clean}T12:00:00`);
-    if (isNaN(d.getTime())) return "15:00";
-    const day = d.getDay(); // 0 = Sun, 1..5 = Mon..Fri, 6 = Sat
-    if (day >= 1 && day <= 5) {
-        return "19:45";
+function readCachedClubDefaultKickoff(): string | null {
+    if (typeof window === "undefined") return null;
+    try {
+        const raw = window.localStorage.getItem("clubflow_cache_clubSettings");
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        const val = typeof parsed?.defaultHomeKickOff === "string" ? parsed.defaultHomeKickOff.trim().slice(0, 5) : "";
+        return /^\d{2}:\d{2}$/.test(val) ? val : null;
+    } catch {
+        return null;
     }
-    return "15:00";
 }
 
 /**
- * Resolves a fixture's kick-off time, upgrading legacy "14:00" or missing defaults
- * to "19:45" for midweek fixtures (Mon–Fri) and "15:00" for Saturday fixtures.
+ * Returns the default kick-off time for a given date:
+ * - Uses the club's configured standard league kick-off time (`clubDefaultKickoff` or cached `defaultHomeKickOff`, fallback "15:00")
+ * - For midweek dates (Monday–Friday), defaults to "19:45" unless the club's configured kick-off is already an evening slot (>= 17:00)
  */
-export function resolveFixtureKickoffTime(dateStr?: string | null, rawTime?: string | null): string {
+export function getDefaultKickoffTime(
+    dateStr?: string | null,
+    clubDefaultKickoff?: string | null
+): string {
+    const rawPreferred = (clubDefaultKickoff || readCachedClubDefaultKickoff() || "15:00")
+        .trim()
+        .slice(0, 5);
+    const preferred = /^\d{2}:\d{2}$/.test(rawPreferred) ? rawPreferred : "15:00";
+
+    if (!dateStr) return preferred;
+    const clean = dateStr.trim();
+    if (!clean) return preferred;
+    const d = new Date(clean.includes("T") ? clean : `${clean}T12:00:00`);
+    if (isNaN(d.getTime())) return preferred;
+    const day = d.getDay(); // 0 = Sun, 1..5 = Mon..Fri, 6 = Sat
+    if (day >= 1 && day <= 5) {
+        const hour = parseInt(preferred.slice(0, 2), 10);
+        return !isNaN(hour) && hour >= 17 ? preferred : "19:45";
+    }
+    return preferred;
+}
+
+/**
+ * Resolves a fixture's kick-off time, preserving any explicit HH:MM time (such as 10:30, 14:00, 15:00, 19:45)
+ * and falling back to the club's typical league kick-off time when a fixture has no time set.
+ */
+export function resolveFixtureKickoffTime(
+    dateStr?: string | null,
+    rawTime?: string | null,
+    clubDefaultKickoff?: string | null
+): string {
     const clean = (rawTime || "").trim().slice(0, 5);
-    const defaultForDate = getDefaultKickoffTime(dateStr);
-    if (!clean || clean === "14:00") {
-        return defaultForDate;
+    if (/^\d{2}:\d{2}$/.test(clean)) {
+        return clean;
     }
-    if (defaultForDate === "19:45" && clean === "15:00") {
-        return "19:45";
-    }
-    return clean;
+    return getDefaultKickoffTime(dateStr, clubDefaultKickoff);
 }
 
 /**

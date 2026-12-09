@@ -109,6 +109,11 @@ export default function AdminPage() {
         if (cached) return cached;
         return String(settings.defaultMatchDuration || 90);
     });
+    const [defaultHomeKickOff, setDefaultHomeKickOff] = useState<string>(() => {
+        const cached = getCached("defaultHomeKickOff");
+        if (cached) return cached;
+        return settings.defaultHomeKickOff || "15:00";
+    });
 
     const [isMigrating, setIsMigrating] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
@@ -288,6 +293,9 @@ export default function AdminPage() {
 
             const cachedMatchDuration = getCached("defaultMatchDuration");
             setDefaultMatchDuration(cachedMatchDuration ?? String(settings.defaultMatchDuration || 90));
+
+            const cachedDefaultKo = getCached("defaultHomeKickOff");
+            setDefaultHomeKickOff(cachedDefaultKo ?? (settings.defaultHomeKickOff || "15:00"));
 
             const cachedTraining = getCached("trainingTemplate");
             const cachedMatch = getCached("matchTemplate");
@@ -737,6 +745,9 @@ export default function AdminPage() {
                 enabledMatchFormats: enabledMatchFormats.length > 0 ? enabledMatchFormats : ["11v11"],
                 equalPlayTimeEnabled,
                 defaultMatchDuration: Math.max(10, Math.min(120, parseInt(defaultMatchDuration, 10) || 90)),
+                defaultHomeKickOff: /^\d{2}:\d{2}$/.test(defaultHomeKickOff.trim())
+                    ? defaultHomeKickOff.trim()
+                    : "15:00",
                 whatsappPollMessage: JSON.stringify({
                     training: trainingTemplate,
                     match: matchTemplate
@@ -751,7 +762,7 @@ export default function AdminPage() {
                 "homeKitShirt", "homeKitShorts", "homeKitSocks", "awayKitShirt", "awayKitShorts", "awayKitSocks",
                 "leagueUrl", "leaguePosition", "monthlySubs", "subsEnabled", "contractsEnabled", "finesEnabled",
                 "fineCategories", "notificationsEnabled", "notificationEmail", "managerName", "trainingTemplate", "matchTemplate", "measurementUnit", "useMatchdayNumbering",
-                "enabledMatchFormats", "equalPlayTimeEnabled", "defaultMatchDuration"
+                "enabledMatchFormats", "equalPlayTimeEnabled", "defaultMatchDuration", "defaultHomeKickOff"
             ];
             ADMIN_CACHE_KEYS.forEach(key => sessionStorage.removeItem(`clubflow_admin_${key}`));
         } catch (error) {
@@ -954,26 +965,40 @@ export default function AdminPage() {
                             </div>
 
                             <div className="border rounded-md p-4 bg-slate-50 border-slate-200 space-y-4">
-                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center justify-between gap-3">
                                     <div className="space-y-0.5">
-                                        <Label className="text-base font-semibold">Match Formats &amp; Total Match Length</Label>
+                                        <Label className="text-base font-semibold">Match Formats, Kick-Off &amp; Match Length</Label>
                                         <p className="text-sm text-slate-500">
-                                            11v11 is the default format. Enable additional formats (9v9, 7v7, 5v5) if your club runs youth or small-sided squads.
+                                            Set your typical league kick-off time, default match duration, and enabled match formats.
                                         </p>
                                     </div>
-                                    <div className="flex items-center gap-2">
-                                        <Label htmlFor="defaultMatchDurationIdentity" className="text-xs font-semibold text-slate-600 whitespace-nowrap">
-                                            Default Match Length (mins):
-                                        </Label>
-                                        <Input
-                                            id="defaultMatchDurationIdentity"
-                                            type="number"
-                                            min={10}
-                                            max={120}
-                                            value={defaultMatchDuration}
-                                            onChange={(e) => setDefaultMatchDuration(e.target.value)}
-                                            className="w-20 h-9 text-center font-bold bg-white"
-                                        />
+                                    <div className="flex flex-wrap items-center gap-3">
+                                        <div className="flex items-center gap-2">
+                                            <Label htmlFor="defaultHomeKickOffIdentity" className="text-xs font-semibold text-slate-600 whitespace-nowrap">
+                                                Typical Kick-Off:
+                                            </Label>
+                                            <Input
+                                                id="defaultHomeKickOffIdentity"
+                                                type="time"
+                                                value={defaultHomeKickOff}
+                                                onChange={(e) => setDefaultHomeKickOff(e.target.value)}
+                                                className="w-28 h-9 font-bold bg-white"
+                                            />
+                                        </div>
+                                        <div className="flex items-center gap-2">
+                                            <Label htmlFor="defaultMatchDurationIdentity" className="text-xs font-semibold text-slate-600 whitespace-nowrap">
+                                                Match Length (mins):
+                                            </Label>
+                                            <Input
+                                                id="defaultMatchDurationIdentity"
+                                                type="number"
+                                                min={10}
+                                                max={120}
+                                                value={defaultMatchDuration}
+                                                onChange={(e) => setDefaultMatchDuration(e.target.value)}
+                                                className="w-20 h-9 text-center font-bold bg-white"
+                                            />
+                                        </div>
                                     </div>
                                 </div>
 
