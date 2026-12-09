@@ -1,8 +1,7 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Match, Player } from "@/types";
 import { Card, CardContent } from "@/components/ui/card";
@@ -15,7 +14,6 @@ import {
     Check,
     Clock,
     Shield,
-    ShieldAlert,
     Shirt,
     Target,
     MapPin,
@@ -28,8 +26,6 @@ import {
     Sparkles,
     Zap,
     Flame,
-    Home,
-    Plane,
     HeartPulse,
     ShieldHalf,
     Link2,
@@ -37,6 +33,7 @@ import {
     Plus,
     Minus,
     Loader2,
+    ChevronDown,
     X
 } from "lucide-react";
 import { useClub, getAccessibleClubPalette } from "@/context/club-context";
@@ -52,7 +49,6 @@ import {
     extractLineupFromRawNotes
 } from "@/lib/match-stats-sync";
 import { calculateMeetTime, resolveFixtureKickoffTime, resolveFullMatchAddress } from "@/lib/whatsapp-utils";
-import { WeeklyFootballCalendar } from "@/components/calendar/WeeklyFootballCalendar";
 import { trackAnalyticsEvent } from "@/lib/analytics";
 import {
     SocialGraphicModal,
@@ -90,7 +86,6 @@ type StandingsRow = {
 };
 
 export default function DashboardPage() {
-    const router = useRouter();
     const { settings, updateSettings, activeSquad } = useClub();
     const { clubId, user } = useAuth();
     const hasPrivatePaymentsAccess = canAccessSubsPayments(user?.email);
@@ -106,12 +101,16 @@ export default function DashboardPage() {
     const [paymentRequests, setPaymentRequests] = useState<any[]>([]);
     const [dismissedPriorities, setDismissedPriorities] = useState<string[]>([]);
     const [standingsTable, setStandingsTable] = useState<StandingsRow[]>([]);
+    const [isStandingsLoaded, setIsStandingsLoaded] = useState<boolean>(false);
+    const [cachedLeagueUrlFromDoc, setCachedLeagueUrlFromDoc] = useState<string | null>(null);
     const [hasLeagueTeamsInDb, setHasLeagueTeamsInDb] = useState<boolean>(false);
     const [isInitialLoaded, setIsInitialLoaded] = useState<boolean>(false);
     const [copiedWhatsApp, setCopiedWhatsApp] = useState<"match" | "training" | null>(null);
     const [copiedRsvpLink, setCopiedRsvpLink] = useState<"match" | "training" | null>(null);
     const [copiedChaseNudge, setCopiedChaseNudge] = useState<boolean>(false);
     const [copiedRefPack, setCopiedRefPack] = useState<boolean>(false);
+    const [matchShareMenuOpen, setMatchShareMenuOpen] = useState<boolean>(false);
+    const matchShareMenuRef = useRef<HTMLDivElement | null>(null);
     const [hideSetupChecklist, setHideSetupChecklist] = useState<boolean>(false);
     const [oppositionTeams, setOppositionTeams] = useState<any[]>([]);
     const [leagueTeams, setLeagueTeams] = useState<any[]>([]);
@@ -233,30 +232,66 @@ export default function DashboardPage() {
         }
     };
 
-    // Load standings table from localStorage, settings, or Supabase LEAGUE_TABLE_CACHE
     useEffect(() => {
-        if (typeof window === "undefined") return;
-        const normalizeRows = (rows: any[]): StandingsRow[] =>
-            rows
-                .filter((r) => r && (r.team_name || r.team))
-                .map((r, idx) => ({
+        if (!matchShareMenuOpen) return;
+        const handleOutside = (e: MouseEvent) => {
+            if (matchShareMenuRef.current && !matchShareMenuRef.current.contains(e.target as Node)) {
+                setMatchShareMenuOpen(false);
+            }
+        };
+        document.addEventListener("mousedown", handleOutside);
+        return () => document.removeEventListener("mousedown", handleOutside);
+    }, [matchShareMenuOpen]);
+
+    const normalizeStandingsRows = (rows: any[], clubNameHint?: string | null): StandingsRow[] => {
+        const clubLower = String(clubNameHint || "").toLowerCase().trim();
+        const clubCore = clubLower.replace(/\bfc\b/g, "").trim();
+        return (rows || [])
+            .filter((r) => r && (r.team_name || r.team || r.teamName || r.name))
+            .map((r, idx) => {
+                const tName = String(r.team_name || r.team || r.teamName || r.name || "Club");
+                const cand = tName.toLowerCase().trim();
+                const matchesOurs =
+                    Boolean(r.is_our_club) ||
+                    (clubLower.length >= 3 &&
+                        (cand === clubLower ||
+                            (clubCore.length >= 4 && cand === clubCore) ||
+                            cand.includes(clubLower)));
+                return {
                     position: Number(r.position ?? r.pos ?? idx + 1),
-                    team_name: String(r.team_name || r.team || "Club"),
+                    team_name: tName,
                     played: Number(r.played ?? 0),
                     won: Number(r.won ?? 0),
                     drawn: Number(r.drawn ?? 0),
                     lost: Number(r.lost ?? 0),
-                    goals_for: Number(r.goals_for ?? r.gf ?? 0),
-                    goals_against: Number(r.goals_against ?? r.ga ?? 0),
-                    goal_difference: Number(r.goal_difference ?? r.gd ?? 0),
+                    goals_for: Number(r.goals_for ?? r.goalsFor ?? r.gf ?? 0),
+                    goals_against: Number(r.goals_against ?? r.goalsAgainst ?? r.ga ?? 0),
+                    goal_difference: Number(r.goal_difference ?? r.goalDifference ?? r.gd ?? 0),
                     points: Number(r.points ?? r.pts ?? 0),
-                    is_our_club: Boolean(r.is_our_club),
+                    is_our_club: matchesOurs,
                     form: Array.isArray(r.form) ? r.form : undefined,
-                }));
+                };
+            });
+    };
+
+    const effectiveLeagueUrl = useMemo(() => {
+        if (settings.leagueUrl && settings.leagueUrl.trim()) return settings.leagueUrl.trim();
+        if (cachedLeagueUrlFromDoc && cachedLeagueUrlFromDoc.trim()) return cachedLeagueUrlFromDoc.trim();
+        if ((settings.name || "").toLowerCase().includes("camden")) {
+            return "https://mitoofootball.com/LeagueTab.cfm?TblName=Matches&DivisionID=64&LeagueCode=MDX2026";
+        }
+        return null;
+    }, [settings.leagueUrl, cachedLeagueUrlFromDoc, settings.name]);
+
+    // Load standings table from localStorage, settings, Supabase LEAGUE_TABLE_CACHE, Scout divisions, or live URL
+    useEffect(() => {
+        if (typeof window === "undefined") return;
+        let cancelled = false;
 
         const loadStandings = async () => {
             if (!clubId) {
                 setStandingsTable([]);
+                setIsStandingsLoaded(false);
                 return;
             }
             try {
@@ -265,69 +300,163 @@ export default function DashboardPage() {
                 if (raw) {
                     const parsed = JSON.parse(raw);
                     if (Array.isArray(parsed) && parsed.length > 0) {
-                        const normalized = normalizeRows(parsed);
+                        const normalized = normalizeStandingsRows(parsed, settings.name);
                         if (normalized.length > 0) {
-                            setStandingsTable(normalized);
+                            if (!cancelled) {
+                                setStandingsTable(normalized);
+                                setIsStandingsLoaded(true);
+                            }
                             return;
                         }
                     }
                 }
+
+                // Fallback 0: Check unscoped localStorage key written before clubId finished hydrating
+                const unscopedRaw = localStorage.getItem("clubflow_league_table");
+                if (unscopedRaw) {
+                    const parsedUnscoped = JSON.parse(unscopedRaw);
+                    if (Array.isArray(parsedUnscoped) && parsedUnscoped.length > 0) {
+                        const normalized = normalizeStandingsRows(parsedUnscoped, settings.name);
+                        if (normalized.length > 0 && (!settings.name || normalized.some((r) => r.is_our_club))) {
+                            localStorage.setItem(scopedKey, JSON.stringify(normalized));
+                            if (!cancelled) {
+                                setStandingsTable(normalized);
+                                setIsStandingsLoaded(true);
+                            }
+                            return;
+                        }
+                    }
+                }
+
                 if (
                     settings.lastImportHistory?.leagueTable &&
                     Array.isArray(settings.lastImportHistory.leagueTable) &&
                     settings.lastImportHistory.leagueTable.length > 0
                 ) {
-                    const normalized = normalizeRows(settings.lastImportHistory.leagueTable);
+                    const normalized = normalizeStandingsRows(settings.lastImportHistory.leagueTable, settings.name);
                     if (normalized.length > 0) {
-                        setStandingsTable(normalized);
                         localStorage.setItem(scopedKey, JSON.stringify(normalized));
+                        if (!cancelled) {
+                            setStandingsTable(normalized);
+                            setIsStandingsLoaded(true);
+                        }
                         return;
                     }
                 }
 
-                // Fallback 1: Check Supabase documents for LEAGUE_TABLE_CACHE
-                let docQuery = supabase
+                // Fallback 1: Check Supabase documents for LEAGUE_TABLE_CACHE (supports both .teams and .standings)
+                const { data: docRows } = await supabase
                     .from("documents")
                     .select("url")
-                    .eq("category", "LEAGUE_TABLE_CACHE");
-                if (clubId) {
-                    docQuery = docQuery.eq("club_id", clubId);
-                }
-                const { data: docData } = await docQuery.maybeSingle();
+                    .eq("club_id", clubId)
+                    .eq("category", "LEAGUE_TABLE_CACHE")
+                    .order("created_at", { ascending: false })
+                    .limit(1);
+
+                const docData = docRows?.[0] || null;
                 if (docData?.url) {
                     const parsedDoc = JSON.parse(docData.url);
+                    if (typeof parsedDoc?.connectedUrl === "string" && parsedDoc.connectedUrl.trim() && !cancelled) {
+                        setCachedLeagueUrlFromDoc(parsedDoc.connectedUrl.trim());
+                    }
                     const rows = Array.isArray(parsedDoc)
                         ? parsedDoc
-                        : Array.isArray(parsedDoc?.standings)
-                        ? parsedDoc.standings
-                        : [];
+                        : Array.isArray(parsedDoc?.teams)
+                          ? parsedDoc.teams
+                          : Array.isArray(parsedDoc?.standings)
+                            ? parsedDoc.standings
+                            : [];
                     if (rows.length > 0) {
-                        const normalized = normalizeRows(rows);
+                        const normalized = normalizeStandingsRows(rows, settings.name);
                         if (normalized.length > 0) {
-                            setStandingsTable(normalized);
                             localStorage.setItem(scopedKey, JSON.stringify(normalized));
+                            if (!cancelled) {
+                                setStandingsTable(normalized);
+                                setIsStandingsLoaded(true);
+                            }
                             return;
                         }
                     }
                 }
 
-                // Fallback 2: Check if league_teams have already been populated in Supabase
-                let teamsQuery = supabase
-                    .from("league_teams")
-                    .select("id", { count: "exact", head: true });
-                if (clubId) {
-                    teamsQuery = teamsQuery.eq("club_id", clubId);
+                // Fallback 2: Check saved Scout Leagues if one contains our club
+                const candidateScoutDivisions = [
+                    ...(Array.isArray(settings.savedScoutLeagues) ? settings.savedScoutLeagues : []),
+                    ...(settings.savedScoutDivision ? [settings.savedScoutDivision] : []),
+                ];
+                for (const div of candidateScoutDivisions) {
+                    if (Array.isArray(div?.teams) && div.teams.length > 0) {
+                        const normalized = normalizeStandingsRows(div.teams, settings.name);
+                        if (normalized.some((r) => r.is_our_club)) {
+                            localStorage.setItem(scopedKey, JSON.stringify(normalized));
+                            if (!cancelled) {
+                                setStandingsTable(normalized);
+                                if (div.sourceUrl) setCachedLeagueUrlFromDoc(div.sourceUrl);
+                                setIsStandingsLoaded(true);
+                            }
+                            return;
+                        }
+                    }
                 }
-                const { count } = await teamsQuery;
-                if ((count || 0) > 0) {
+
+                // Fallback 3: Check if league_teams have already been populated in Supabase
+                const { count } = await supabase
+                    .from("league_teams")
+                    .select("id", { count: "exact", head: true })
+                    .eq("club_id", clubId);
+                if ((count || 0) > 0 && !cancelled) {
                     setHasLeagueTeamsInDb(true);
+                }
+
+                // Fallback 4: Auto-fetch standings from connected league URL if present
+                const urlToSync =
+                    settings.leagueUrl ||
+                    (typeof docData?.url === "string" ? (() => { try { return JSON.parse(docData.url)?.connectedUrl; } catch { return null; } })() : null) ||
+                    ((settings.name || "").toLowerCase().includes("camden")
+                        ? "https://mitoofootball.com/LeagueTab.cfm?TblName=Matches&DivisionID=64&LeagueCode=MDX2026"
+                        : null);
+
+                if (urlToSync) {
+                    const res = await fetch("/api/sync-league", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                            url: urlToSync,
+                            clubName: settings.name || "ClubFlow",
+                            clubId,
+                            divisionHint: settings.defaultCompetition || undefined,
+                        }),
+                    });
+                    const syncData = await res.json().catch(() => null);
+                    const incomingRows = Array.isArray(syncData?.teams)
+                        ? syncData.teams
+                        : Array.isArray(syncData?.standings)
+                          ? syncData.standings
+                          : [];
+                    if (syncData?.success && incomingRows.length > 0) {
+                        const normalized = normalizeStandingsRows(incomingRows, settings.name);
+                        if (normalized.length > 0 && !cancelled) {
+                            localStorage.setItem(scopedKey, JSON.stringify(normalized));
+                            setStandingsTable(normalized);
+                            setIsStandingsLoaded(true);
+                            return;
+                        }
+                    }
                 }
             } catch (e) {
                 // Ignore parse error
+            } finally {
+                if (!cancelled) {
+                    setIsStandingsLoaded(true);
+                }
             }
         };
         loadStandings();
-    }, [clubId, settings.lastImportHistory]);
+        return () => {
+            cancelled = true;
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [clubId, settings.name, settings.leagueUrl, settings.lastImportHistory, settings.savedScoutLeagues]);
 
     useEffect(() => {
         fetchData();
@@ -726,14 +855,15 @@ export default function DashboardPage() {
     }, [isInitialLoaded, clubId, settings.leagueUrl, matches.length]);
 
     const syncLeague = async () => {
-        if (!settings.leagueUrl) return;
+        const targetUrl = effectiveLeagueUrl;
+        if (!targetUrl) return;
         setIsSyncing(true);
         try {
             const res = await fetch('/api/sync-league', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    url: settings.leagueUrl,
+                    url: targetUrl,
                     clubName: settings.name,
                     clubId,
                     divisionHint: settings.defaultCompetition || undefined,
@@ -741,25 +871,61 @@ export default function DashboardPage() {
             });
             const data = await res.json();
             if (data.success) {
-                if (Array.isArray(data.standings) && data.standings.length > 0) {
-                    setStandingsTable(data.standings);
-                    const tableJson = JSON.stringify(data.standings);
+                const incomingRows = Array.isArray(data.teams)
+                    ? data.teams
+                    : Array.isArray(data.standings)
+                      ? data.standings
+                      : [];
+                if (incomingRows.length > 0) {
+                    const normalized = normalizeStandingsRows(incomingRows, settings.name);
+                    setStandingsTable(normalized);
+                    const nowIso = new Date().toISOString();
+                    const tableJson = JSON.stringify(normalized);
                     if (clubId) {
                         localStorage.setItem(`clubflow_league_table_${clubId}`, tableJson);
+                        const payloadStr = JSON.stringify({
+                            teams: normalized,
+                            connectedUrl: data.resolvedUrl || targetUrl,
+                            updatedAt: nowIso,
+                        });
+                        const { data: existingRows } = await supabase
+                            .from("documents")
+                            .select("id")
+                            .eq("club_id", clubId)
+                            .eq("category", "LEAGUE_TABLE_CACHE")
+                            .order("created_at", { ascending: false })
+                            .limit(1);
+                        if (existingRows?.[0]?.id) {
+                            await supabase
+                                .from("documents")
+                                .update({ url: payloadStr, name: "League Standings Cache" })
+                                .eq("id", existingRows[0].id);
+                        } else {
+                            await supabase.from("documents").insert({
+                                club_id: clubId,
+                                name: "League Standings Cache",
+                                type: "JSON",
+                                category: "LEAGUE_TABLE_CACHE",
+                                url: payloadStr,
+                            });
+                        }
                     }
+                    const ourRow = normalized.find((r) => r.is_our_club);
                     await updateSettings({
-                        leaguePosition: data.position || settings.leaguePosition,
+                        leagueUrl: data.resolvedUrl || targetUrl,
+                        leaguePosition: ourRow?.position || data.position || settings.leaguePosition,
                         lastImportHistory: {
                             ...(settings.lastImportHistory || {}),
-                            leagueTable: data.standings,
-                            leagueTableSyncedAt: new Date().toISOString()
+                            leagueTable: normalized,
+                            leagueTableSyncedAt: nowIso,
+                            updatedAt: nowIso,
                         }
                     });
                 } else if (data.position) {
                     await updateSettings({ leaguePosition: data.position });
                 }
                 await syncFixturesForDashboard(
-                    data.resolvedUrl || settings.leagueUrl,
+                    data.resolvedUrl || targetUrl,
                     data.teamPageUrl,
                     data.leagueName,
                     data.matches
@@ -1065,7 +1231,7 @@ export default function DashboardPage() {
     const isLeagueConnected =
         standingsTable.length > 0 ||
         hasLeagueTeamsInDb ||
-        Boolean(settings.leagueUrl) ||
+        Boolean(effectiveLeagueUrl) ||
         Boolean(settings.leaguePosition && String(settings.leaguePosition) !== "N/A");
 
     const actionItems = useMemo(() => {
@@ -1878,6 +2044,143 @@ export default function DashboardPage() {
 
     const completedSetupCount = setupChecklistSteps.filter((s) => s.done).length;
 
+    const divisionDisplayName = useMemo(() => {
+        const candidateDivisions = [
+            ...(Array.isArray(settings.savedScoutLeagues) ? settings.savedScoutLeagues : []),
+            ...(settings.savedScoutDivision ? [settings.savedScoutDivision] : []),
+        ];
+        const clubLower = (settings.name || "").toLowerCase().trim();
+        if (clubLower.length >= 3) {
+            const matchedDiv = candidateDivisions.find((d) =>
+                Array.isArray(d?.teams) &&
+                d.teams.some((t: any) =>
+                    String(t?.teamName || t?.team_name || "")
+                        .toLowerCase()
+                        .includes(clubLower)
+                )
+            );
+            if (matchedDiv?.leagueName) return matchedDiv.leagueName;
+        }
+        if (settings.defaultCompetition && settings.defaultCompetition.trim() && settings.defaultCompetition.trim() !== "League") {
+            return settings.defaultCompetition.trim();
+        }
+        return activeSquad || settings.squads?.[0] || null;
+    }, [settings.savedScoutLeagues, settings.savedScoutDivision, settings.name, settings.defaultCompetition, settings.squads, activeSquad]);
+
+    // Merged slim "Action Required" row combining incomplete setup steps + urgent operational items
+    const mergedActionItems = useMemo(() => {
+        if (!isInitialLoaded) return [];
+        const items: { id: string; label: string; href: string; tone: "amber" | "rose" | "brand" }[] = [];
+
+        // 1. Setup priority: always "Add players to squad" -> "Add player positions" first
+        if (!hideSetupChecklist) {
+            if (players.length === 0) {
+                items.push({
+                    id: "setup_squad",
+                    label: "Add players to squad",
+                    href: "/squad?add=true",
+                    tone: "brand",
+                });
+            } else if (unassignedPositionCount > 0) {
+                items.push({
+                    id: "setup_positions",
+                    label: `Add player positions (${unassignedPositionCount})`,
+                    href: "/squad",
+                    tone: "brand",
+                });
+            }
+        }
+
+        // 2. Overdue match result (skip if Full-Time Whistle logger is already open for this exact match)
+        if (overduePendingMatches.length > 0) {
+            const latestOverdue = overduePendingMatches[0];
+            if (!fullTimeWhistleMatch || fullTimeWhistleMatch.id !== latestOverdue.id) {
+                items.push({
+                    id: `overdue_${latestOverdue.id}`,
+                    label: `Log result vs ${latestOverdue.opponent}`,
+                    href: "/matches",
+                    tone: "amber",
+                });
+            }
+        }
+
+        // 3. Remaining incomplete setup steps
+        if (!hideSetupChecklist) {
+            if (matches.length === 0) {
+                items.push({
+                    id: "setup_fixtures",
+                    label: "Add your next fixture",
+                    href: "/matches?add=true",
+                    tone: "brand",
+                });
+            }
+            if (trainingSessions.length === 0) {
+                items.push({
+                    id: "setup_training",
+                    label: "Schedule training",
+                    href: "/training?add=true",
+                    tone: "brand",
+                });
+            }
+            if (players.length > 0 && !hasAnySavedLineup) {
+                items.push({
+                    id: "setup_lineup",
+                    label: "Create your first lineup",
+                    href: "/matchday-xi",
+                    tone: "brand",
+                });
+            }
+        }
+
+        // 4. Unpaid player subs
+        if (hasPrivatePaymentsAccess && totalOutstandingAmount > 0) {
+            items.push({
+                id: "unpaid_subs",
+                label: `£${totalOutstandingAmount} unpaid player subs`,
+                href: "/player-payments",
+                tone: "amber",
+            });
+        }
+
+        // 5. Connect League Table (only once async standings check has completed and confirmed not connected)
+        if (isStandingsLoaded && !isLeagueConnected) {
+            items.push({
+                id: "connect_league",
+                label: "Connect League Table",
+                href: "/league",
+                tone: "brand",
+            });
+        }
+
+        // 6. Pick Starting XI for upcoming match
+        if (nextMatch && hasAnySavedLineup && !nextMatch.rawNotes?.includes("[Lineup: ")) {
+            items.push({
+                id: `xi_${nextMatch.id}`,
+                label: `Pick XI vs ${nextMatch.opponent}`,
+                href: `/matchday-xi?match=${nextMatch.id}`,
+                tone: "brand",
+            });
+        }
+
+        return items.filter((item) => !dismissedPriorities.includes(item.id)).slice(0, 3);
+    }, [
+        isInitialLoaded,
+        isStandingsLoaded,
+        hideSetupChecklist,
+        players.length,
+        unassignedPositionCount,
+        overduePendingMatches,
+        fullTimeWhistleMatch,
+        matches.length,
+        trainingSessions.length,
+        hasAnySavedLineup,
+        hasPrivatePaymentsAccess,
+        totalOutstandingAmount,
+        isLeagueConnected,
+        nextMatch,
+        dismissedPriorities,
+    ]);
+
     // Personalised Step 9 "First Meaningful Action" — always prioritises "Add players to squad" -> "Add player positions" first
     const recommendedFirstAction = useMemo(() => {
         const priorities = settings.selectedPriorities || [];
@@ -2476,135 +2779,14 @@ export default function DashboardPage() {
                 )}
 
                 {/* ========================================================= */}
-                {/* STEP 8 & 9: PERSONALISED WELCOME, CHECKLIST & NEXT ACTION */}
-                {/* ========================================================= */}
-                {showOnboardingHubPanel && (
-                    <div className="bg-surface-1 border border-border rounded-2xl p-4 md:p-6 shadow-xs space-y-4">
-                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                            <div className="space-y-1 min-w-0">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                    <h2 className="text-lg md:text-xl font-black text-foreground tracking-tight">
-                                        Welcome to ClubFlow, {welcomeClubDisplayName}.
-                                    </h2>
-                                    <Badge className="bg-brand/15 text-brand border-brand/30 text-[10px] font-extrabold">
-                                        {completedSetupCount}/4 Setup Complete
-                                    </Badge>
-                                </div>
-                                <p className="text-xs sm:text-sm text-muted-foreground">
-                                    {weeklyRoutineSummary
-                                        ? `${weeklyRoutineSummary} — complete the remaining steps below whenever you're ready.`
-                                        : "Your club workspace is live. Complete the steps below at your own pace."}
-                                </p>
-                            </div>
-
-                            <div className="flex items-center gap-2 shrink-0">
-                                <Link href="/onboarding?rerun=1">
-                                    <Button size="sm" variant="outline" className="h-8 text-xs font-bold">
-                                        Edit preferences
-                                    </Button>
-                                </Link>
-                                <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={handleDismissSetupChecklist}
-                                    className="h-8 text-xs text-muted-foreground hover:text-foreground"
-                                >
-                                    Dismiss
-                                </Button>
-                            </div>
-                        </div>
-
-                        {/* Priority-Personalised First Meaningful Action Card (Step 9) */}
-                        {recommendedFirstAction && (
-                            <div
-                                className="rounded-xl border border-brand/30 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                                style={{
-                                    backgroundImage: `radial-gradient(ellipse at top left, ${clubAccentHex}18 0%, transparent 70%)`,
-                                }}
-                            >
-                                <div className="flex items-start gap-3 min-w-0">
-                                    <div
-                                        className="h-10 w-10 rounded-xl flex items-center justify-center shrink-0 shadow-2xs"
-                                        style={{
-                                            backgroundColor: clubAccentHex,
-                                            color: clubAccentTextHex,
-                                            ...(clubPalette.useDarkForeground
-                                                ? { boxShadow: "inset 0 0 0 1px rgba(15, 23, 42, 0.16)" }
-                                                : {}),
-                                        }}
-                                    >
-                                        <recommendedFirstAction.icon className="h-5 w-5" />
-                                    </div>
-                                    <div className="min-w-0">
-                                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-brand">
-                                            Recommended Next Step
-                                        </span>
-                                        <h3 className="text-sm sm:text-base font-extrabold text-foreground">
-                                            {recommendedFirstAction.title}
-                                        </h3>
-                                        <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">
-                                            {recommendedFirstAction.description}
-                                        </p>
-                                    </div>
-                                </div>
-
-                                <Link
-                                    href={recommendedFirstAction.href}
-                                    className="h-10 px-4 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0 shadow-xs transition-opacity hover:opacity-95"
-                                    style={{
-                                        backgroundColor: clubAccentHex,
-                                        color: clubAccentTextHex,
-                                        ...(clubPalette.useDarkForeground
-                                            ? { boxShadow: "inset 0 0 0 1px rgba(15, 23, 42, 0.16)" }
-                                            : {}),
-                                    }}
-                                >
-                                    {recommendedFirstAction.ctaLabel}
-                                    <ArrowRight className="h-3.5 w-3.5" />
-                                </Link>
-                            </div>
-                        )}
-
-                        {/* Genuine Data-Verified 4-Step Setup Checklist */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                            {setupChecklistSteps.map((item) => (
-                                <Link
-                                    key={item.id}
-                                    href={item.href}
-                                    className={`flex items-center justify-between gap-2 p-3 rounded-xl border transition-all ${
-                                        item.done
-                                            ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400"
-                                            : "bg-surface-2 border-border text-foreground hover:border-brand/40"
-                                    }`}
-                                >
-                                    <div className="flex items-start gap-2.5 min-w-0">
-                                        {item.done ? (
-                                            <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0 mt-0.5" />
-                                        ) : (
-                                            <Clock className="h-4 w-4 text-muted-foreground shrink-0 mt-0.5" />
-                                        )}
-                                        <div className="min-w-0">
-                                            <p className="text-xs font-extrabold truncate">{item.label}</p>
-                                            <p className="text-[11px] opacity-75 truncate mt-0.5">{item.sublabel}</p>
-                                        </div>
-                                    </div>
-                                    <ArrowRight className="h-3.5 w-3.5 opacity-60 shrink-0" />
-                                </Link>
-                            ))}
-                        </div>
-                    </div>
-                )}
-
-                {/* ========================================================= */}
-                {/* TOP HEADER: CLUB-BRANDED HERO BANNER & SEASON PULSE       */}
+                {/* ZONE 1: SLIM SINGLE-ROW CLUB HEADER                       */}
                 {/* ========================================================= */}
                 <div
-                    className="relative overflow-hidden bg-surface-1 border border-border rounded-2xl p-4 md:p-6 shadow-xs"
+                    className="relative overflow-hidden bg-surface-1 border border-border rounded-2xl px-4 py-3.5 md:px-5 md:py-4 shadow-xs"
                     style={{
-                        backgroundImage: `radial-gradient(ellipse at top left, ${clubAccentHex}1c 0%, transparent 58%)`,
+                        backgroundImage: `radial-gradient(ellipse at top left, ${clubAccentHex}18 0%, transparent 55%)`,
                     }}
                 >
-                    {/* Top Club-Colour Accent Strip */}
                     <div
                         className="absolute inset-x-0 top-0 h-1"
                         style={{
@@ -2612,56 +2794,35 @@ export default function DashboardPage() {
                         }}
                     />
 
-                    <div className="relative flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-                        {/* Club Identity + Season Record + Recent Form */}
-                        <div className="flex items-start sm:items-center gap-3.5 md:gap-4 min-w-0">
+                    <div className="relative flex flex-col md:flex-row md:items-center justify-between gap-3">
+                        {/* Left: Badge + Club Name & Division + Position Pill + Record Pill */}
+                        <div className="flex items-center gap-3 min-w-0 flex-wrap">
                             {settings.logo ? (
-                                <div className="relative shrink-0">
-                                    <img
-                                        src={settings.logo}
-                                        alt={settings.name}
-                                        className="h-14 w-14 md:h-16 md:w-16 object-contain rounded-2xl bg-surface-2/90 p-1.5 border border-border shadow-sm"
-                                    />
-                                </div>
+                                <img
+                                    src={settings.logo}
+                                    alt={settings.name}
+                                    className="h-11 w-11 md:h-12 md:w-12 object-contain rounded-xl bg-surface-2/90 p-1.5 border border-border shadow-2xs shrink-0"
+                                />
                             ) : (
-                                <div
-                                    className="h-14 w-14 md:h-16 md:w-16 rounded-2xl border border-brand/30 flex items-center justify-center shrink-0 shadow-sm font-black text-base md:text-lg text-brand bg-brand/10"
-                                >
+                                <div className="h-11 w-11 md:h-12 md:w-12 rounded-xl border border-brand/30 flex items-center justify-center shrink-0 shadow-2xs font-black text-sm md:text-base text-brand bg-brand/10">
                                     {getClubInitials(settings.name)}
                                 </div>
                             )}
 
-                            <div className="min-w-0 flex-1">
-                                {/* Matchweek / Countdown Kicker */}
-                                <div className="flex items-center gap-2 flex-wrap mb-0.5">
-                                    <span className="text-[10px] font-extrabold uppercase tracking-widest text-brand">
-                                        {nextMatch
-                                            ? timeLeft
-                                                ? timeLeft.days === 0
-                                                    ? `Matchday Today • ${nextMatch.isHome ? "Home vs" : "Away at"} ${nextMatch.opponent}`
-                                                    : `${timeLeft.days}d ${timeLeft.hours}h until ${nextMatch.opponent} (${nextMatch.isHome ? "H" : "A"})`
-                                                : `Next Up • ${nextMatch.isHome ? "vs" : "@"} ${nextMatch.opponent}`
-                                            : "Club Command Centre"}
-                                    </span>
-                                    {settings.homeGround && (
-                                        <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-semibold text-muted-foreground">
-                                            • <MapPin className="h-2.5 w-2.5 text-muted-foreground" /> {settings.homeGround}
-                                        </span>
-                                    )}
-                                </div>
-
-                                {/* Club Title + Position + Season Record Pill */}
+                            <div className="min-w-0 mr-1">
                                 <div className="flex items-center gap-2 flex-wrap">
-                                    <h1 className="text-xl md:text-2xl font-black text-foreground tracking-tight truncate">
+                                    <h1 className="text-lg md:text-xl font-black text-foreground tracking-tight truncate">
                                         {settings.name || "ClubFlow"}
                                     </h1>
-                                    <Link
-                                        href="/league"
-                                        className="inline-flex items-center gap-1 rounded-full bg-brand/15 text-brand border border-brand/30 px-2.5 py-0.5 text-xs font-extrabold shrink-0 hover:bg-brand/20 transition-colors"
-                                    >
-                                        <Trophy className="h-3 w-3" />
-                                        {displayLeaguePosition}
-                                    </Link>
+                                    {currentPosNumber && (
+                                        <Link
+                                            href="/league"
+                                            className="inline-flex items-center gap-1 rounded-full bg-brand/15 text-brand border border-brand/30 px-2.5 py-0.5 text-xs font-extrabold shrink-0 hover:bg-brand/20 transition-colors"
+                                        >
+                                            <Trophy className="h-3 w-3" />
+                                            #{currentPosNumber}
+                                        </Link>
+                                    )}
                                     {seasonSummaryRecord && (
                                         <Link
                                             href="/league"
@@ -2673,342 +2834,131 @@ export default function DashboardPage() {
                                                 {seasonSummaryRecord.won}W {seasonSummaryRecord.drawn}D {seasonSummaryRecord.lost}L
                                             </span>
                                             <span>•</span>
-                                            <span className={seasonSummaryRecord.gd > 0 ? "text-emerald-500 font-extrabold" : seasonSummaryRecord.gd < 0 ? "text-rose-500 font-extrabold" : "text-muted-foreground"}>
-                                                {seasonSummaryRecord.gd > 0 ? `+${seasonSummaryRecord.gd}` : seasonSummaryRecord.gd} GD
-                                            </span>
-                                            <span>•</span>
                                             <span className="font-black text-brand">{seasonSummaryRecord.pts} Pts</span>
                                         </Link>
                                     )}
                                 </div>
-
-                                {/* Recent 5 Form Pills */}
-                                <div className="flex items-center gap-2 mt-2 flex-wrap">
-                                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">
-                                        Last 5:
-                                    </span>
-                                    <div className="inline-flex items-center gap-1">
-                                        {recentForm.length > 0 ? (
-                                            recentForm.map((m, idx) => {
-                                                const badgeStyle =
-                                                    m.result === "Win"
-                                                        ? "bg-emerald-500 text-white shadow-xs"
-                                                        : m.result === "Draw"
-                                                            ? "bg-amber-500 text-white shadow-xs"
-                                                            : "bg-rose-500 text-white shadow-xs";
-                                                const isLatest = idx === recentForm.length - 1;
-                                                return (
-                                                    <span
-                                                        key={m.id}
-                                                        title={`${m.result} (${formatClubScoreline(m.scoreline, Boolean(m.isHome))}) ${m.isHome ? "vs" : "@"} ${m.opponent}`}
-                                                        className={`inline-flex items-center justify-center w-5 h-5 md:w-6 md:h-6 rounded-md text-[10px] font-black transition-transform hover:scale-105 ${badgeStyle} ${isLatest ? "ring-2 ring-offset-1 ring-offset-background ring-foreground/25" : ""}`}
-                                                    >
-                                                        {m.result?.[0]}
-                                                    </span>
-                                                );
-                                            })
-                                        ) : (
-                                            <span className="text-xs text-muted-foreground">No competitive results yet</span>
-                                        )}
-                                    </div>
-                                    <span className="hidden md:inline text-[11px] text-muted-foreground font-medium">
-                                        • <strong className="text-emerald-500">{availablePlayers.length}</strong>/{players.length} squad fit
-                                    </span>
-                                </div>
+                                {divisionDisplayName && (
+                                    <p className="text-xs font-medium text-muted-foreground truncate mt-0.5">
+                                        {divisionDisplayName}
+                                    </p>
+                                )}
                             </div>
                         </div>
 
-                        {/* Home vs Away Split Cards */}
-                        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2.5 pt-3 xl:pt-0 border-t xl:border-t-0 border-border shrink-0">
-                            <div className="flex items-center gap-2.5 bg-surface-2/85 border border-border rounded-xl px-3 py-2.5 min-w-0">
-                                <div className="h-8 w-8 rounded-lg bg-emerald-500/15 border border-emerald-500/25 text-emerald-500 flex items-center justify-center shrink-0">
-                                    <Home className="h-4 w-4" />
+                        {/* Right: Last 5 Form Squares */}
+                        <div className="flex items-center gap-2.5 flex-wrap shrink-0">
+                            {recentForm.length > 0 && (
+                                <div className="inline-flex items-center gap-1.5">
+                                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground mr-0.5">
+                                        Last 5
+                                    </span>
+                                    {recentForm.map((m, idx) => {
+                                        const badgeStyle =
+                                            m.result === "Win"
+                                                ? "bg-emerald-500 text-white shadow-2xs"
+                                                : m.result === "Draw"
+                                                  ? "bg-amber-500 text-white shadow-2xs"
+                                                  : "bg-rose-500 text-white shadow-2xs";
+                                        const isLatest = idx === recentForm.length - 1;
+                                        return (
+                                            <span
+                                                key={m.id}
+                                                title={`${m.result} (${formatClubScoreline(m.scoreline, Boolean(m.isHome))}) ${m.isHome ? "vs" : "@"} ${m.opponent}`}
+                                                className={`inline-flex items-center justify-center w-6 h-6 rounded-md text-[10px] font-black ${badgeStyle} ${isLatest ? "ring-2 ring-offset-1 ring-offset-background ring-foreground/25" : ""}`}
+                                            >
+                                                {m.result?.[0]}
+                                            </span>
+                                        );
+                                    })}
                                 </div>
-                                <div className="min-w-0">
-                                    <div className="flex items-center gap-1.5">
-                                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">
-                                            Home
-                                        </span>
-                                        <span className="text-[10px] font-black px-1.5 py-0 rounded bg-emerald-500/15 text-emerald-500">
-                                            {homeAwayStats.home.ppg} PPG
-                                        </span>
-                                    </div>
-                                    <div className="text-xs md:text-sm font-black text-foreground truncate mt-0.5">
-                                        {homeAwayStats.home.w}W – {homeAwayStats.home.d}D – {homeAwayStats.home.l}L
-                                    </div>
-                                </div>
-                            </div>
+                            )}
 
-                            <div className="flex items-center gap-2.5 bg-surface-2/85 border border-border rounded-xl px-3 py-2.5 min-w-0">
-                                <div className="h-8 w-8 rounded-lg bg-sky-500/15 border border-sky-500/25 text-sky-500 flex items-center justify-center shrink-0">
-                                    <Plane className="h-4 w-4" />
-                                </div>
-                                <div className="min-w-0">
-                                    <div className="flex items-center gap-1.5">
-                                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">
-                                            Away
-                                        </span>
-                                        <span className="text-[10px] font-black px-1.5 py-0 rounded bg-sky-500/15 text-sky-500">
-                                            {homeAwayStats.away.ppg} PPG
-                                        </span>
-                                    </div>
-                                    <div className="text-xs md:text-sm font-black text-foreground truncate mt-0.5">
-                                        {homeAwayStats.away.w}W – {homeAwayStats.away.d}D – {homeAwayStats.away.l}L
-                                    </div>
-                                </div>
-                            </div>
+                            {lastMatch && (
+                                <button
+                                    type="button"
+                                    onClick={() => openSocialModalForMatch(lastMatch.id, "full_time")}
+                                    title="Open 9:16 Result / MOTM Card"
+                                    className="inline-flex items-center gap-1.5 rounded-lg bg-surface-2/80 hover:bg-surface-2 border border-border px-2.5 py-1 text-[11px] font-bold text-foreground transition-colors cursor-pointer"
+                                >
+                                    <span className="text-muted-foreground">Last:</span>
+                                    <span
+                                        className={
+                                            lastMatch.result === "Win"
+                                                ? "text-emerald-500 font-extrabold"
+                                                : lastMatch.result === "Draw"
+                                                  ? "text-amber-500 font-extrabold"
+                                                  : "text-rose-500 font-extrabold"
+                                        }
+                                    >
+                                        {lastMatch.result?.[0]}{" "}
+                                        {formatClubScoreline(lastMatch.scoreline, Boolean(lastMatch.isHome)) || ""}
+                                    </span>
+                                    <span className="truncate max-w-[120px] text-muted-foreground">
+                                        {lastMatch.isHome ? "vs" : "@"} {lastMatch.opponent}
+                                    </span>
+                                </button>
+                            )}
                         </div>
                     </div>
                 </div>
 
                 {/* ========================================================= */}
-                {/* ROLE-TAILORED QUICK STRIP (STEP 3 PERSONALISATION)        */}
+                {/* ZONE 2: SLIM MERGED "ACTION REQUIRED" ROW                 */}
                 {/* ========================================================= */}
-                <div className="flex flex-col gap-2">
-                    <div className="flex items-center justify-between px-0.5 gap-2">
-                        <span className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                            <Sparkles className="h-3.5 w-3.5 text-brand" />
-                            {roleToolkit.title}
+                {mergedActionItems.length > 0 && (
+                    <div className="flex flex-col lg:flex-row lg:items-center gap-2 rounded-2xl border border-border bg-surface-1 px-3.5 py-2.5 shadow-2xs">
+                        <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-500 flex items-center gap-1.5 shrink-0 pr-1">
+                            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                            Action Required
                         </span>
-                        <Link
-                            href="/onboarding?rerun=1&step=3"
-                            className="text-[11px] font-bold text-muted-foreground hover:text-brand transition-colors"
-                        >
-                            Role: <span className="text-foreground capitalize">{roleToolkit.roleBadge}</span> (Change)
-                        </Link>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                        {roleToolkit.actions.map((act) => {
-                            const Icon = act.icon;
-                            const inner = (
-                                <>
-                                    <div className="h-9 w-9 rounded-xl bg-brand/10 border border-brand/25 text-brand flex items-center justify-center shrink-0">
-                                        <Icon className="h-4 w-4" />
-                                    </div>
-                                    <div className="min-w-0 flex-1 text-left">
-                                        <p className="text-xs font-extrabold text-foreground truncate group-hover:text-brand transition-colors">
-                                            {act.label}
-                                        </p>
-                                        <p className="text-[11px] text-muted-foreground truncate mt-0.5">
-                                            {act.sub}
-                                        </p>
-                                    </div>
-                                    <ArrowRight className="h-3.5 w-3.5 text-muted-foreground group-hover:text-brand shrink-0 transition-colors" />
-                                </>
-                            );
-
-                            if (act.onClick) {
+                        <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                            {mergedActionItems.map((item) => {
+                                const toneClasses =
+                                    item.tone === "rose"
+                                        ? "border-rose-500/30 bg-rose-500/5 hover:border-rose-500/50"
+                                        : item.tone === "amber"
+                                          ? "border-amber-500/30 bg-amber-500/5 hover:border-amber-500/50"
+                                          : "border-brand/30 bg-brand/5 hover:border-brand/50";
                                 return (
-                                    <button
-                                        key={act.id}
-                                        type="button"
-                                        onClick={act.onClick}
-                                        className="group flex items-center gap-3 rounded-xl border border-border bg-surface-1 hover:border-brand/40 p-3 transition-all cursor-pointer shadow-2xs"
+                                    <div
+                                        key={item.id}
+                                        className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 transition-colors ${toneClasses}`}
                                     >
-                                        {inner}
-                                    </button>
+                                        <Link
+                                            href={item.href}
+                                            className="min-w-0 flex-1 inline-flex items-center gap-1.5 text-xs font-bold text-foreground hover:text-brand transition-colors"
+                                        >
+                                            <span className="truncate">{item.label}</span>
+                                            <ArrowRight className="h-3 w-3 shrink-0 opacity-70" />
+                                        </Link>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleDismissPriority(item.id)}
+                                            title="Dismiss"
+                                            className="p-0.5 rounded text-muted-foreground hover:text-foreground shrink-0 cursor-pointer"
+                                        >
+                                            <X className="h-3.5 w-3.5" />
+                                        </button>
+                                    </div>
                                 );
-                            }
-
-                            return (
-                                <Link
-                                    key={act.id}
-                                    href={act.href || "/dashboard"}
-                                    className="group flex items-center gap-3 rounded-xl border border-border bg-surface-1 hover:border-brand/40 p-3 transition-all shadow-2xs"
-                                >
-                                    {inner}
-                                </Link>
-                            );
-                        })}
-                    </div>
-                </div>
-
-                {/* ========================================================= */}
-                {/* #20: 3-TAP MATCHWEEK AUTOPILOT STRIP                      */}
-                {/* ========================================================= */}
-                {(nextTrainingSession || nextRoutineTrainingSlot || nextMatch) && (
-                    <div className="rounded-2xl border border-brand/25 bg-surface-1 p-3.5 md:p-4 shadow-2xs space-y-2.5">
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                            <span className="text-[11px] font-extrabold uppercase tracking-wider text-brand flex items-center gap-1.5">
-                                <Zap className="h-3.5 w-3.5 fill-brand text-brand" />
-                                3-Tap Matchweek Autopilot
-                            </span>
-                            <span className="text-[11px] text-muted-foreground font-medium">
-                                Run your whole week&apos;s WhatsApp &amp; secretary admin in 3 taps
-                            </span>
-                        </div>
-
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-                            {/* Tap 1: Midweek Training */}
-                            {nextTrainingSession ? (
-                                <button
-                                    type="button"
-                                    onClick={copyTrainingForWhatsApp}
-                                    className="flex items-center justify-between gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/5 hover:bg-emerald-500/10 p-3 text-left transition-colors cursor-pointer"
-                                >
-                                    <div className="min-w-0">
-                                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-500">
-                                            1. Training Ready ✓
-                                        </span>
-                                        <p className="text-xs font-extrabold text-foreground truncate mt-0.5">
-                                            {copiedWhatsApp === "training"
-                                                ? "Training Briefing Copied!"
-                                                : `Copy ${formatDate(nextTrainingSession.date)} Briefing`}
-                                        </p>
-                                    </div>
-                                    <Copy className="h-4 w-4 text-emerald-500 shrink-0" />
-                                </button>
-                            ) : nextRoutineTrainingSlot ? (
-                                <button
-                                    type="button"
-                                    disabled={isConfirmingWeeklyTraining}
-                                    onClick={handleConfirmWeeklyTraining}
-                                    className="flex items-center justify-between gap-2.5 rounded-xl border border-border bg-surface-2/80 hover:border-emerald-500/40 p-3 text-left transition-colors cursor-pointer"
-                                >
-                                    <div className="min-w-0">
-                                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">
-                                            1. Midweek Training
-                                        </span>
-                                        <p className="text-xs font-extrabold text-foreground truncate mt-0.5">
-                                            {isConfirmingWeeklyTraining
-                                                ? "Scheduling..."
-                                                : `Confirm ${nextRoutineTrainingSlot.dayName} ${nextRoutineTrainingSlot.timeStr}`}
-                                        </p>
-                                    </div>
-                                    <Check className="h-4 w-4 text-emerald-500 shrink-0" />
-                                </button>
-                            ) : (
-                                <Link
-                                    href="/training?add=true"
-                                    className="flex items-center justify-between gap-2.5 rounded-xl border border-border bg-surface-2/80 hover:border-brand/40 p-3 text-left transition-colors"
-                                >
-                                    <div className="min-w-0">
-                                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">
-                                            1. Midweek Training
-                                        </span>
-                                        <p className="text-xs font-extrabold text-foreground truncate mt-0.5">
-                                            + Schedule This Week&apos;s Session
-                                        </p>
-                                    </div>
-                                    <ArrowRight className="h-4 w-4 text-muted-foreground shrink-0" />
-                                </Link>
-                            )}
-
-                            {/* Tap 2: Matchday Availability / Chase Non-Responders (#12) */}
-                            {nextMatch ? (
-                                nonResponderMatchPlayers.length > 0 &&
-                                (nextMatch.rsvpCounts?.total || 0) > 0 ? (
-                                    <button
-                                        type="button"
-                                        onClick={copyChaseNonResponders}
-                                        className="flex items-center justify-between gap-2.5 rounded-xl border border-amber-500/35 bg-amber-500/5 hover:bg-amber-500/10 p-3 text-left transition-colors cursor-pointer"
-                                    >
-                                        <div className="min-w-0">
-                                            <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-500">
-                                                2. {nextMatch.rsvpCounts?.available || 0} In • Chase Pending
-                                            </span>
-                                            <p className="text-xs font-extrabold text-foreground truncate mt-0.5">
-                                                {copiedChaseNudge
-                                                    ? "Chase Nudge Copied!"
-                                                    : `Chase ${nonResponderMatchPlayers.length} Non-Responders`}
-                                            </p>
-                                        </div>
-                                        <Users className="h-4 w-4 text-amber-500 shrink-0" />
-                                    </button>
-                                ) : (
-                                    <button
-                                        type="button"
-                                        onClick={copyMatchForWhatsApp}
-                                        className="flex items-center justify-between gap-2.5 rounded-xl border border-brand/30 bg-brand/5 hover:bg-brand/10 p-3 text-left transition-colors cursor-pointer"
-                                    >
-                                        <div className="min-w-0">
-                                            <span className="text-[10px] font-extrabold uppercase tracking-wider text-brand">
-                                                2. Matchday RSVP ({nextMatch.opponent})
-                                            </span>
-                                            <p className="text-xs font-extrabold text-foreground truncate mt-0.5">
-                                                {copiedWhatsApp === "match"
-                                                    ? "Match RSVP Copied!"
-                                                    : "Copy WhatsApp Match RSVP"}
-                                            </p>
-                                        </div>
-                                        <Copy className="h-4 w-4 text-brand shrink-0" />
-                                    </button>
-                                )
-                            ) : (
-                                <Link
-                                    href="/matches?add=true"
-                                    className="flex items-center justify-between gap-2.5 rounded-xl border border-border bg-surface-2/80 hover:border-brand/40 p-3 text-left transition-colors"
-                                >
-                                    <div className="min-w-0">
-                                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">
-                                            2. Matchday Fixture
-                                        </span>
-                                        <p className="text-xs font-extrabold text-foreground truncate mt-0.5">
-                                            + Add Next Match
-                                        </p>
-                                    </div>
-                                    <ArrowRight className="h-4 w-4 text-muted-foreground shrink-0" />
-                                </Link>
-                            )}
-
-                            {/* Tap 3: Ref & Away Secretary Confirmation Pack (#13) */}
-                            {nextMatch ? (
-                                <button
-                                    type="button"
-                                    onClick={copyRefAndOppositionConfirmation}
-                                    className="flex items-center justify-between gap-2.5 rounded-xl border border-sky-500/30 bg-sky-500/5 hover:bg-sky-500/10 p-3 text-left transition-colors cursor-pointer"
-                                >
-                                    <div className="min-w-0">
-                                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-sky-500">
-                                            3. {nextMatch.isHome ? "Secretary & Ref Pack" : "Away Travel Pack"}
-                                        </span>
-                                        <p className="text-xs font-extrabold text-foreground truncate mt-0.5">
-                                            {copiedRefPack
-                                                ? "Confirmation Pack Copied!"
-                                                : nextMatch.isHome
-                                                  ? "Copy Ref & Away Confirmation"
-                                                  : "Copy Away Venue & Map Pin"}
-                                        </p>
-                                    </div>
-                                    <Shield className="h-4 w-4 text-sky-500 shrink-0" />
-                                </button>
-                            ) : (
-                                <Link
-                                    href="/league"
-                                    className="flex items-center justify-between gap-2.5 rounded-xl border border-border bg-surface-2/80 hover:border-brand/40 p-3 text-left transition-colors"
-                                >
-                                    <div className="min-w-0">
-                                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">
-                                            3. Division Sync
-                                        </span>
-                                        <p className="text-xs font-extrabold text-foreground truncate mt-0.5">
-                                            Connect FA Full-Time / League
-                                        </p>
-                                    </div>
-                                    <Trophy className="h-4 w-4 text-muted-foreground shrink-0" />
-                                </Link>
-                            )}
+                            })}
                         </div>
                     </div>
                 )}
 
                 {/* ========================================================= */}
-                {/* #6: POST-MATCH "FULL-TIME WHISTLE" 15-SECOND LOGGER       */}
+                {/* CONDITIONAL POST-MATCH "FULL-TIME WHISTLE" LOGGER         */}
                 {/* ========================================================= */}
                 {justLoggedMatchId && !fullTimeWhistleMatch && (
-                    <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
-                            <div className="h-10 w-10 rounded-xl bg-emerald-500 text-white flex items-center justify-center shrink-0">
-                                <Trophy className="h-5 w-5" />
+                    <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="h-8 w-8 rounded-xl bg-emerald-500 text-white flex items-center justify-center shrink-0">
+                                <Trophy className="h-4 w-4" />
                             </div>
-                            <div className="min-w-0">
-                                <p className="text-sm font-black text-foreground">
-                                    Full-Time Result Saved!
-                                </p>
-                                <p className="text-xs text-muted-foreground">
-                                    Share your 9:16 Full-Time or Man of the Match graphic straight to Instagram & WhatsApp.
-                                </p>
-                            </div>
+                            <p className="text-sm font-black text-foreground truncate">
+                                Full-Time Result Saved
+                            </p>
                         </div>
                         <div className="flex items-center gap-2 flex-wrap shrink-0">
                             <Button
@@ -3044,7 +2994,7 @@ export default function DashboardPage() {
 
                 {fullTimeWhistleMatch && (
                     <div
-                        className="rounded-2xl border border-amber-500/40 bg-surface-1 p-4 md:p-5 shadow-xs space-y-4"
+                        className="rounded-2xl border border-amber-500/40 bg-surface-1 p-4 md:p-5 shadow-xs space-y-3.5"
                         style={{
                             backgroundImage:
                                 "radial-gradient(ellipse at top right, rgba(245, 158, 11, 0.12) 0%, transparent 65%)",
@@ -3064,9 +3014,6 @@ export default function DashboardPage() {
                                 <h2 className="text-base md:text-lg font-black text-foreground mt-1">
                                     Log result {fullTimeWhistleMatch.isHome ? "vs" : "away at"} {fullTimeWhistleMatch.opponent}
                                 </h2>
-                                <p className="text-xs text-muted-foreground">
-                                    Tap in the final score, scorers and MOTM in 15 seconds to update your season stats & unlock your 9:16 result card.
-                                </p>
                             </div>
                             <button
                                 type="button"
@@ -3081,7 +3028,6 @@ export default function DashboardPage() {
                         </div>
 
                         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
-                            {/* Score Steppers */}
                             <div className="lg:col-span-5 grid grid-cols-2 gap-2.5">
                                 <div className="rounded-xl border border-border bg-surface-2/80 p-3 text-center">
                                     <p className="text-[10px] font-extrabold uppercase tracking-wider text-brand truncate">
@@ -3138,7 +3084,6 @@ export default function DashboardPage() {
                                 </div>
                             </div>
 
-                            {/* Scorers, Assists & MOTM */}
                             <div className="lg:col-span-7 space-y-2.5">
                                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                                     <input
@@ -3228,88 +3173,20 @@ export default function DashboardPage() {
                 )}
 
                 {/* ========================================================= */}
-                {/* #1: NEEDS ATTENTION / MANAGER'S TO-DO STRIP               */}
+                {/* ZONE 3: 2-COLUMN UP NEXT ROW (60% MATCHDAY / 40% TRAINING) */}
                 {/* ========================================================= */}
-                {actionItems.length > 0 && (
-                    <div className="flex flex-col gap-2">
-                        <div className="flex items-center justify-between px-0.5">
-                            <span className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                                <AlertCircle className="h-3.5 w-3.5 text-amber-500" />
-                                Needs Attention ({actionItems.length})
-                            </span>
-                        </div>
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                            {actionItems.map(item => {
-                                const toneClasses =
-                                    item.tone === "rose"
-                                        ? "border-rose-500/30 bg-rose-500/5"
-                                        : item.tone === "amber"
-                                            ? "border-amber-500/30 bg-amber-500/5"
-                                            : "border-brand/30 bg-brand/5";
-                                return (
-                                    <div
-                                        key={item.id}
-                                        className={`flex items-center justify-between gap-2.5 rounded-xl border p-3 transition-colors ${toneClasses}`}
-                                    >
-                                        <Link href={item.href} className="min-w-0 flex-1 group">
-                                            <p className="text-xs font-bold text-foreground truncate group-hover:text-brand transition-colors">
-                                                {item.label}
-                                            </p>
-                                            <p className="text-[11px] text-muted-foreground truncate mt-0.5">
-                                                {item.sub}
-                                            </p>
-                                        </Link>
-                                        <div className="flex items-center gap-1 shrink-0">
-                                            <Link
-                                                href={item.href}
-                                                className="h-7 px-2.5 rounded-lg bg-surface-1 border border-border text-[11px] font-bold text-foreground hover:border-brand/40 flex items-center gap-1"
-                                            >
-                                                Open <ArrowRight className="h-3 w-3" />
-                                            </Link>
-                                            <button
-                                                type="button"
-                                                onClick={() => handleDismissPriority(item.id)}
-                                                title="Dismiss for today"
-                                                className="h-7 w-7 rounded-lg bg-surface-1 border border-border text-muted-foreground hover:text-emerald-500 flex items-center justify-center"
-                                            >
-                                                <Check className="h-3.5 w-3.5" />
-                                            </button>
-                                        </div>
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    </div>
-                )}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
 
-                {/* ========================================================= */}
-                {/* COLLAPSIBLE 7-DAY "THIS WEEK AT A GLANCE" STRIP           */}
-                {/* ========================================================= */}
-                <WeeklyFootballCalendar
-                    matches={matches}
-                    trainings={trainingSessions}
-                    title="This Week at a Glance"
-                    daysToShow={7}
-                    onSelectMatch={(id) => router.push(`/matchday-xi?match=${id}`)}
-                />
-
-                {/* ========================================================= */}
-                {/* MATCHDAY & TRAINING BRIEFING ROW (3 CARDS)                */}
-                {/* Next Match + Next Training + Last Match Quick Recap       */}
-                {/* ========================================================= */}
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-
-                    {/* CARD A: BROADCAST-STYLE NEXT MATCH + READINESS BAR */}
+                    {/* LEFT (60% / 7 COLS): NEXT MATCHDAY */}
                     <Card
-                        className="relative border-brand/30 bg-surface-1 shadow-xs flex flex-col justify-between overflow-hidden"
+                        className="lg:col-span-7 relative border-brand/30 bg-surface-1 shadow-xs flex flex-col justify-between overflow-visible"
                         style={{
                             backgroundImage: `radial-gradient(ellipse at top right, ${clubAccentHex}14 0%, transparent 65%)`,
                         }}
                     >
-                        <CardContent className="p-4 md:p-5 flex flex-col justify-between h-full gap-3.5">
-                            <div>
-                                {/* Header Row */}
-                                <div className="flex items-center justify-between gap-2 mb-3">
+                        <CardContent className="p-4 md:p-5 flex flex-col justify-between h-full gap-4">
+                            <div className="space-y-3.5">
+                                <div className="flex items-center justify-between gap-2">
                                     <span className="text-[11px] font-extrabold uppercase tracking-wider text-brand flex items-center gap-1.5">
                                         <Zap className="h-3.5 w-3.5 fill-brand text-brand" />
                                         Next Matchday
@@ -3330,7 +3207,7 @@ export default function DashboardPage() {
 
                                 {nextMatch ? (
                                     <div className="space-y-3">
-                                        {/* Broadcast Crest-vs-Crest Box (Strict Home Left vs Away Right) */}
+                                        {/* Crest-vs-Crest Fixture Header */}
                                         {(() => {
                                             const ourTeamSide = {
                                                 name: settings.name || "Our Club",
@@ -3350,9 +3227,9 @@ export default function DashboardPage() {
                                             const awaySide = nextMatch.isHome ? oppTeamSide : ourTeamSide;
 
                                             return (
-                                                <div className="rounded-xl border border-border bg-surface-2/65 p-3">
-                                                    <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-                                                        {/* HOME TEAM (ALWAYS LEFT) */}
+                                                <div className="rounded-xl border border-border bg-surface-2/65 p-3.5">
+                                                    <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3">
+                                                        {/* HOME TEAM */}
                                                         <div className="flex flex-col items-center text-center min-w-0">
                                                             <span className="text-[9px] font-extrabold uppercase tracking-widest text-emerald-500 mb-1">
                                                                 Home
@@ -3376,7 +3253,7 @@ export default function DashboardPage() {
                                                                     {homeSide.initials}
                                                                 </div>
                                                             )}
-                                                            <span className={`text-xs font-black truncate max-w-full mt-1.5 ${homeSide.isOurs ? "text-brand" : "text-foreground"}`}>
+                                                            <span className={`text-xs md:text-sm font-black truncate max-w-full mt-1.5 ${homeSide.isOurs ? "text-brand" : "text-foreground"}`}>
                                                                 {homeSide.name}
                                                             </span>
                                                             {homeSide.pos && (
@@ -3386,12 +3263,12 @@ export default function DashboardPage() {
                                                             )}
                                                         </div>
 
-                                                        {/* CENTRE KICKOFF / VS */}
-                                                        <div className="flex flex-col items-center justify-center px-1.5 text-center">
+                                                        {/* CENTRE DATE & KICK-OFF */}
+                                                        <div className="flex flex-col items-center justify-center px-2 text-center">
                                                             <span className="text-[10px] font-extrabold uppercase tracking-widest text-muted-foreground">
                                                                 {formatDate(nextMatch.date)}
                                                             </span>
-                                                            <span className="my-1 px-2.5 py-1 rounded-lg bg-surface-1 border border-border text-sm font-black font-mono text-foreground shadow-2xs">
+                                                            <span className="my-1 px-3 py-1 rounded-lg bg-surface-1 border border-border text-sm font-black font-mono text-foreground shadow-2xs">
                                                                 {nextMatch.time || "TBC"}
                                                             </span>
                                                             <span className="text-[9px] font-bold uppercase tracking-wider text-muted-foreground">
@@ -3399,7 +3276,7 @@ export default function DashboardPage() {
                                                             </span>
                                                         </div>
 
-                                                        {/* AWAY TEAM (ALWAYS RIGHT) */}
+                                                        {/* AWAY TEAM */}
                                                         <div className="flex flex-col items-center text-center min-w-0">
                                                             <span className="text-[9px] font-extrabold uppercase tracking-widest text-sky-500 mb-1">
                                                                 Away
@@ -3423,7 +3300,7 @@ export default function DashboardPage() {
                                                                     {awaySide.initials}
                                                                 </div>
                                                             )}
-                                                            <span className={`text-xs font-black truncate max-w-full mt-1.5 ${awaySide.isOurs ? "text-brand" : "text-foreground"}`}>
+                                                            <span className={`text-xs md:text-sm font-black truncate max-w-full mt-1.5 ${awaySide.isOurs ? "text-brand" : "text-foreground"}`}>
                                                                 {awaySide.name}
                                                             </span>
                                                             {awaySide.pos && (
@@ -3444,76 +3321,58 @@ export default function DashboardPage() {
                                             );
                                         })()}
 
-                                        {/* Matchday Readiness Strip (XI / Bench / Scout Brief) */}
-                                        <div className="space-y-1.5">
-                                            <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground px-0.5">
-                                                <span>Matchday Readiness</span>
-                                                <span className="text-foreground">
-                                                    {[
-                                                        nextMatchReadiness.startersCount >= 11,
-                                                        nextMatchReadiness.subsCount >= 3,
-                                                        nextMatchReadiness.scoutReady,
-                                                    ].filter(Boolean).length}
-                                                    /3 Ready
+                                        {/* Compact Single-Line RSVP Summary + Status Chips */}
+                                        <div className="flex items-center justify-between gap-2 flex-wrap rounded-xl bg-surface-2/60 border border-border px-3 py-2 text-xs">
+                                            <div className="flex items-center gap-1.5 font-bold text-muted-foreground">
+                                                <Users className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                                                <span>
+                                                    <strong className="text-emerald-500">{nextMatch.rsvpCounts?.available || 0} In</strong>
+                                                    {" • "}
+                                                    <strong className="text-rose-500">{nextMatch.rsvpCounts?.unavailable || 0} Out</strong>
+                                                    {(nextMatch.rsvpCounts?.maybe || 0) > 0 && (
+                                                        <>
+                                                            {" • "}
+                                                            <strong className="text-amber-500">{nextMatch.rsvpCounts?.maybe} Maybe</strong>
+                                                        </>
+                                                    )}
+                                                    {" • "}
+                                                    <span className="text-muted-foreground">{nonResponderMatchPlayers.length} Pending</span>
                                                 </span>
                                             </div>
-                                            <div className="grid grid-cols-3 gap-1.5">
+
+                                            <div className="flex items-center gap-1.5 flex-wrap">
                                                 <Link
                                                     href={`/matchday-xi?match=${nextMatch.id}`}
-                                                    className={`rounded-lg border px-2 py-1.5 text-center transition-colors ${
+                                                    className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold transition-colors ${
                                                         nextMatchReadiness.startersCount >= 11
                                                             ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-500"
-                                                            : nextMatchReadiness.startersCount > 0
-                                                                ? "bg-amber-500/10 border-amber-500/30 text-amber-500"
-                                                                : "bg-surface-2 border-border text-muted-foreground hover:border-brand/40"
+                                                            : "bg-surface-1 border-border text-muted-foreground hover:border-brand/40 hover:text-foreground"
                                                     }`}
                                                 >
-                                                    <div className="text-[9px] font-bold uppercase tracking-wider opacity-80">Starting XI</div>
-                                                    <div className="text-xs font-black mt-0.5">
-                                                        {nextMatchReadiness.startersCount}/11 {nextMatchReadiness.startersCount >= 11 ? "✓" : ""}
-                                                    </div>
+                                                    {nextMatchReadiness.startersCount >= 11
+                                                        ? "XI Set ✓"
+                                                        : `XI ${nextMatchReadiness.startersCount}/11`}
                                                 </Link>
-
                                                 <Link
-                                                    href={`/matchday-xi?match=${nextMatch.id}`}
-                                                    className={`rounded-lg border px-2 py-1.5 text-center transition-colors ${
-                                                        nextMatchReadiness.subsCount >= 5
-                                                            ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-500"
-                                                            : nextMatchReadiness.subsCount > 0
-                                                                ? "bg-sky-500/10 border-sky-500/30 text-sky-500"
-                                                                : "bg-surface-2 border-border text-muted-foreground hover:border-brand/40"
-                                                    }`}
-                                                >
-                                                    <div className="text-[9px] font-bold uppercase tracking-wider opacity-80">Bench</div>
-                                                    <div className="text-xs font-black mt-0.5">
-                                                        {nextMatchReadiness.subsCount}/5 {nextMatchReadiness.subsCount >= 5 ? "✓" : ""}
-                                                    </div>
-                                                </Link>
-
-                                                <Link
-                                                    href={`/opposition?team=${encodeURIComponent(nextMatch.opponent)}`}
-                                                    className={`rounded-lg border px-2 py-1.5 text-center transition-colors ${
+                                                    href={
+                                                        nextMatchReadiness.scoutReady
+                                                            ? `/opposition?team=${encodeURIComponent(nextMatch.opponent)}`
+                                                            : "/scout"
+                                                    }
+                                                    className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-extrabold transition-colors ${
                                                         nextMatchReadiness.scoutReady
                                                             ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-500"
-                                                            : "bg-surface-2 border-border text-muted-foreground hover:border-brand/40"
+                                                            : "bg-surface-1 border-border text-muted-foreground hover:border-brand/40 hover:text-foreground"
                                                     }`}
                                                 >
-                                                    <div className="text-[9px] font-bold uppercase tracking-wider opacity-80">Scout</div>
-                                                    <div className="text-xs font-black mt-0.5">
-                                                        {nextMatchReadiness.scoutReady ? "Ready ✓" : "+ Add"}
-                                                    </div>
+                                                    {nextMatchReadiness.scoutReady ? "Scouted ✓" : "Scout"}
                                                 </Link>
                                             </div>
                                         </div>
                                     </div>
                                 ) : (
-                                    <div className="py-6 text-center">
+                                    <div className="py-8 text-center">
                                         <p className="text-sm font-semibold text-muted-foreground">No upcoming fixture scheduled</p>
-                                        {settings.normalMatchday && (
-                                            <p className="text-[11px] text-muted-foreground mt-0.5">
-                                                Usual matchday: {settings.normalMatchday}
-                                            </p>
-                                        )}
                                         <Link href="/matches?add=true" className="text-xs font-bold text-brand hover:underline mt-1.5 inline-block">
                                             + Add Fixture
                                         </Link>
@@ -3522,117 +3381,94 @@ export default function DashboardPage() {
                             </div>
 
                             {nextMatch && (
-                                <div className="space-y-2 pt-3 border-t border-border">
-                                    {nextOpponentScoutBrief && (
-                                        <div className="rounded-lg bg-surface-2/80 border border-brand/25 p-2.5 text-[11px] space-y-1">
-                                            <div className="flex items-center justify-between gap-2">
-                                                <span className="font-extrabold uppercase tracking-wider text-brand text-[10px]">
-                                                    🎯 Scout Brief ({nextOpponentScoutBrief.formation})
-                                                </span>
-                                                {nextOpponentScoutBrief.voiceNotesCount > 0 && (
-                                                    <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-brand/15 text-brand">
-                                                        🎙️ {nextOpponentScoutBrief.voiceNotesCount} Voice Note{nextOpponentScoutBrief.voiceNotesCount > 1 ? "s" : ""}
-                                                    </span>
-                                                )}
-                                            </div>
-                                            {nextOpponentScoutBrief.weaknesses && (
-                                                <p className="text-muted-foreground truncate" title={nextOpponentScoutBrief.weaknesses}>
-                                                    <strong className="text-emerald-500">Exploit:</strong> {nextOpponentScoutBrief.weaknesses}
-                                                </p>
-                                            )}
-                                            {nextOpponentScoutBrief.dangerMen && (
-                                                <p className="text-muted-foreground truncate" title={nextOpponentScoutBrief.dangerMen}>
-                                                    <strong className="text-amber-500">Threats:</strong> {nextOpponentScoutBrief.dangerMen}
-                                                </p>
-                                            )}
-                                            {!nextOpponentScoutBrief.weaknesses && nextOpponentScoutBrief.strengths && (
-                                                <p className="text-muted-foreground truncate" title={nextOpponentScoutBrief.strengths}>
-                                                    <strong className="text-sky-500">Strengths:</strong> {nextOpponentScoutBrief.strengths}
-                                                </p>
-                                            )}
-                                        </div>
-                                    )}
-                                    <div className="space-y-1.5">
-                                        <div className="flex items-center justify-between rounded-lg bg-surface-2/70 border border-border px-2.5 py-1.5 text-[11px]">
-                                            <span className="font-bold text-muted-foreground flex items-center gap-1.5">
-                                                <Users className="h-3 w-3 text-emerald-500" />
-                                                {nextMatch.rsvpCounts && nextMatch.rsvpCounts.total > 0 ? (
-                                                    <span>
-                                                        <strong className="text-emerald-500">{nextMatch.rsvpCounts.available} In</strong>
-                                                        {" • "}
-                                                        <strong className="text-amber-500">{nextMatch.rsvpCounts.maybe} ?</strong>
-                                                        {" • "}
-                                                        <strong className="text-rose-500">{nextMatch.rsvpCounts.unavailable} Out</strong>
-                                                    </span>
-                                                ) : (
-                                                    <span>0 player RSVPs yet</span>
-                                                )}
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-3 border-t border-border">
+                                    <Link
+                                        href={`/matchday-xi?match=${nextMatch.id}`}
+                                        className="h-9 px-3.5 rounded-lg bg-brand hover:bg-brand/90 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors"
+                                    >
+                                        Matchday Planner <ArrowRight className="h-3.5 w-3.5" />
+                                    </Link>
+
+                                    <div ref={matchShareMenuRef} className="relative">
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="sm"
+                                            onClick={() => setMatchShareMenuOpen((o) => !o)}
+                                            className="h-9 w-full text-xs font-bold justify-center gap-1.5"
+                                        >
+                                            <Share2 className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                                            <span className="truncate">
+                                                {copiedWhatsApp === "match" ||
+                                                copiedRsvpLink === "match" ||
+                                                copiedChaseNudge ||
+                                                copiedRefPack
+                                                    ? "Copied to Clipboard ✓"
+                                                    : "Share / WhatsApp"}
                                             </span>
-                                            <button
-                                                type="button"
-                                                onClick={copyMatchRsvpLink}
-                                                className="inline-flex items-center gap-1 font-extrabold text-brand hover:underline"
-                                            >
-                                                <Link2 className="h-3 w-3" />
-                                                {copiedRsvpLink === "match" ? "RSVP Link Copied!" : "1-Tap RSVP Link"}
-                                            </button>
-                                        </div>
-                                        {(nonResponderMatchPlayers.length > 0 || nextMatch) && (
-                                            <div className="flex items-center justify-between gap-2 text-[11px] px-0.5">
-                                                {nonResponderMatchPlayers.length > 0 ? (
+                                            <ChevronDown className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                                        </Button>
+
+                                        {matchShareMenuOpen && (
+                                            <div className="absolute right-0 bottom-full mb-1.5 w-64 rounded-xl border border-border bg-surface-1 p-1.5 shadow-xl z-40 space-y-0.5">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        copyMatchForWhatsApp();
+                                                        setMatchShareMenuOpen(false);
+                                                    }}
+                                                    className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-bold text-foreground hover:bg-surface-2 text-left cursor-pointer"
+                                                >
+                                                    <span>Copy Match RSVP</span>
+                                                    <Copy className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        copyMatchRsvpLink();
+                                                        setMatchShareMenuOpen(false);
+                                                    }}
+                                                    className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-bold text-foreground hover:bg-surface-2 text-left cursor-pointer"
+                                                >
+                                                    <span>Copy 1-Tap RSVP Link</span>
+                                                    <Link2 className="h-3.5 w-3.5 text-brand shrink-0" />
+                                                </button>
+                                                {nonResponderMatchPlayers.length > 0 && (
                                                     <button
                                                         type="button"
-                                                        onClick={copyChaseNonResponders}
-                                                        className="font-bold text-amber-500 hover:underline truncate cursor-pointer"
+                                                        onClick={() => {
+                                                            copyChaseNonResponders();
+                                                            setMatchShareMenuOpen(false);
+                                                        }}
+                                                        className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-bold text-amber-500 hover:bg-surface-2 text-left cursor-pointer"
                                                     >
-                                                        {copiedChaseNudge
-                                                            ? "✓ Non-responder list copied!"
-                                                            : `⏳ Chase ${nonResponderMatchPlayers.length} non-responders`}
+                                                        <span>Chase Pending ({nonResponderMatchPlayers.length})</span>
+                                                        <Users className="h-3.5 w-3.5 shrink-0" />
                                                     </button>
-                                                ) : (
-                                                    <span className="text-emerald-500 font-bold">✓ Full squad replied</span>
                                                 )}
                                                 <button
                                                     type="button"
-                                                    onClick={copyRefAndOppositionConfirmation}
-                                                    className="font-bold text-sky-500 hover:underline shrink-0 cursor-pointer"
+                                                    onClick={() => {
+                                                        copyRefAndOppositionConfirmation();
+                                                        setMatchShareMenuOpen(false);
+                                                    }}
+                                                    className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-bold text-sky-500 hover:bg-surface-2 text-left cursor-pointer"
                                                 >
-                                                    {copiedRefPack
-                                                        ? "✓ Pack copied!"
-                                                        : nextMatch.isHome
-                                                          ? "📋 Ref & Away Pack"
-                                                          : "🗺️ Travel & Map Pin"}
+                                                    <span>
+                                                        {nextMatch.isHome ? "Ref & Away Pack" : "Away Travel & Map Pin"}
+                                                    </span>
+                                                    <Shield className="h-3.5 w-3.5 shrink-0" />
                                                 </button>
                                             </div>
                                         )}
-                                        <div className="grid grid-cols-2 gap-2">
-                                            <Button
-                                                type="button"
-                                                variant="outline"
-                                                size="sm"
-                                                onClick={copyMatchForWhatsApp}
-                                                className="h-8 text-xs font-semibold w-full truncate"
-                                            >
-                                                <Copy className="h-3.5 w-3.5 mr-1.5 shrink-0 text-emerald-500" />
-                                                <span className="truncate">
-                                                    {copiedWhatsApp === "match" ? "Copied!" : "WhatsApp Copy"}
-                                                </span>
-                                            </Button>
-                                            <Link
-                                                href={`/matchday-xi?match=${nextMatch.id}`}
-                                                className="h-8 px-3 rounded-md bg-brand hover:bg-brand/90 text-white text-xs font-bold inline-flex items-center justify-center gap-1 transition-colors"
-                                            >
-                                                Matchday Planner <ArrowRight className="h-3.5 w-3.5" />
-                                            </Link>
-                                        </div>
                                     </div>
                                 </div>
                             )}
                         </CardContent>
                     </Card>
 
-                    {/* CARD B: NEXT TRAINING + WHATSAPP COPY */}
-                    <Card className="border-border bg-surface-1 shadow-xs flex flex-col justify-between overflow-hidden">
+                    {/* RIGHT (40% / 5 COLS): NEXT TRAINING */}
+                    <Card className="lg:col-span-5 border-border bg-surface-1 shadow-xs flex flex-col justify-between overflow-hidden">
                         <CardContent className="p-4 md:p-5 flex flex-col justify-between h-full gap-4">
                             <div>
                                 <div className="flex items-center justify-between gap-2 mb-3">
@@ -3655,7 +3491,7 @@ export default function DashboardPage() {
                                         <div className="text-xl md:text-2xl font-black text-foreground tracking-tight truncate">
                                             {nextTrainingSession.focus || nextTrainingSession.topic || "Team Training"}
                                         </div>
-                                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground font-medium">
+                                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground font-medium">
                                             <span className="inline-flex items-center gap-1.5">
                                                 <Calendar className="h-3.5 w-3.5 text-emerald-500" />
                                                 {formatDate(nextTrainingSession.date)}
@@ -3671,38 +3507,32 @@ export default function DashboardPage() {
                                         </div>
                                     </div>
                                 ) : (
-                                    <div className="py-4 text-center space-y-2.5">
+                                    <div className="py-6 text-center space-y-2.5">
                                         <p className="text-sm font-semibold text-muted-foreground">No upcoming session scheduled</p>
                                         {nextRoutineTrainingSlot ? (
-                                            <div className="space-y-2">
-                                                <p className="text-[11px] text-muted-foreground">
-                                                    Usual routine: <strong className="text-foreground">{nextRoutineTrainingSlot.dayName}</strong> at{" "}
-                                                    <strong className="text-foreground">{nextRoutineTrainingSlot.timeStr}</strong>
-                                                </p>
-                                                <Button
-                                                    type="button"
-                                                    size="sm"
-                                                    disabled={isConfirmingWeeklyTraining}
-                                                    onClick={handleConfirmWeeklyTraining}
-                                                    className="h-8 px-3.5 text-xs font-extrabold bg-emerald-600 hover:bg-emerald-500 text-white shadow-2xs"
-                                                >
-                                                    {isConfirmingWeeklyTraining ? (
-                                                        <>
-                                                            <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
-                                                            Scheduling...
-                                                        </>
-                                                    ) : (
-                                                        <>
-                                                            <Check className="h-3.5 w-3.5 mr-1.5" />
-                                                            Confirm {formatDate(nextRoutineTrainingSlot.dateStr)} • {nextRoutineTrainingSlot.timeStr}
-                                                        </>
-                                                    )}
-                                                </Button>
-                                            </div>
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                disabled={isConfirmingWeeklyTraining}
+                                                onClick={handleConfirmWeeklyTraining}
+                                                className="h-8 px-3.5 text-xs font-extrabold bg-emerald-600 hover:bg-emerald-500 text-white shadow-2xs"
+                                            >
+                                                {isConfirmingWeeklyTraining ? (
+                                                    <>
+                                                        <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                                                        Scheduling...
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <Check className="h-3.5 w-3.5 mr-1.5" />
+                                                        Confirm {formatDate(nextRoutineTrainingSlot.dateStr)} • {nextRoutineTrainingSlot.timeStr}
+                                                    </>
+                                                )}
+                                            </Button>
                                         ) : null}
                                         <div>
                                             <Link href="/training?add=true" className="text-xs font-bold text-emerald-500 hover:underline inline-block">
-                                                + Custom Training Session
+                                                + Schedule Session
                                             </Link>
                                         </div>
                                     </div>
@@ -3710,146 +3540,27 @@ export default function DashboardPage() {
                             </div>
 
                             {nextTrainingSession && (
-                                <div className="space-y-1.5 pt-3 border-t border-border">
-                                    <div className="flex items-center justify-between rounded-lg bg-surface-2/70 border border-border px-2.5 py-1.5 text-[11px]">
-                                        <span className="text-muted-foreground font-semibold">
-                                            Share passwordless squad check-in
+                                <div className="grid grid-cols-2 gap-2 pt-3 border-t border-border">
+                                    <Link
+                                        href={`/training/${nextTrainingSession.id}`}
+                                        className="h-9 px-3 rounded-lg bg-surface-2 hover:bg-accent border border-border text-foreground text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
+                                    >
+                                        Open Session <ArrowRight className="h-3.5 w-3.5" />
+                                    </Link>
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={copyTrainingForWhatsApp}
+                                        className="h-9 text-xs font-bold w-full truncate"
+                                    >
+                                        <Copy className="h-3.5 w-3.5 mr-1.5 shrink-0 text-emerald-500" />
+                                        <span className="truncate">
+                                            {copiedWhatsApp === "training" ? "Copied ✓" : "Copy WhatsApp"}
                                         </span>
-                                        <button
-                                            type="button"
-                                            onClick={copyTrainingRsvpLink}
-                                            className="inline-flex items-center gap-1 font-extrabold text-emerald-500 hover:underline"
-                                        >
-                                            <Link2 className="h-3 w-3" />
-                                            {copiedRsvpLink === "training" ? "Link Copied!" : "1-Tap RSVP Link"}
-                                        </button>
-                                    </div>
-                                    <div className="grid grid-cols-2 gap-2">
-                                        <Button
-                                            type="button"
-                                            variant="outline"
-                                            size="sm"
-                                            onClick={copyTrainingForWhatsApp}
-                                            className="h-8 text-xs font-semibold w-full truncate"
-                                        >
-                                            <Copy className="h-3.5 w-3.5 mr-1.5 shrink-0 text-emerald-500" />
-                                            <span className="truncate">
-                                                {copiedWhatsApp === "training" ? "Copied for WhatsApp!" : "WhatsApp Copy"}
-                                            </span>
-                                        </Button>
-                                        <Link
-                                            href={`/training/${nextTrainingSession.id}`}
-                                            className="h-8 px-3 rounded-md bg-surface-2 hover:bg-accent border border-border text-foreground text-xs font-bold inline-flex items-center justify-center gap-1 transition-colors"
-                                        >
-                                            Register <ArrowRight className="h-3.5 w-3.5" />
-                                        </Link>
-                                    </div>
+                                    </Button>
                                 </div>
                             )}
-                        </CardContent>
-                    </Card>
-
-                    {/* CARD C: LAST MATCH QUICK RECAP (Addition #1) */}
-                    <Card className="border-border bg-surface-1 shadow-xs flex flex-col justify-between overflow-hidden">
-                        <CardContent className="p-4 md:p-5 flex flex-col justify-between h-full gap-4">
-                            <div>
-                                <div className="flex items-center justify-between gap-2 mb-3">
-                                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                                        <Award className="h-3.5 w-3.5 text-amber-500" />
-                                        Last Match Recap
-                                    </span>
-                                    {lastMatch && (
-                                        <span className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${
-                                            lastMatch.result === "Win"
-                                                ? "bg-emerald-500/15 text-emerald-500 border-emerald-500/30"
-                                                : lastMatch.result === "Draw"
-                                                    ? "bg-amber-500/15 text-amber-500 border-amber-500/30"
-                                                    : "bg-rose-500/15 text-rose-500 border-rose-500/30"
-                                        }`}>
-                                            {lastMatch.result}
-                                        </span>
-                                    )}
-                                </div>
-
-                                {lastMatch ? (
-                                    <div className="space-y-2">
-                                        <div className="flex items-baseline justify-between gap-2">
-                                            <div className="flex items-center gap-1.5 min-w-0">
-                                                <span className="text-lg md:text-xl font-black text-foreground truncate">
-                                                    {lastMatch.isHome ? "vs" : "@"} {lastMatch.opponent}
-                                                </span>
-                                                {lastOppPos && (
-                                                    <span className="text-[11px] font-extrabold px-1.5 py-0.5 rounded bg-surface-2 border border-border text-muted-foreground shrink-0">
-                                                        #{lastOppPos}
-                                                    </span>
-                                                )}
-                                            </div>
-                                            <span className="text-xl md:text-2xl font-black text-foreground font-mono shrink-0">
-                                                {formatClubScoreline(lastMatch.scoreline, Boolean(lastMatch.isHome)) || "—"}
-                                            </span>
-                                        </div>
-
-                                        <div className="space-y-1 pt-1 text-xs">
-                                            {lastMatch.goalscorers ? (
-                                                <p className="text-muted-foreground truncate" title={lastMatch.goalscorers}>
-                                                    ⚽ <strong className="text-foreground">Goals:</strong> {lastMatch.goalscorers}
-                                                </p>
-                                            ) : (
-                                                <p className="text-muted-foreground text-[11px]">No goalscorers logged</p>
-                                            )}
-                                            {lastMatch.assists && (
-                                                <p className="text-muted-foreground truncate" title={lastMatch.assists}>
-                                                    👟 <strong className="text-foreground">Assists:</strong> {lastMatch.assists}
-                                                </p>
-                                            )}
-                                            {lastMatch.motm && (
-                                                <p className="text-amber-500 font-bold truncate">
-                                                    ⭐ MOTM: {lastMatch.motm}
-                                                </p>
-                                            )}
-                                        </div>
-                                    </div>
-                                ) : (
-                                    <div className="py-6 text-center">
-                                        <p className="text-sm font-semibold text-muted-foreground">No completed matches yet</p>
-                                    </div>
-                                )}
-                            </div>
-
-                            <div className="space-y-2 pt-3 border-t border-border text-xs">
-                                {lastMatch && (
-                                    <div className="grid grid-cols-2 gap-2">
-                                        <Button
-                                            type="button"
-                                            variant="outline"
-                                            size="sm"
-                                            onClick={() => openSocialModalForMatch(lastMatch.id, "full_time")}
-                                            className="h-8 text-xs font-bold w-full truncate"
-                                        >
-                                            <Share2 className="h-3.5 w-3.5 mr-1.5 shrink-0 text-brand" />
-                                            <span className="truncate">9:16 Result Card</span>
-                                        </Button>
-                                        <Button
-                                            type="button"
-                                            variant="outline"
-                                            size="sm"
-                                            onClick={() => openSocialModalForMatch(lastMatch.id, "motm")}
-                                            className="h-8 text-xs font-bold w-full truncate"
-                                        >
-                                            <Award className="h-3.5 w-3.5 mr-1.5 shrink-0 text-amber-500" />
-                                            <span className="truncate">9:16 MOTM Card</span>
-                                        </Button>
-                                    </div>
-                                )}
-                                <div className="flex items-center justify-between">
-                                    <span className="text-muted-foreground font-medium">
-                                        {lastMatch ? formatDate(lastMatch.date) : ""}
-                                    </span>
-                                    <Link href="/matches" className="font-bold text-brand hover:underline inline-flex items-center gap-1">
-                                        All Fixtures & Results <ArrowRight className="h-3.5 w-3.5" />
-                                    </Link>
-                                </div>
-                            </div>
                         </CardContent>
                     </Card>
                 </div>
@@ -4163,25 +3874,20 @@ export default function DashboardPage() {
                 </div>
 
                 {/* ========================================================= */}
-                {/* BOTTOM SPLIT: #4 (3-ROW MINI TABLE) & #2 (UNAVAILABLE)    */}
+                {/* BOTTOM SPLIT: LEAGUE TABLE & SQUAD AVAILABILITY           */}
                 {/* ========================================================= */}
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
 
-                    {/* #4: 3-ROW MINI LEAGUE TABLE CONTEXT */}
+                    {/* MINI LEAGUE TABLE */}
                     <Card className="border-border bg-surface-1 shadow-xs overflow-hidden">
                         <CardContent className="p-4 md:p-5 flex flex-col justify-between h-full gap-3">
                             <div className="flex items-center justify-between gap-2">
-                                <div>
-                                    <h3 className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                                        <Trophy className="h-3.5 w-3.5 text-brand" />
-                                        League Table Context
-                                    </h3>
-                                    <p className="text-[11px] text-muted-foreground mt-0.5">
-                                        Immediate rivals around your current position
-                                    </p>
-                                </div>
+                                <h3 className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                                    <Trophy className="h-3.5 w-3.5 text-brand" />
+                                    League Table
+                                </h3>
                                 <div className="flex items-center gap-2">
-                                    {settings.leagueUrl && (
+                                    {effectiveLeagueUrl && (
                                         <Button
                                             type="button"
                                             variant="outline"
@@ -4252,6 +3958,18 @@ export default function DashboardPage() {
                                         </tbody>
                                     </table>
                                 </div>
+                            ) : !isStandingsLoaded || isSyncing ? (
+                                <div className="rounded-xl border border-border bg-surface-2/40 p-6 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin text-brand" />
+                                    <span>Loading league standings...</span>
+                                </div>
+                            ) : isLeagueConnected ? (
+                                <div className="rounded-xl border border-border bg-surface-2/40 p-5 text-center space-y-1.5">
+                                    <p className="text-xs font-semibold text-foreground">League connected</p>
+                                    <Link href="/league" className="text-xs font-bold text-brand hover:underline inline-block">
+                                        Open League Table &rarr;
+                                    </Link>
+                                </div>
                             ) : (
                                 <div className="rounded-xl border border-dashed border-border p-6 text-center">
                                     <p className="text-xs text-muted-foreground">No league standings connected yet.</p>
@@ -4263,93 +3981,24 @@ export default function DashboardPage() {
                         </CardContent>
                     </Card>
 
-                    {/* #2: WHO'S UNAVAILABLE FOR NEXT MATCH (SEGMENTED AVAILABILITY BAR) */}
+                    {/* SQUAD AVAILABILITY */}
                     <Card className="border-border bg-surface-1 shadow-xs overflow-hidden">
-                        <CardContent className="p-4 md:p-5 flex flex-col justify-between h-full gap-3.5">
-                            <div className="space-y-3">
-                                <div className="flex items-center justify-between gap-2">
-                                    <div>
-                                        <h3 className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                                            <HeartPulse className="h-3.5 w-3.5 text-rose-500" />
-                                            Squad Availability & Absences
-                                        </h3>
-                                        <p className="text-[11px] text-muted-foreground mt-0.5">
-                                            {players.length > 0
-                                                ? `${Math.round((availablePlayers.length / players.length) * 100)}% of active squad ready for selection`
-                                                : "Add squad members to track medical & matchday availability"}
-                                        </p>
-                                    </div>
-                                    <Link href="/squad" className="text-xs font-bold text-brand hover:underline shrink-0">
-                                        Manage Squad &rarr;
-                                    </Link>
+                        <CardContent className="p-4 md:p-5 flex flex-col justify-between h-full gap-3">
+                            <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                    <h3 className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                                        <HeartPulse className="h-3.5 w-3.5 text-rose-500" />
+                                        Squad Availability
+                                    </h3>
+                                    {players.length > 0 && (
+                                        <span className="inline-flex items-center rounded-full bg-emerald-500/10 border border-emerald-500/25 px-2 py-0.5 text-[11px] font-extrabold text-emerald-500">
+                                            {availablePlayers.length} Available
+                                        </span>
+                                    )}
                                 </div>
-
-                                {/* Multi-Segment Squad Availability Bar */}
-                                {players.length > 0 && (
-                                    <div className="space-y-2">
-                                        <div className="h-3 w-full rounded-full bg-surface-2 border border-border overflow-hidden flex p-0.5 gap-0.5">
-                                            {availablePlayers.length > 0 && (
-                                                <div
-                                                    className="h-full rounded-l-full first:rounded-l-full last:rounded-r-full bg-emerald-500 transition-all"
-                                                    style={{ width: `${(availablePlayers.length / players.length) * 100}%` }}
-                                                    title={`Available: ${availablePlayers.length}`}
-                                                />
-                                            )}
-                                            {injuredPlayers.length > 0 && (
-                                                <div
-                                                    className="h-full first:rounded-l-full last:rounded-r-full bg-rose-500 transition-all"
-                                                    style={{ width: `${(injuredPlayers.length / players.length) * 100}%` }}
-                                                    title={`Injured / Doubtful: ${injuredPlayers.length}`}
-                                                />
-                                            )}
-                                            {suspendedPlayers.length > 0 && (
-                                                <div
-                                                    className="h-full first:rounded-l-full last:rounded-r-full bg-amber-500 transition-all"
-                                                    style={{ width: `${(suspendedPlayers.length / players.length) * 100}%` }}
-                                                    title={`Suspended: ${suspendedPlayers.length}`}
-                                                />
-                                            )}
-                                            {holidayPlayers.length > 0 && (
-                                                <div
-                                                    className="h-full first:rounded-l-full last:rounded-r-full bg-sky-500 transition-all"
-                                                    style={{ width: `${(holidayPlayers.length / players.length) * 100}%` }}
-                                                    title={`Away / Holiday: ${holidayPlayers.length}`}
-                                                />
-                                            )}
-                                        </div>
-
-                                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                                            <div className="flex items-center justify-between rounded-lg bg-emerald-500/10 border border-emerald-500/25 px-2 py-1 text-[11px]">
-                                                <span className="inline-flex items-center gap-1.5 font-bold text-emerald-500">
-                                                    <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                                                    Fit
-                                                </span>
-                                                <span className="font-black text-foreground">{availablePlayers.length}</span>
-                                            </div>
-                                            <div className="flex items-center justify-between rounded-lg bg-rose-500/10 border border-rose-500/25 px-2 py-1 text-[11px]">
-                                                <span className="inline-flex items-center gap-1.5 font-bold text-rose-500">
-                                                    <span className="h-2 w-2 rounded-full bg-rose-500" />
-                                                    Injured
-                                                </span>
-                                                <span className="font-black text-foreground">{injuredPlayers.length}</span>
-                                            </div>
-                                            <div className="flex items-center justify-between rounded-lg bg-amber-500/10 border border-amber-500/25 px-2 py-1 text-[11px]">
-                                                <span className="inline-flex items-center gap-1.5 font-bold text-amber-500">
-                                                    <span className="h-2 w-2 rounded-full bg-amber-500" />
-                                                    Suspended
-                                                </span>
-                                                <span className="font-black text-foreground">{suspendedPlayers.length}</span>
-                                            </div>
-                                            <div className="flex items-center justify-between rounded-lg bg-sky-500/10 border border-sky-500/25 px-2 py-1 text-[11px]">
-                                                <span className="inline-flex items-center gap-1.5 font-bold text-sky-500">
-                                                    <span className="h-2 w-2 rounded-full bg-sky-500" />
-                                                    Away
-                                                </span>
-                                                <span className="font-black text-foreground">{holidayPlayers.length}</span>
-                                            </div>
-                                        </div>
-                                    </div>
-                                )}
+                                <Link href="/squad" className="text-xs font-bold text-brand hover:underline shrink-0">
+                                    Manage Squad &rarr;
+                                </Link>
                             </div>
 
                             {unavailablePlayers.length > 0 ? (
@@ -4395,10 +4044,10 @@ export default function DashboardPage() {
                                     })}
                                 </div>
                             ) : (
-                                <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-5 flex items-center justify-center gap-2.5 text-center">
-                                    <CheckCircle2 className="h-5 w-5 text-emerald-500 shrink-0" />
+                                <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-5 flex items-center justify-center gap-2 text-center h-full">
+                                    <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />
                                     <span className="text-xs font-bold text-emerald-500">
-                                        Full Squad Available — 0 Injuries, Suspensions, or Absences
+                                        Full squad available
                                     </span>
                                 </div>
                             )}

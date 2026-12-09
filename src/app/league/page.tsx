@@ -535,12 +535,14 @@ export default function LeagueTablePage() {
                     zones: customZones || settings.lastImportHistory?.leagueZones || undefined,
                     updatedAt: nowIso
                 });
-                const { data: existingCache } = await supabase
+                const { data: existingCacheRows } = await supabase
                     .from('documents')
                     .select('id')
                     .eq('club_id', clubId)
                     .eq('category', 'LEAGUE_TABLE_CACHE')
-                    .maybeSingle();
+                    .order('created_at', { ascending: false })
+                    .limit(1);
+                const existingCache = existingCacheRows?.[0] || null;
 
                 if (existingCache?.id) {
                     await supabase
@@ -589,12 +591,14 @@ export default function LeagueTablePage() {
                     zones: nextZones || undefined,
                     updatedAt: lastSyncedAt || new Date().toISOString(),
                 });
-                const { data: existingCache } = await supabase
+                const { data: existingCacheRows } = await supabase
                     .from('documents')
                     .select('id')
                     .eq('club_id', clubId)
                     .eq('category', 'LEAGUE_TABLE_CACHE')
-                    .maybeSingle();
+                    .order('created_at', { ascending: false })
+                    .limit(1);
+                const existingCache = existingCacheRows?.[0] || null;
                 if (existingCache?.id) {
                     await supabase
                         .from('documents')
@@ -737,9 +741,7 @@ export default function LeagueTablePage() {
                         return row;
                     });
                     const reconciled = await applyNewMatchResultsToTable(mergedFormTable);
-                    setCurrentTable(reconciled);
-                    localStorage.setItem(storageKey, JSON.stringify(reconciled));
-                    setLastSyncedAt(new Date().toISOString());
+                    await persistStandingsDirectly(reconciled, resolved);
                     setShowImporter(false);
                     return true;
                 }
@@ -902,12 +904,33 @@ export default function LeagueTablePage() {
                 const localMs = localSavedAt ? new Date(localSavedAt).getTime() : 0;
                 supabase
                     .from('documents')
-                    .select('url')
+                    .select('id, url')
                     .eq('club_id', clubId)
                     .eq('category', 'LEAGUE_TABLE_CACHE')
-                    .maybeSingle()
-                    .then(({ data: remoteDoc }) => {
-                        if (!remoteDoc?.url) return;
+                    .order('created_at', { ascending: false })
+                    .limit(1)
+                    .then(({ data: remoteDocs }) => {
+                        const remoteDoc = remoteDocs?.[0] || null;
+                        if (!remoteDoc?.url) {
+                            // Backfill local cached table into Supabase LEAGUE_TABLE_CACHE so Dashboard & other devices stay synced
+                            const nowIso = localSavedAt || new Date().toISOString();
+                            const payloadStr = JSON.stringify({
+                                teams: loadedRows,
+                                connectedUrl: activeUrl || undefined,
+                                updatedAt: nowIso,
+                            });
+                            supabase
+                                .from('documents')
+                                .insert({
+                                    club_id: clubId,
+                                    name: 'League Standings Cache',
+                                    type: 'JSON',
+                                    category: 'LEAGUE_TABLE_CACHE',
+                                    url: payloadStr,
+                                })
+                                .then(() => {});
+                            return;
+                        }
                         try {
                             const parsedPayload = JSON.parse(remoteDoc.url);
                             const remoteMs = parsedPayload?.updatedAt ? new Date(parsedPayload.updatedAt).getTime() : 0;
@@ -934,8 +957,10 @@ export default function LeagueTablePage() {
                     .select('url')
                     .eq('club_id', clubId)
                     .eq('category', 'LEAGUE_TABLE_CACHE')
-                    .maybeSingle()
-                    .then(({ data: remoteDoc }) => {
+                    .order('created_at', { ascending: false })
+                    .limit(1)
+                    .then(({ data: remoteDocs }) => {
+                        const remoteDoc = remoteDocs?.[0] || null;
                         if (remoteDoc?.url) {
                             try {
                                 const parsedPayload = JSON.parse(remoteDoc.url);

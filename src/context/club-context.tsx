@@ -398,6 +398,9 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
                     let parsedDefaultDuration = 90;
                     let parsedConfirmDefaults: MatchdayConfirmDefaults = {};
                     let parsedOnboardingState: Record<string, any> = {};
+                    let cachedLastImportHistory: any = null;
+                    let cachedLeagueUrl: string | null = null;
+                    let cachedLeaguePosition: number | null = null;
 
                     if (typeof window !== "undefined" && clubId) {
                         try {
@@ -415,6 +418,15 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
                                 }
                                 if (cachedObj.matchdayConfirmDefaults && typeof cachedObj.matchdayConfirmDefaults === "object") {
                                     parsedConfirmDefaults = { ...cachedObj.matchdayConfirmDefaults };
+                                }
+                                if (cachedObj.lastImportHistory && typeof cachedObj.lastImportHistory === "object") {
+                                    cachedLastImportHistory = cachedObj.lastImportHistory;
+                                }
+                                if (typeof cachedObj.leagueUrl === "string" && cachedObj.leagueUrl.trim()) {
+                                    cachedLeagueUrl = cachedObj.leagueUrl.trim();
+                                }
+                                if (typeof cachedObj.leaguePosition === "number" && cachedObj.leaguePosition > 0) {
+                                    cachedLeaguePosition = cachedObj.leaguePosition;
                                 }
                             }
                             const standaloneConfirmStr = localStorage.getItem(`clubflow_confirm_defaults_${clubId}`);
@@ -494,8 +506,8 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
                         firstValueActionCompletedAt:
                             data.first_value_action_completed_at || parsedOnboardingState.firstValueActionCompletedAt || null,
                         firstValueActionType: parsedOnboardingState.firstValueActionType || null,
-                        leagueUrl: data.league_url || null,
-                        leaguePosition: data.league_position || null,
+                        leagueUrl: data.league_url || cachedLeagueUrl || null,
+                        leaguePosition: data.league_position || cachedLeaguePosition || null,
                         squads: data.squads || ["First Team"],
                         homeKitShirt: data.home_kit_shirt || "#ffffff",
                         homeKitShorts: data.home_kit_shorts || "#ffffff",
@@ -530,7 +542,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
                         seasonEnd: data.season_end || null,
                         defaultCompetition: data.default_competition || parsedOnboardingState.defaultCompetition || "League",
                         timezone: data.timezone || "Europe/London",
-                        lastImportHistory: data.last_import_history || null,
+                        lastImportHistory: data.last_import_history || cachedLastImportHistory || null,
                         useMatchdayNumbering: data.use_matchday_numbering || false,
                         enabledMatchFormats: parsedEnabledFormats,
                         equalPlayTimeEnabled: parsedEqualPlayTime,
