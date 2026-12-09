@@ -118,6 +118,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                cleanPath.startsWith("/respond") ||
                cleanPath.startsWith("/pay") ||
                cleanPath.startsWith("/claim") ||
+               cleanPath.startsWith("/scout") ||
                cleanPath.startsWith("/squad-onboarding");
     };
 

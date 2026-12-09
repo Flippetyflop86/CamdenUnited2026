@@ -49,7 +49,8 @@ import {
     Star,
     Share2,
     Printer,
-    Coins
+    Coins,
+    Video
 } from "lucide-react";
 import { useClub } from "@/context/club-context";
 import { useAuth } from "@/context/auth-context";
@@ -67,6 +68,10 @@ import {
     SocialGraphicVariant,
     SocialPitchToken,
 } from "@/components/social/social-graphic-modal";
+import {
+    AnimatedXiVideoModal,
+    AnimatedPitchSlotItem,
+} from "@/components/matchday/animated-xi-video-modal";
 
 const POSITION_ORDER: { [key: string]: number } = {
     'GK': 1,
@@ -191,16 +196,17 @@ export default function MatchdayXIPage() {
     const [showRolesAndNotes, setShowRolesAndNotes] = useState<boolean>(false);
     const [modalTab, setModalTab] = useState<"swap" | "details">("swap");
     const [mobileActiveTab, setMobileActiveTab] = useState<"pitch" | "bench" | "squad" | "roles">("pitch");
-    const [pitchMode, setPitchMode] = useState<"standard" | "lanes5" | "zones18">("standard");
+    const [pitchMode, setPitchMode] = useState<"standard" | "lanes5">("standard");
     const pitchBoardRef = useRef<HTMLDivElement | null>(null);
     const [draggingTacticalSlot, setDraggingTacticalSlot] = useState<{ index: number; x: number; y: number } | null>(null);
-    const tacticalPointerRef = useRef<{ index: number; startClientX: number; startClientY: number; moved: boolean } | null>(null);
+    const tacticalPointerRef = useRef<{ index: number; startClientX: number; startClientY: number; moved: boolean; lastX: number; lastY: number } | null>(null);
     const [openActionDropdown, setOpenActionDropdown] = useState<"autofill" | "share" | null>(null);
     const [showSubPlanBuilder, setShowSubPlanBuilder] = useState<boolean>(false);
     const [trainingStreakMap, setTrainingStreakMap] = useState<Record<string, number>>({});
     const [oppositionScoutList, setOppositionScoutList] = useState<any[]>([]);
     const [socialModalOpen, setSocialModalOpen] = useState<boolean>(false);
     const [socialModalVariant, setSocialModalVariant] = useState<SocialGraphicVariant>("starting_xi");
+    const [walkoutVideoModalOpen, setWalkoutVideoModalOpen] = useState<boolean>(false);
     const [matchSubsModalOpen, setMatchSubsModalOpen] = useState<boolean>(false);
     const [subsAmountInput, setSubsAmountInput] = useState<string>("5");
     const [subsIncludeAllBench, setSubsIncludeAllBench] = useState<boolean>(false);
@@ -461,7 +467,8 @@ export default function MatchdayXIPage() {
                 const fallbackRes = await supabase.from('matchday_xis').select('*').order('created_at', { ascending: false }).limit(1);
                 if ((selectedMatchId || selectedMatchIdRef.current) && !isFallback) return;
                 if (fallbackRes.data && fallbackRes.data.length > 0) {
-                    setLineup({
+                    setLineup(prev => ({
+                        ...(prev || {}),
                         id: fallbackRes.data[0].id,
                         formation: fallbackRes.data[0].formation,
                         starters: fallbackRes.data[0].starters,
@@ -469,11 +476,12 @@ export default function MatchdayXIPage() {
                         squad: activeSquadTab,
                         createdAt: fallbackRes.data[0].created_at,
                         updatedAt: fallbackRes.data[0].created_at
-                    });
+                    }));
                     return;
                 }
             } else if (data && data.length > 0) {
-                setLineup({
+                setLineup(prev => ({
+                    ...(prev || {}),
                     id: data[0].id,
                     formation: data[0].formation,
                     starters: data[0].starters,
@@ -481,7 +489,7 @@ export default function MatchdayXIPage() {
                     squad: data[0].squad,
                     createdAt: data[0].created_at,
                     updatedAt: data[0].created_at
-                });
+                }));
                 return;
             }
         } catch (e) {
@@ -1883,7 +1891,31 @@ export default function MatchdayXIPage() {
         showToast("Pitch and bench cleared", "info");
     };
 
-    const handleApplyInPossessionPreset = (preset: "rb_jumps_325" | "lb_jumps_325" | "inverted_fb_325" | "reset") => {
+    type InPossessionPresetId =
+        | "diamond_121"
+        | "box_226"
+        | "anchor_316"
+        | "inverted_235"
+        | "rb_jumps_325"
+        | "lb_jumps_325"
+        | "inverted_fb_325"
+        | "zonal_244"
+        | "zonal_334"
+        | "reset";
+
+    const PRESET_SHORT_LABELS: Record<Exclude<InPossessionPresetId, "reset">, string> = {
+        diamond_121: "1-2-1 Diamond",
+        box_226: "2-2-6 Box",
+        anchor_316: "3-1-6 Shape",
+        inverted_235: "2-3-5 Rest Defence",
+        rb_jumps_325: "RB Jumps → 3-2-5",
+        lb_jumps_325: "LB Jumps → 3-2-5",
+        inverted_fb_325: "Inverted FB → 3-2-5",
+        zonal_244: "2-4 Lead Protect",
+        zonal_334: "3-3 Lead Protect",
+    };
+
+    const handleApplyInPossessionPreset = (preset: InPossessionPresetId) => {
         if (!lineup) return;
         if (preset === "reset") {
             const resetUpdated: MatchdayXI = {
@@ -1906,7 +1938,8 @@ export default function MatchdayXIPage() {
         let nextRestDefence: number[] = [];
 
         if (currentSlots.length === 11) {
-            nextPositions[0] = { x: 50, y: 7 };
+            // Sweeper-keeper positioned at edge of own 18-yard box during final-third possession (matching Spielverlagerung diagrams)
+            nextPositions[0] = { x: 50, y: 14 };
             const outfield = currentSlots.map((s, idx) => ({ ...s, idx })).filter(s => s.idx > 0);
             const deepDefenders = outfield.filter(s => s.y <= 36).sort((a, b) => a.x - b.x);
 
@@ -1926,95 +1959,305 @@ export default function MatchdayXIPage() {
 
                 const [pivotA, pivotB, attackingMid] = mids3;
                 const [rightPivot, leftPivot] = pivotA.x <= pivotB.x ? [pivotA, pivotB] : [pivotB, pivotA];
+                const deepestMid = pivotA;
+                const secondMid = pivotB;
+                const [rightPocketMid, leftPocketMid] = secondMid.x <= attackingMid.x
+                    ? [secondMid, attackingMid]
+                    : [attackingMid, secondMid];
 
-                if (preset === "rb_jumps_325") {
-                    // Back 3: RCB, LCB, and LB tucking around
-                    nextPositions[rcb.idx] = { x: 25, y: 31 };
-                    nextPositions[lcb.idx] = { x: 50, y: 29 };
-                    nextPositions[lb.idx] = { x: 75, y: 31 };
-                    // Pivot 2: DM + holding CM
-                    nextPositions[rightPivot.idx] = { x: 38, y: 46 };
-                    nextPositions[leftPivot.idx] = { x: 62, y: 46 };
-                    // Front 5 across the 5 lanes (Right -> Left on pitch = Left -> Right on screen)
-                    nextPositions[rb.idx] = { x: 10, y: 74 };          // Wide R (RB overlaps high)
-                    nextPositions[rw.idx] = { x: 29, y: 78 };          // Half-Space R (RW tucks inside)
-                    nextPositions[st.idx] = { x: 50, y: 84 };          // Central (#9 pins CBs)
-                    nextPositions[attackingMid.idx] = { x: 71, y: 77 }; // Half-Space L (#10/AM steps high)
-                    nextPositions[lw.idx] = { x: 90, y: 74 };          // Wide L (LW holds width)
+                if (preset === "diamond_121") {
+                    // Spielverlagerung Diagram 15: 1-2-1 Zonal Diamond (Sweeper @ halfway circle, 2 Half-Spaces, Top #6 @ Final-3rd)
+                    nextPositions[lcb.idx] = { x: 50, y: 49 };          // Bottom of diamond (1st Line cover @ halfway)
+                    nextPositions[rcb.idx] = { x: 30, y: 57 };          // Right Half-Space diamond
+                    nextPositions[lb.idx] = { x: 70, y: 57 };           // Left Half-Space diamond (tucked LB)
+                    nextPositions[deepestMid.idx] = { x: 50, y: 65 };   // Top of diamond (2nd Line link @ Final-3rd)
+                    // Attacking 6 in final third (outer wings + half-spaces + Zone 14 + #9)
+                    nextPositions[rb.idx] = { x: 11, y: 76 };
+                    nextPositions[rw.idx] = { x: 28, y: 81 };
+                    nextPositions[rightPocketMid.idx] = { x: 43, y: 77 };
+                    nextPositions[st.idx] = { x: 54, y: 85 };
+                    nextPositions[leftPocketMid.idx] = { x: 71, y: 81 };
+                    nextPositions[lw.idx] = { x: 89, y: 76 };
+
+                    nextRestDefence = [lcb.idx, rcb.idx, lb.idx, deepestMid.idx];
+                } else if (preset === "box_226") {
+                    // Spielverlagerung Diagram 19: 2-2 Box Rest-Defence (2 CBs @ halfway circle + 2 Pivots @ Final-3rd edge)
+                    nextPositions[rcb.idx] = { x: 40, y: 49 };
+                    nextPositions[lcb.idx] = { x: 60, y: 49 };
+                    nextPositions[rightPivot.idx] = { x: 36, y: 64 };
+                    nextPositions[leftPivot.idx] = { x: 64, y: 64 };
+                    // Attacking 6 across outer wings & final-third channels
+                    nextPositions[rb.idx] = { x: 9, y: 74 };
+                    nextPositions[rw.idx] = { x: 27, y: 80 };
+                    if (attackingMid.x <= 50) {
+                        nextPositions[attackingMid.idx] = { x: 43, y: 77 };
+                        nextPositions[st.idx] = { x: 55, y: 85 };
+                    } else {
+                        nextPositions[st.idx] = { x: 45, y: 85 };
+                        nextPositions[attackingMid.idx] = { x: 57, y: 77 };
+                    }
+                    nextPositions[lw.idx] = { x: 73, y: 80 };
+                    nextPositions[lb.idx] = { x: 91, y: 74 };
+
+                    nextRestDefence = [rcb.idx, lcb.idx, rightPivot.idx, leftPivot.idx];
+                } else if (preset === "anchor_316") {
+                    // Spielverlagerung Diagram 11: 3-1 Rest-Defence (3 across Half-Space/Centre/Half-Space @ halfway + Lone #6 @ Final-3rd)
+                    nextPositions[rcb.idx] = { x: 29, y: 49 };
+                    nextPositions[lcb.idx] = { x: 50, y: 49 };
+                    nextPositions[lb.idx] = { x: 71, y: 49 };
+                    nextPositions[deepestMid.idx] = { x: 50, y: 64 };
+                    // Attacking 6
+                    nextPositions[rb.idx] = { x: 9, y: 74 };
+                    nextPositions[rw.idx] = { x: 26, y: 80 };
+                    nextPositions[rightPocketMid.idx] = { x: 42, y: 78 };
+                    nextPositions[st.idx] = { x: 54, y: 85 };
+                    nextPositions[leftPocketMid.idx] = { x: 73, y: 80 };
+                    nextPositions[lw.idx] = { x: 91, y: 74 };
+
+                    nextRestDefence = [rcb.idx, lcb.idx, lb.idx, deepestMid.idx];
+                } else if (preset === "inverted_235") {
+                    // Spielverlagerung Diagram 1 & 23: 2-3 Rest-Defence (2 CBs narrow in center circle + 3 across Half-Space/Centre/Half-Space)
+                    nextPositions[rcb.idx] = { x: 41, y: 49 };
+                    nextPositions[lcb.idx] = { x: 59, y: 49 };
+                    // 2nd Line: Half-Space pair @ Final-3rd line + central #6 slightly advanced to press/link
+                    nextPositions[rb.idx] = { x: 29, y: 63 };
+                    nextPositions[deepestMid.idx] = { x: 50, y: 65 };
+                    nextPositions[lb.idx] = { x: 71, y: 63 };
+                    // Front 5 across all 5 lanes
+                    nextPositions[rw.idx] = { x: 11, y: 78 };
+                    nextPositions[rightPocketMid.idx] = { x: 31, y: 82 };
+                    nextPositions[st.idx] = { x: 50, y: 85 };
+                    nextPositions[leftPocketMid.idx] = { x: 69, y: 82 };
+                    nextPositions[lw.idx] = { x: 89, y: 78 };
+
+                    nextRestDefence = [rcb.idx, lcb.idx, rb.idx, deepestMid.idx, lb.idx];
+                } else if (preset === "rb_jumps_325") {
+                    // Spielverlagerung Diagram 27 & 29: 3-2 Rest-Defence (Half-Space/Centre/Half-Space @ halfway + 2 Pivots @ Final-3rd)
+                    nextPositions[rcb.idx] = { x: 28, y: 51 };
+                    nextPositions[lcb.idx] = { x: 50, y: 48 };
+                    nextPositions[lb.idx] = { x: 72, y: 51 };
+                    nextPositions[rightPivot.idx] = { x: 37, y: 64 };
+                    nextPositions[leftPivot.idx] = { x: 63, y: 64 };
+                    // Front 5 across 5 lanes
+                    nextPositions[rb.idx] = { x: 10, y: 77 };
+                    nextPositions[rw.idx] = { x: 30, y: 81 };
+                    nextPositions[st.idx] = { x: 50, y: 85 };
+                    nextPositions[attackingMid.idx] = { x: 70, y: 80 };
+                    nextPositions[lw.idx] = { x: 90, y: 77 };
 
                     nextRestDefence = [rcb.idx, lcb.idx, lb.idx, rightPivot.idx, leftPivot.idx];
                 } else if (preset === "lb_jumps_325") {
-                    // Back 3: RB tucking around, RCB, LCB
-                    nextPositions[rb.idx] = { x: 25, y: 31 };
-                    nextPositions[rcb.idx] = { x: 50, y: 29 };
-                    nextPositions[lcb.idx] = { x: 75, y: 31 };
-                    // Pivot 2
-                    nextPositions[rightPivot.idx] = { x: 38, y: 46 };
-                    nextPositions[leftPivot.idx] = { x: 62, y: 46 };
-                    // Front 5 across the 5 lanes
-                    nextPositions[rw.idx] = { x: 10, y: 74 };          // Wide R
-                    nextPositions[attackingMid.idx] = { x: 29, y: 77 }; // Half-Space R
-                    nextPositions[st.idx] = { x: 50, y: 84 };          // Central
-                    nextPositions[lw.idx] = { x: 71, y: 78 };          // Half-Space L (LW tucks inside)
-                    nextPositions[lb.idx] = { x: 90, y: 74 };          // Wide L (LB overlaps high)
+                    nextPositions[rb.idx] = { x: 28, y: 51 };
+                    nextPositions[rcb.idx] = { x: 50, y: 48 };
+                    nextPositions[lcb.idx] = { x: 72, y: 51 };
+                    nextPositions[rightPivot.idx] = { x: 37, y: 64 };
+                    nextPositions[leftPivot.idx] = { x: 63, y: 64 };
+                    nextPositions[rw.idx] = { x: 10, y: 77 };
+                    nextPositions[attackingMid.idx] = { x: 30, y: 80 };
+                    nextPositions[st.idx] = { x: 50, y: 85 };
+                    nextPositions[lw.idx] = { x: 70, y: 81 };
+                    nextPositions[lb.idx] = { x: 90, y: 77 };
 
                     nextRestDefence = [rb.idx, rcb.idx, lcb.idx, rightPivot.idx, leftPivot.idx];
                 } else if (preset === "inverted_fb_325") {
-                    // Back 3: RCB, LCB, LB tucked
-                    nextPositions[rcb.idx] = { x: 25, y: 31 };
-                    nextPositions[lcb.idx] = { x: 50, y: 29 };
-                    nextPositions[lb.idx] = { x: 75, y: 31 };
-                    // Pivot 2: Inverted RB steps inside next to deepest DM
-                    const deepestMid = pivotA;
-                    const secondMid = pivotB;
-                    nextPositions[rb.idx] = { x: 38, y: 46 };
-                    nextPositions[deepestMid.idx] = { x: 62, y: 46 };
-                    // Front 5: Wingers stay wide, both #8 & #10 attack Half-Spaces
-                    const [rightPocketMid, leftPocketMid] = secondMid.x <= attackingMid.x
-                        ? [secondMid, attackingMid]
-                        : [attackingMid, secondMid];
-                    nextPositions[rw.idx] = { x: 10, y: 75 };
-                    nextPositions[rightPocketMid.idx] = { x: 29, y: 78 };
-                    nextPositions[st.idx] = { x: 50, y: 84 };
-                    nextPositions[leftPocketMid.idx] = { x: 71, y: 78 };
-                    nextPositions[lw.idx] = { x: 90, y: 75 };
+                    nextPositions[rcb.idx] = { x: 28, y: 51 };
+                    nextPositions[lcb.idx] = { x: 50, y: 48 };
+                    nextPositions[lb.idx] = { x: 72, y: 51 };
+                    nextPositions[rb.idx] = { x: 37, y: 64 };
+                    nextPositions[deepestMid.idx] = { x: 63, y: 64 };
+                    nextPositions[rw.idx] = { x: 10, y: 77 };
+                    nextPositions[rightPocketMid.idx] = { x: 30, y: 81 };
+                    nextPositions[st.idx] = { x: 50, y: 85 };
+                    nextPositions[leftPocketMid.idx] = { x: 70, y: 81 };
+                    nextPositions[lw.idx] = { x: 90, y: 77 };
 
                     nextRestDefence = [rcb.idx, lcb.idx, lb.idx, rb.idx, deepestMid.idx];
+                } else if (preset === "zonal_244") {
+                    // Spielverlagerung Diagram 31: 2-4 Six-Man Rest-Defence (2 CBs @ halfway + 4 across Final-3rd + 4 attackers)
+                    nextPositions[rcb.idx] = { x: 40, y: 49 };
+                    nextPositions[lcb.idx] = { x: 60, y: 49 };
+                    nextPositions[rb.idx] = { x: 20, y: 65 };
+                    nextPositions[rightPivot.idx] = { x: 40, y: 63 };
+                    nextPositions[leftPivot.idx] = { x: 60, y: 63 };
+                    nextPositions[lb.idx] = { x: 80, y: 65 };
+                    const [rightAtt, leftAtt] = attackingMid.x <= st.x ? [attackingMid, st] : [st, attackingMid];
+                    nextPositions[rw.idx] = { x: 16, y: 79 };
+                    nextPositions[rightAtt.idx] = { x: 39, y: 84 };
+                    nextPositions[leftAtt.idx] = { x: 61, y: 84 };
+                    nextPositions[lw.idx] = { x: 84, y: 79 };
+
+                    nextRestDefence = [rcb.idx, lcb.idx, rb.idx, rightPivot.idx, leftPivot.idx, lb.idx];
+                } else if (preset === "zonal_334") {
+                    // Spielverlagerung Diagram 32: 3-3 Six-Man Rest-Defence (3 @ halfway + 3 @ Final-3rd + 4 attackers)
+                    nextPositions[rcb.idx] = { x: 29, y: 50 };
+                    nextPositions[lcb.idx] = { x: 50, y: 48 };
+                    nextPositions[lb.idx] = { x: 71, y: 50 };
+                    nextPositions[rb.idx] = { x: 23, y: 64 };
+                    nextPositions[rightPivot.idx] = { x: 50, y: 62 };
+                    nextPositions[leftPivot.idx] = { x: 77, y: 64 };
+                    const [rightAtt, leftAtt] = attackingMid.x <= st.x ? [attackingMid, st] : [st, attackingMid];
+                    nextPositions[rw.idx] = { x: 16, y: 79 };
+                    nextPositions[rightAtt.idx] = { x: 39, y: 84 };
+                    nextPositions[leftAtt.idx] = { x: 61, y: 84 };
+                    nextPositions[lw.idx] = { x: 84, y: 79 };
+
+                    nextRestDefence = [rcb.idx, lcb.idx, lb.idx, rb.idx, rightPivot.idx, leftPivot.idx];
                 }
             } else {
-                // Generic 3-2-5 mapping for 3-at-the-back or 5-at-the-back formations
+                // Mapping for 3-at-the-back or 5-at-the-back formations across all Spielverlagerung shapes
                 const byDepth = [...outfield].sort((a, b) => a.y - b.y);
-                const back3 = byDepth.slice(0, 3).sort((a, b) => a.x - b.x);
-                const rest7 = byDepth.slice(3);
-                const wideRight = [...rest7].sort((a, b) => a.x - b.x)[0];
-                const wideLeft = [...rest7].filter(s => s.idx !== wideRight.idx).sort((a, b) => b.x - a.x)[0];
-                const mid5 = rest7.filter(s => s.idx !== wideRight.idx && s.idx !== wideLeft.idx).sort((a, b) => a.y - b.y);
-                const pivots2 = mid5.slice(0, 2).sort((a, b) => a.x - b.x);
-                const frontCentral3 = mid5.slice(2).sort((a, b) => a.x - b.x);
 
-                nextPositions[back3[0].idx] = { x: 25, y: 31 };
-                nextPositions[back3[1].idx] = { x: 50, y: 29 };
-                nextPositions[back3[2].idx] = { x: 75, y: 31 };
-                nextPositions[pivots2[0].idx] = { x: 38, y: 46 };
-                nextPositions[pivots2[1].idx] = { x: 62, y: 46 };
-                nextPositions[wideRight.idx] = { x: 10, y: 74 };
-                nextPositions[frontCentral3[0].idx] = { x: 29, y: 78 };
-                nextPositions[frontCentral3[1].idx] = { x: 50, y: 84 };
-                nextPositions[frontCentral3[2].idx] = { x: 71, y: 78 };
-                nextPositions[wideLeft.idx] = { x: 90, y: 74 };
+                if (preset === "diamond_121") {
+                    const back3 = byDepth.slice(0, 3).sort((a, b) => a.x - b.x);
+                    const rest7 = byDepth.slice(3);
+                    const wideRight = [...rest7].sort((a, b) => a.x - b.x)[0];
+                    const wideLeft = [...rest7].filter(s => s.idx !== wideRight.idx).sort((a, b) => b.x - a.x)[0];
+                    const mid5 = rest7.filter(s => s.idx !== wideRight.idx && s.idx !== wideLeft.idx).sort((a, b) => a.y - b.y);
+                    const topDiamond = mid5[0];
+                    const inside4 = mid5.slice(1).sort((a, b) => a.x - b.x);
 
-                nextRestDefence = [back3[0].idx, back3[1].idx, back3[2].idx, pivots2[0].idx, pivots2[1].idx];
+                    nextPositions[back3[1].idx] = { x: 50, y: 49 };
+                    nextPositions[back3[0].idx] = { x: 30, y: 57 };
+                    nextPositions[back3[2].idx] = { x: 70, y: 57 };
+                    nextPositions[topDiamond.idx] = { x: 50, y: 65 };
+                    nextPositions[wideRight.idx] = { x: 11, y: 76 };
+                    nextPositions[inside4[0].idx] = { x: 28, y: 81 };
+                    nextPositions[inside4[1].idx] = { x: 43, y: 78 };
+                    nextPositions[inside4[2].idx] = { x: 56, y: 85 };
+                    nextPositions[inside4[3].idx] = { x: 71, y: 81 };
+                    nextPositions[wideLeft.idx] = { x: 89, y: 76 };
+
+                    nextRestDefence = [back3[1].idx, back3[0].idx, back3[2].idx, topDiamond.idx];
+                } else if (preset === "box_226") {
+                    const back2 = byDepth.slice(0, 2).sort((a, b) => a.x - b.x);
+                    const rem8 = byDepth.slice(2);
+                    const wideRight = [...rem8].sort((a, b) => a.x - b.x)[0];
+                    const wideLeft = [...rem8].filter(s => s.idx !== wideRight.idx).sort((a, b) => b.x - a.x)[0];
+                    const central6 = rem8.filter(s => s.idx !== wideRight.idx && s.idx !== wideLeft.idx).sort((a, b) => a.y - b.y);
+                    const pivots2 = central6.slice(0, 2).sort((a, b) => a.x - b.x);
+                    const inside4 = central6.slice(2).sort((a, b) => a.x - b.x);
+
+                    nextPositions[back2[0].idx] = { x: 40, y: 49 };
+                    nextPositions[back2[1].idx] = { x: 60, y: 49 };
+                    nextPositions[pivots2[0].idx] = { x: 36, y: 64 };
+                    nextPositions[pivots2[1].idx] = { x: 64, y: 64 };
+                    nextPositions[wideRight.idx] = { x: 9, y: 74 };
+                    nextPositions[inside4[0].idx] = { x: 27, y: 80 };
+                    nextPositions[inside4[1].idx] = { x: 43, y: 78 };
+                    nextPositions[inside4[2].idx] = { x: 56, y: 85 };
+                    nextPositions[inside4[3].idx] = { x: 73, y: 80 };
+                    nextPositions[wideLeft.idx] = { x: 91, y: 74 };
+
+                    nextRestDefence = [back2[0].idx, back2[1].idx, pivots2[0].idx, pivots2[1].idx];
+                } else if (preset === "anchor_316") {
+                    const back3 = byDepth.slice(0, 3).sort((a, b) => a.x - b.x);
+                    const rest7 = byDepth.slice(3);
+                    const wideRight = [...rest7].sort((a, b) => a.x - b.x)[0];
+                    const wideLeft = [...rest7].filter(s => s.idx !== wideRight.idx).sort((a, b) => b.x - a.x)[0];
+                    const mid5 = rest7.filter(s => s.idx !== wideRight.idx && s.idx !== wideLeft.idx).sort((a, b) => a.y - b.y);
+                    const singlePivot = mid5[0];
+                    const inside4 = mid5.slice(1).sort((a, b) => a.x - b.x);
+
+                    nextPositions[back3[0].idx] = { x: 29, y: 49 };
+                    nextPositions[back3[1].idx] = { x: 50, y: 49 };
+                    nextPositions[back3[2].idx] = { x: 71, y: 49 };
+                    nextPositions[singlePivot.idx] = { x: 50, y: 64 };
+                    nextPositions[wideRight.idx] = { x: 9, y: 74 };
+                    nextPositions[inside4[0].idx] = { x: 26, y: 80 };
+                    nextPositions[inside4[1].idx] = { x: 42, y: 78 };
+                    nextPositions[inside4[2].idx] = { x: 55, y: 85 };
+                    nextPositions[inside4[3].idx] = { x: 73, y: 80 };
+                    nextPositions[wideLeft.idx] = { x: 91, y: 74 };
+
+                    nextRestDefence = [back3[0].idx, back3[1].idx, back3[2].idx, singlePivot.idx];
+                } else if (preset === "inverted_235") {
+                    const back3 = byDepth.slice(0, 3).sort((a, b) => a.x - b.x);
+                    const rest7 = byDepth.slice(3);
+                    const wideRight = [...rest7].sort((a, b) => a.x - b.x)[0];
+                    const wideLeft = [...rest7].filter(s => s.idx !== wideRight.idx).sort((a, b) => b.x - a.x)[0];
+                    const mid5 = rest7.filter(s => s.idx !== wideRight.idx && s.idx !== wideLeft.idx).sort((a, b) => a.y - b.y);
+                    const flankMids = mid5.slice(0, 2).sort((a, b) => a.x - b.x);
+                    const frontCentral3 = mid5.slice(2).sort((a, b) => a.x - b.x);
+
+                    nextPositions[back3[0].idx] = { x: 41, y: 49 };
+                    nextPositions[back3[2].idx] = { x: 59, y: 49 };
+                    nextPositions[flankMids[0].idx] = { x: 29, y: 63 };
+                    nextPositions[back3[1].idx] = { x: 50, y: 65 };
+                    nextPositions[flankMids[1].idx] = { x: 71, y: 63 };
+                    nextPositions[wideRight.idx] = { x: 11, y: 78 };
+                    nextPositions[frontCentral3[0].idx] = { x: 31, y: 82 };
+                    nextPositions[frontCentral3[1].idx] = { x: 50, y: 85 };
+                    nextPositions[frontCentral3[2].idx] = { x: 69, y: 82 };
+                    nextPositions[wideLeft.idx] = { x: 89, y: 78 };
+
+                    nextRestDefence = [back3[0].idx, back3[2].idx, flankMids[0].idx, back3[1].idx, flankMids[1].idx];
+                } else if (preset === "zonal_244") {
+                    const back2 = byDepth.slice(0, 2).sort((a, b) => a.x - b.x);
+                    const line4 = byDepth.slice(2, 6).sort((a, b) => a.x - b.x);
+                    const att4 = byDepth.slice(6).sort((a, b) => a.x - b.x);
+
+                    nextPositions[back2[0].idx] = { x: 40, y: 49 };
+                    nextPositions[back2[1].idx] = { x: 60, y: 49 };
+                    nextPositions[line4[0].idx] = { x: 20, y: 65 };
+                    nextPositions[line4[1].idx] = { x: 40, y: 63 };
+                    nextPositions[line4[2].idx] = { x: 60, y: 63 };
+                    nextPositions[line4[3].idx] = { x: 80, y: 65 };
+                    nextPositions[att4[0].idx] = { x: 16, y: 79 };
+                    nextPositions[att4[1].idx] = { x: 39, y: 84 };
+                    nextPositions[att4[2].idx] = { x: 61, y: 84 };
+                    nextPositions[att4[3].idx] = { x: 84, y: 79 };
+
+                    nextRestDefence = [back2[0].idx, back2[1].idx, line4[0].idx, line4[1].idx, line4[2].idx, line4[3].idx];
+                } else if (preset === "zonal_334") {
+                    const back3 = byDepth.slice(0, 3).sort((a, b) => a.x - b.x);
+                    const line3 = byDepth.slice(3, 6).sort((a, b) => a.x - b.x);
+                    const att4 = byDepth.slice(6).sort((a, b) => a.x - b.x);
+
+                    nextPositions[back3[0].idx] = { x: 29, y: 50 };
+                    nextPositions[back3[1].idx] = { x: 50, y: 48 };
+                    nextPositions[back3[2].idx] = { x: 71, y: 50 };
+                    nextPositions[line3[0].idx] = { x: 23, y: 64 };
+                    nextPositions[line3[1].idx] = { x: 50, y: 62 };
+                    nextPositions[line3[2].idx] = { x: 77, y: 64 };
+                    nextPositions[att4[0].idx] = { x: 16, y: 79 };
+                    nextPositions[att4[1].idx] = { x: 39, y: 84 };
+                    nextPositions[att4[2].idx] = { x: 61, y: 84 };
+                    nextPositions[att4[3].idx] = { x: 84, y: 79 };
+
+                    nextRestDefence = [back3[0].idx, back3[1].idx, back3[2].idx, line3[0].idx, line3[1].idx, line3[2].idx];
+                } else {
+                    const back3 = byDepth.slice(0, 3).sort((a, b) => a.x - b.x);
+                    const rest7 = byDepth.slice(3);
+                    const wideRight = [...rest7].sort((a, b) => a.x - b.x)[0];
+                    const wideLeft = [...rest7].filter(s => s.idx !== wideRight.idx).sort((a, b) => b.x - a.x)[0];
+                    const mid5 = rest7.filter(s => s.idx !== wideRight.idx && s.idx !== wideLeft.idx).sort((a, b) => a.y - b.y);
+                    const pivots2 = mid5.slice(0, 2).sort((a, b) => a.x - b.x);
+                    const frontCentral3 = mid5.slice(2).sort((a, b) => a.x - b.x);
+
+                    nextPositions[back3[0].idx] = { x: 28, y: 51 };
+                    nextPositions[back3[1].idx] = { x: 50, y: 48 };
+                    nextPositions[back3[2].idx] = { x: 72, y: 51 };
+                    nextPositions[pivots2[0].idx] = { x: 37, y: 64 };
+                    nextPositions[pivots2[1].idx] = { x: 63, y: 64 };
+                    nextPositions[wideRight.idx] = { x: 10, y: 77 };
+                    nextPositions[frontCentral3[0].idx] = { x: 30, y: 81 };
+                    nextPositions[frontCentral3[1].idx] = { x: 50, y: 85 };
+                    nextPositions[frontCentral3[2].idx] = { x: 70, y: 81 };
+                    nextPositions[wideLeft.idx] = { x: 90, y: 77 };
+
+                    nextRestDefence = [back3[0].idx, back3[1].idx, back3[2].idx, pivots2[0].idx, pivots2[1].idx];
+                }
             }
         } else {
-            // Small-sided fallback: push front unit into lanes & mark deepest half as Rest Defence
+            // Small-sided fallback: push front unit into lanes & mark deepest half at halfway/final-3rd as Rest Defence
             const outfield = currentSlots.map((s, idx) => ({ ...s, idx })).filter(s => s.idx > 0).sort((a, b) => a.y - b.y);
             const rdCount = Math.max(1, Math.floor(outfield.length / 2));
             outfield.forEach((s, i) => {
                 if (i < rdCount) {
                     nextRestDefence.push(s.idx);
-                    nextPositions[s.idx] = { x: s.x, y: Math.min(46, s.y + 4) };
+                    nextPositions[s.idx] = { x: s.x, y: i === 0 ? 49 : 62 };
                 } else {
-                    nextPositions[s.idx] = { x: s.x, y: Math.max(72, s.y) };
+                    nextPositions[s.idx] = { x: s.x, y: Math.max(76, s.y) };
                 }
             });
         }
@@ -2029,12 +2272,7 @@ export default function MatchdayXIPage() {
         };
         setLineup(updated);
         saveLineup(updated);
-        const labelMap = {
-            rb_jumps_325: "3-2-5 applied: RB jumps wide right • LB tucks into back 3",
-            lb_jumps_325: "3-2-5 applied: LB jumps wide left • RB tucks into back 3",
-            inverted_fb_325: "3-2-5 applied: RB inverts into pivot • Wingers hold width"
-        };
-        showToast(labelMap[preset]);
+        showToast(`${PRESET_SHORT_LABELS[preset]} applied`);
     };
 
     const handleToggleRestDefenceSlot = (slotIdx: number) => {
@@ -2052,7 +2290,8 @@ export default function MatchdayXIPage() {
         setLineup(updated);
         saveLineup(updated);
         const p = resolvePlayerOrTrialist(lineup.starters[slotIdx]);
-        const name = p ? getPitchPlayerDisplayName(p) : `Slot #${slotIdx + 1}`;
+        const slotFallback = (FORMATIONS[lineup.formation] || [])[slotIdx]?.label || `Slot #${slotIdx + 1}`;
+        const name = p ? getPitchPlayerDisplayName(p) : slotFallback;
         showToast(added ? `🛡️ ${name} added to Rest Defence` : `${name} removed from Rest Defence`, "info");
     };
 
@@ -2860,12 +3099,10 @@ export default function MatchdayXIPage() {
             ctx.fillStyle = "#94a3b8";
             ctx.font = "bold 20px -apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif";
             ctx.textAlign = "center";
-            const isExportingTacticalShape = pitchMode === "lanes5" || pitchMode === "zones18";
+            const isExportingTacticalShape = pitchMode === "lanes5";
             const shapeHeaderTag = pitchMode === "lanes5"
                 ? "IN-POSSESSION & REST DEFENCE"
-                : pitchMode === "zones18"
-                    ? "ATTACKING ZONES (ZONE 14)"
-                    : `${activeFmt} STARTING ${romanLbl}`;
+                : `${activeFmt} STARTING ${romanLbl}`;
             const compText = nextMatch
                 ? `${(nextMatch.competition || "MATCHDAY").toUpperCase()} • ${shapeHeaderTag} • ${new Date(nextMatch.date).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" }).toUpperCase()}`
                 : `MATCHDAY — ${shapeHeaderTag} (${activeFmt})`;
@@ -2938,36 +3175,50 @@ export default function MatchdayXIPage() {
             ctx.strokeRect(pitchX + (pitchW - boxW) / 2, pitchY + 24, boxW, boxH);
             ctx.strokeRect(pitchX + (pitchW - boxW) / 2, pitchY + pitchH - 24 - boxH, boxW, boxH);
 
-            // 3B. Tactical Pitch Overlay on Exported PNG (Attacking Half Only + Rest Defence + Movement Arrows)
+            // 3B. Tactical Pitch Overlay on Exported PNG (5 Corridors + Thirds + Rest Defence + Movement Arrows)
             const innerX = pitchX + 24;
             const innerY = pitchY + 24;
             const innerW = pitchW - 48;
             const innerH = pitchH - 48;
-            const attackStartY = midY;
-            const attackH = (innerY + innerH) - attackStartY;
 
             if (pitchMode === "lanes5") {
+                ctx.save();
+                ctx.setLineDash([12, 10]);
+                ctx.strokeStyle = "rgba(255, 255, 255, 0.32)";
+                ctx.lineWidth = 2;
+                const defThirdY = innerY + innerH * 0.335;
+                const finalThirdY = innerY + innerH * 0.665;
+                ctx.beginPath();
+                ctx.moveTo(innerX, defThirdY);
+                ctx.lineTo(innerX + innerW, defThirdY);
+                ctx.stroke();
+                ctx.strokeStyle = "rgba(253, 230, 138, 0.55)";
+                ctx.beginPath();
+                ctx.moveTo(innerX, finalThirdY);
+                ctx.lineTo(innerX + innerW, finalThirdY);
+                ctx.stroke();
+                ctx.restore();
+
                 const laneWidths = [0.19, 0.19, 0.24, 0.19, 0.19];
-                // Attacking downwards: screen-left is Right Flank (WIDE R), screen-right is Left Flank (WIDE L)
                 const laneLabels = ["WIDE R", "HALF-SPACE R", "CENTRAL", "HALF-SPACE L", "WIDE L"];
                 let curX = innerX;
                 laneWidths.forEach((ratio, idx) => {
                     const lw = innerW * ratio;
                     if (idx === 1 || idx === 3) {
-                        ctx.fillStyle = "rgba(251, 191, 36, 0.16)";
-                        ctx.fillRect(curX, attackStartY, lw, attackH);
+                        ctx.fillStyle = "rgba(251, 191, 36, 0.12)";
+                        ctx.fillRect(curX, innerY, lw, innerH);
                     } else if (idx === 2) {
-                        ctx.fillStyle = "rgba(56, 189, 248, 0.10)";
-                        ctx.fillRect(curX, attackStartY, lw, attackH);
+                        ctx.fillStyle = "rgba(56, 189, 248, 0.09)";
+                        ctx.fillRect(curX, innerY, lw, innerH);
                     }
                     if (idx > 0) {
                         ctx.save();
                         ctx.setLineDash([12, 10]);
-                        ctx.strokeStyle = "rgba(251, 191, 36, 0.7)";
-                        ctx.lineWidth = 2.5;
+                        ctx.strokeStyle = "rgba(253, 230, 138, 0.5)";
+                        ctx.lineWidth = 2;
                         ctx.beginPath();
-                        ctx.moveTo(curX, attackStartY);
-                        ctx.lineTo(curX, attackStartY + attackH);
+                        ctx.moveTo(curX, innerY);
+                        ctx.lineTo(curX, innerY + innerH);
                         ctx.stroke();
                         ctx.restore();
                     }
@@ -2977,44 +3228,6 @@ export default function MatchdayXIPage() {
                     ctx.fillText(laneLabels[idx], curX + lw / 2, innerY + innerH - 16);
                     curX += lw;
                 });
-            } else if (pitchMode === "zones18") {
-                // Attacking half 9 zones (Z10–Z18 scoring downwards into bottom goal)
-                const cols = 3;
-                const rows = 3;
-                const cw = innerW / cols;
-                const rh = attackH / rows;
-                const zoneGrid = [
-                    [{ num: 10, tag: "BUILD R" }, { num: 11, tag: "PROGRESSION" }, { num: 12, tag: "BUILD L" }],
-                    [{ num: 13, tag: "HALF-SPACE R" }, { num: 14, tag: "★ GOLDEN ZONE" }, { num: 15, tag: "HALF-SPACE L" }],
-                    [{ num: 16, tag: "BYLINE R" }, { num: 17, tag: "FINISH BOX" }, { num: 18, tag: "BYLINE L" }]
-                ];
-                for (let r = 0; r < rows; r++) {
-                    for (let c = 0; c < cols; c++) {
-                        const cell = zoneGrid[r][c];
-                        const zx = innerX + c * cw;
-                        const zy = attackStartY + r * rh;
-                        if (cell.num === 14) {
-                            ctx.fillStyle = "rgba(251, 191, 36, 0.28)";
-                            ctx.fillRect(zx, zy, cw, rh);
-                        } else if (cell.num === 13 || cell.num === 15) {
-                            ctx.fillStyle = "rgba(56, 189, 248, 0.16)";
-                            ctx.fillRect(zx, zy, cw, rh);
-                        } else if (cell.num === 17) {
-                            ctx.fillStyle = "rgba(244, 63, 94, 0.16)";
-                            ctx.fillRect(zx, zy, cw, rh);
-                        }
-                        ctx.save();
-                        ctx.setLineDash([8, 8]);
-                        ctx.strokeStyle = cell.num === 14 ? "#fcd34d" : "rgba(255,255,255,0.4)";
-                        ctx.lineWidth = cell.num === 14 ? 3 : 2;
-                        ctx.strokeRect(zx, zy, cw, rh);
-                        ctx.restore();
-                        ctx.fillStyle = cell.num === 14 ? "#fde68a" : "rgba(255,255,255,0.82)";
-                        ctx.font = "900 15px -apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif";
-                        ctx.textAlign = "left";
-                        ctx.fillText(`Z${cell.num} • ${cell.tag}`, zx + 12, zy + 24);
-                    }
-                }
             }
 
             // Draw Rest-Defence Shield Box & Movement Arrows when exporting Tactical Shape
@@ -3033,12 +3246,12 @@ export default function MatchdayXIPage() {
                 if (rdPts.length >= 2) {
                     const minX = Math.max(innerX + 12, Math.min(...rdPts.map(p => pitchX + (p.x / 100) * pitchW)) - 68);
                     const maxX = Math.min(innerX + innerW - 12, Math.max(...rdPts.map(p => pitchX + (p.x / 100) * pitchW)) + 68);
-                    const minY = Math.max(innerY + 12, Math.min(...rdPts.map(p => pitchY + (p.y / 100) * pitchH)) - 58);
-                    const maxY = Math.min(innerY + innerH - 12, Math.max(...rdPts.map(p => pitchY + (p.y / 100) * pitchH)) + 66);
+                    const minY = Math.max(innerY + 12, Math.min(...rdPts.map(p => pitchY + (p.y / 100) * pitchH)) - 76);
+                    const maxY = Math.min(innerY + innerH - 12, Math.max(...rdPts.map(p => pitchY + (p.y / 100) * pitchH)) + 78);
 
                     ctx.save();
-                    ctx.fillStyle = "rgba(16, 185, 129, 0.18)";
-                    ctx.strokeStyle = "rgba(52, 211, 153, 0.85)";
+                    ctx.fillStyle = "rgba(56, 189, 248, 0.16)";
+                    ctx.strokeStyle = "rgba(52, 211, 153, 0.88)";
                     ctx.lineWidth = 3;
                     ctx.setLineDash([12, 8]);
                     ctx.beginPath();
@@ -3047,9 +3260,30 @@ export default function MatchdayXIPage() {
                     ctx.stroke();
                     ctx.restore();
 
-                    ctx.fillStyle = "#10b981";
+                    const sortedExportY = [...rdPts].sort((a, b) => a.y - b.y);
+                    const isExportDiamond =
+                        sortedExportY.length === 4 &&
+                        sortedExportY[1].y - sortedExportY[0].y >= 5 &&
+                        sortedExportY[3].y - sortedExportY[2].y >= 5 &&
+                        Math.abs(sortedExportY[2].y - sortedExportY[1].y) <= 4.5;
+                    let expSplit = -1;
+                    let expMaxGap = 0;
+                    for (let i = 0; i < sortedExportY.length - 1; i++) {
+                        const g = sortedExportY[i + 1].y - sortedExportY[i].y;
+                        if (g > expMaxGap) {
+                            expMaxGap = g;
+                            expSplit = i;
+                        }
+                    }
+                    const expTwoLines = !isExportDiamond && sortedExportY.length >= 3 && expMaxGap >= 7 && expSplit >= 0;
+                    const rdLabel = isExportDiamond
+                        ? "REST DEFENCE (1-2-1 DIAMOND)"
+                        : expTwoLines
+                            ? `REST DEFENCE (${expSplit + 1}-${sortedExportY.length - expSplit - 1})`
+                            : `REST DEFENCE (${rdPts.length})`;
+
+                    ctx.fillStyle = "#34d399";
                     ctx.font = "900 14px -apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif";
-                    const rdLabel = rdPts.length === 5 ? "REST DEFENCE (3-2)" : `REST DEFENCE (${rdPts.length})`;
                     const lblW = ctx.measureText(rdLabel).width + 26;
                     ctx.beginPath();
                     ctx.roundRect((minX + maxX) / 2 - lblW / 2, minY - 13, lblW, 26, 13);
@@ -3058,6 +3292,17 @@ export default function MatchdayXIPage() {
                     ctx.textAlign = "center";
                     ctx.textBaseline = "middle";
                     ctx.fillText(rdLabel, (minX + maxX) / 2, minY);
+
+                    if (isExportDiamond || expTwoLines) {
+                        const cpText = "2ND LINE • COUNTERPRESS";
+                        const cpW = ctx.measureText(cpText).width + 26;
+                        ctx.fillStyle = "#020617";
+                        ctx.beginPath();
+                        ctx.roundRect((minX + maxX) / 2 - cpW / 2, maxY - 13, cpW, 26, 13);
+                        ctx.fill();
+                        ctx.fillStyle = "#bae6fd";
+                        ctx.fillText(cpText, (minX + maxX) / 2, maxY);
+                    }
                 }
             }
 
@@ -4701,6 +4946,17 @@ export default function MatchdayXIPage() {
                                             type="button"
                                             onClick={() => {
                                                 setOpenActionDropdown(null);
+                                                setWalkoutVideoModalOpen(true);
+                                            }}
+                                            className="w-full px-3 py-2 text-left text-xs font-extrabold text-emerald-600 dark:text-emerald-300 hover:bg-emerald-500/10 flex items-center gap-2.5"
+                                        >
+                                            <Video className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                                            <span>Animated 9:16 Walk-Out Video</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setOpenActionDropdown(null);
                                                 setSocialModalVariant("starting_xi");
                                                 setSocialModalOpen(true);
                                             }}
@@ -4948,6 +5204,17 @@ export default function MatchdayXIPage() {
                                         >
                                             <Users className="h-3.5 w-3.5 text-teal-500 shrink-0" />
                                             <span>Share Parent-Friendly Squad List</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setOpenActionDropdown(null);
+                                                setWalkoutVideoModalOpen(true);
+                                            }}
+                                            className="w-full px-3 py-2 text-left text-xs font-extrabold text-emerald-600 dark:text-emerald-300 hover:bg-emerald-500/10 flex items-center gap-2.5"
+                                        >
+                                            <Video className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                                            <span>Animated 9:16 Walk-Out Video</span>
                                         </button>
                                         <button
                                             type="button"
@@ -5777,43 +6044,58 @@ export default function MatchdayXIPage() {
                     {/* Tactical Pitch Mode Switcher Bar */}
                     <div className="flex flex-col gap-1.5 pb-2 z-10 shrink-0">
                         <div className="flex flex-wrap items-center justify-between gap-1.5">
-                            <div className="inline-flex items-center gap-1 p-0.5 rounded-xl bg-surface-1 border border-border shadow-sm shrink-0">
-                                {([
-                                    { id: "standard", label: "Base XI" },
-                                    { id: "lanes5", label: "In-Possession & Rest Defence" },
-                                    { id: "zones18", label: "Attacking Zones (Zone 14)" }
-                                ] as const).map((mode) => {
-                                    const isActive = pitchMode === mode.id;
-                                    return (
-                                        <button
-                                            key={mode.id}
-                                            type="button"
-                                            onClick={() => setPitchMode(mode.id)}
-                                            className={`px-2.5 py-1 rounded-lg text-[10px] sm:text-[11px] font-extrabold transition-all whitespace-nowrap ${
-                                                isActive
-                                                    ? "bg-emerald-600 text-white shadow-sm"
-                                                    : "text-muted-foreground hover:text-foreground hover:bg-surface-2"
-                                            }`}
-                                        >
-                                            {mode.label}
-                                        </button>
-                                    );
-                                })}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                <div className="inline-flex items-center gap-1 p-0.5 rounded-xl bg-surface-1 border border-border shadow-sm shrink-0">
+                                    {([
+                                        { id: "standard", label: "Base XI" },
+                                        { id: "lanes5", label: "In-Possession & Rest Defence" }
+                                    ] as const).map((mode) => {
+                                        const isActive = pitchMode === mode.id;
+                                        return (
+                                            <button
+                                                key={mode.id}
+                                                type="button"
+                                                onClick={() => setPitchMode(mode.id)}
+                                                className={`px-2.5 py-1 rounded-lg text-[10px] sm:text-[11px] font-extrabold transition-all whitespace-nowrap ${
+                                                    isActive
+                                                        ? "bg-emerald-600 text-white shadow-sm"
+                                                        : "text-muted-foreground hover:text-foreground hover:bg-surface-2"
+                                                }`}
+                                            >
+                                                {mode.label}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+
+                                <button
+                                    type="button"
+                                    onClick={() => setWalkoutVideoModalOpen(true)}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-300 hover:from-amber-300 hover:to-yellow-200 text-slate-950 text-[10px] sm:text-[11px] font-black shadow-sm transition-all whitespace-nowrap"
+                                >
+                                    <Video className="h-3.5 w-3.5 shrink-0" />
+                                    <span>Walk-Out Video</span>
+                                </button>
                             </div>
 
-                            {(pitchMode === "lanes5" || pitchMode === "zones18") && (
+                            {pitchMode === "lanes5" && (
                                 <div className="flex flex-wrap items-center gap-1">
                                     {([
-                                        { id: "rb_jumps_325", label: "RB Jumps → 3-2-5", title: "RB pushes into Wide R, LB tucks into Back 3, #6 & #8 form Pivot 2" },
-                                        { id: "lb_jumps_325", label: "LB Jumps → 3-2-5", title: "LB pushes into Wide L, RB tucks into Back 3, #6 & #8 form Pivot 2" },
-                                        { id: "inverted_fb_325", label: "Inverted FB → 3-2-5", title: "RB steps inside alongside #6 in Pivot 2, Wingers hold width" }
+                                        { id: "diamond_121", label: "1-2-1 Diamond" },
+                                        { id: "box_226", label: "2-2-6 Box" },
+                                        { id: "anchor_316", label: "3-1-6 Shape" },
+                                        { id: "inverted_235", label: "2-3-5 Rest Defence" },
+                                        { id: "rb_jumps_325", label: "RB Jumps → 3-2-5" },
+                                        { id: "lb_jumps_325", label: "LB Jumps → 3-2-5" },
+                                        { id: "inverted_fb_325", label: "Inverted FB → 3-2-5" },
+                                        { id: "zonal_244", label: "2-4 Lead Protect" },
+                                        { id: "zonal_334", label: "3-3 Lead Protect" }
                                     ] as const).map((preset) => {
                                         const isPresetActive = lineup.inPossessionPreset === preset.id;
                                         return (
                                             <button
                                                 key={preset.id}
                                                 type="button"
-                                                title={preset.title}
                                                 onClick={() => handleApplyInPossessionPreset(preset.id)}
                                                 className={`px-2 py-1 rounded-lg text-[10px] font-extrabold border transition-all whitespace-nowrap ${
                                                     isPresetActive
@@ -5851,12 +6133,10 @@ export default function MatchdayXIPage() {
                             )}
                         </div>
 
-                        {pitchMode !== "standard" && (
+                        {pitchMode === "lanes5" && (
                             <div className="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-[10px] sm:text-[11px] font-bold text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2">
                                 <span className="truncate">
-                                    {pitchMode === "lanes5"
-                                        ? "Drag any shirt freely to set your offensive & rest-defence shape • Tap a shirt to toggle 🛡️ Rest Defence • Base XI stays intact."
-                                        : "Attacking Zones (Scoring ↓): Target Zone 14 (Golden Zone) & Half-Space Pockets Z13/Z15 • Drag shirts freely."}
+                                    Drag any shirt to move across the pitch • Tap an outfield shirt to toggle 🛡️ Rest Defence
                                 </span>
                                 <button
                                     type="button"
@@ -5870,8 +6150,180 @@ export default function MatchdayXIPage() {
                     </div>
 
                     <div className="flex-1 flex items-center justify-center min-h-0">
+                        {(() => {
+                            const isTacticalShapeMode = pitchMode === "lanes5";
+                            const rdSet = new Set<number>(lineup.restDefenceSlots || []);
+                            const getEffectiveSlotCoords = (sIdx: number, bPos: { x: number; y: number }) => {
+                                if (draggingTacticalSlot && draggingTacticalSlot.index === sIdx) {
+                                    return { x: draggingTacticalSlot.x, y: draggingTacticalSlot.y };
+                                }
+                                if (lineup.inPossessionPositions?.[sIdx]) {
+                                    return lineup.inPossessionPositions[sIdx];
+                                }
+                                return { x: bPos.x, y: bPos.y };
+                            };
+
+                            const rdCoords = isTacticalShapeMode
+                                ? formation
+                                    .map((bPos, sIdx) => ({ sIdx, ...getEffectiveSlotCoords(sIdx, bPos) }))
+                                    .filter(pt => rdSet.has(pt.sIdx))
+                                : [];
+
+                            const hasRdBox = isTacticalShapeMode && rdCoords.length >= 2;
+                            const minRdX = hasRdBox ? Math.max(4, Math.min(...rdCoords.map(p => p.x)) - 7.5) : 0;
+                            const maxRdX = hasRdBox ? Math.min(96, Math.max(...rdCoords.map(p => p.x)) + 7.5) : 0;
+                            const minRdY = hasRdBox ? Math.max(4, Math.min(...rdCoords.map(p => p.y)) - 8.5) : 0;
+                            const maxRdY = hasRdBox ? Math.min(94, Math.max(...rdCoords.map(p => p.y)) + 8.5) : 0;
+
+                            const sortedByY = [...rdCoords].sort((a, b) => a.y - b.y);
+                            const isDiamond121 =
+                                sortedByY.length === 4 &&
+                                sortedByY[1].y - sortedByY[0].y >= 5 &&
+                                sortedByY[3].y - sortedByY[2].y >= 5 &&
+                                Math.abs(sortedByY[2].y - sortedByY[1].y) <= 4.5;
+
+                            let splitIdx = -1;
+                            let maxGap = 0;
+                            for (let i = 0; i < sortedByY.length - 1; i++) {
+                                const gap = sortedByY[i + 1].y - sortedByY[i].y;
+                                if (gap > maxGap) {
+                                    maxGap = gap;
+                                    splitIdx = i;
+                                }
+                            }
+                            const hasTwoLines = !isDiamond121 && sortedByY.length >= 3 && maxGap >= 7 && splitIdx >= 0;
+                            const backUnit = isDiamond121
+                                ? [sortedByY[0]]
+                                : hasTwoLines
+                                    ? sortedByY.slice(0, splitIdx + 1).sort((a, b) => a.x - b.x)
+                                    : [...sortedByY].sort((a, b) => a.x - b.x);
+                            const pivotUnit = isDiamond121
+                                ? [sortedByY[3]]
+                                : hasTwoLines
+                                    ? sortedByY.slice(splitIdx + 1).sort((a, b) => a.x - b.x)
+                                    : [];
+
+                            const rdBadgeLabel = isDiamond121
+                                ? "Rest Defence (1-2-1 Diamond)"
+                                : hasTwoLines && backUnit.length > 0 && pivotUnit.length > 0
+                                    ? backUnit.length === 2 && pivotUnit.length === 2
+                                        ? "Rest Defence (2-2 Box)"
+                                        : `Rest Defence (${backUnit.length}-${pivotUnit.length})`
+                                    : `Rest Defence (${rdCoords.length})`;
+
+                            const interUnitLinks: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+                            if (isDiamond121) {
+                                const bottom = sortedByY[0];
+                                const [midLeft, midRight] = [sortedByY[1], sortedByY[2]].sort((a, b) => a.x - b.x);
+                                const top = sortedByY[3];
+                                interUnitLinks.push(
+                                    { x1: bottom.x, y1: bottom.y, x2: midLeft.x, y2: midLeft.y },
+                                    { x1: bottom.x, y1: bottom.y, x2: midRight.x, y2: midRight.y },
+                                    { x1: midLeft.x, y1: midLeft.y, x2: top.x, y2: top.y },
+                                    { x1: midRight.x, y1: midRight.y, x2: top.x, y2: top.y },
+                                    { x1: midLeft.x, y1: midLeft.y, x2: midRight.x, y2: midRight.y }
+                                );
+                            } else if (backUnit.length >= 1 && pivotUnit.length === 1) {
+                                backUnit.forEach(b => {
+                                    interUnitLinks.push({ x1: b.x, y1: b.y, x2: pivotUnit[0].x, y2: pivotUnit[0].y });
+                                });
+                            } else if (backUnit.length === 2 && pivotUnit.length === 2) {
+                                interUnitLinks.push(
+                                    { x1: backUnit[0].x, y1: backUnit[0].y, x2: pivotUnit[0].x, y2: pivotUnit[0].y },
+                                    { x1: backUnit[1].x, y1: backUnit[1].y, x2: pivotUnit[1].x, y2: pivotUnit[1].y }
+                                );
+                            } else if (backUnit.length === 2 && pivotUnit.length === 3) {
+                                interUnitLinks.push(
+                                    { x1: backUnit[0].x, y1: backUnit[0].y, x2: pivotUnit[0].x, y2: pivotUnit[0].y },
+                                    { x1: backUnit[0].x, y1: backUnit[0].y, x2: pivotUnit[1].x, y2: pivotUnit[1].y },
+                                    { x1: backUnit[1].x, y1: backUnit[1].y, x2: pivotUnit[1].x, y2: pivotUnit[1].y },
+                                    { x1: backUnit[1].x, y1: backUnit[1].y, x2: pivotUnit[2].x, y2: pivotUnit[2].y }
+                                );
+                            } else if (backUnit.length === 3 && pivotUnit.length === 2) {
+                                interUnitLinks.push(
+                                    { x1: backUnit[0].x, y1: backUnit[0].y, x2: pivotUnit[0].x, y2: pivotUnit[0].y },
+                                    { x1: backUnit[1].x, y1: backUnit[1].y, x2: pivotUnit[0].x, y2: pivotUnit[0].y },
+                                    { x1: backUnit[1].x, y1: backUnit[1].y, x2: pivotUnit[1].x, y2: pivotUnit[1].y },
+                                    { x1: backUnit[2].x, y1: backUnit[2].y, x2: pivotUnit[1].x, y2: pivotUnit[1].y }
+                                );
+                            } else if (backUnit.length === 2 && pivotUnit.length === 4) {
+                                interUnitLinks.push(
+                                    { x1: backUnit[0].x, y1: backUnit[0].y, x2: pivotUnit[0].x, y2: pivotUnit[0].y },
+                                    { x1: backUnit[0].x, y1: backUnit[0].y, x2: pivotUnit[1].x, y2: pivotUnit[1].y },
+                                    { x1: backUnit[1].x, y1: backUnit[1].y, x2: pivotUnit[2].x, y2: pivotUnit[2].y },
+                                    { x1: backUnit[1].x, y1: backUnit[1].y, x2: pivotUnit[3].x, y2: pivotUnit[3].y }
+                                );
+                            } else if (backUnit.length === 3 && pivotUnit.length === 3) {
+                                interUnitLinks.push(
+                                    { x1: backUnit[0].x, y1: backUnit[0].y, x2: pivotUnit[0].x, y2: pivotUnit[0].y },
+                                    { x1: backUnit[1].x, y1: backUnit[1].y, x2: pivotUnit[1].x, y2: pivotUnit[1].y },
+                                    { x1: backUnit[2].x, y1: backUnit[2].y, x2: pivotUnit[2].x, y2: pivotUnit[2].y }
+                                );
+                            }
+
+                            const showArrows = lineup.showInPossessionArrows ?? true;
+
+                            const updateTacticalPointerPosition = (clientX: number, clientY: number) => {
+                                const ptr = tacticalPointerRef.current;
+                                if (!ptr || !pitchBoardRef.current) return;
+                                const dxPx = clientX - ptr.startClientX;
+                                const dyPx = clientY - ptr.startClientY;
+                                if (!ptr.moved && Math.hypot(dxPx, dyPx) < 4) return;
+                                ptr.moved = true;
+                                const rect = pitchBoardRef.current.getBoundingClientRect();
+                                const rawX = ((clientX - rect.left) / Math.max(1, rect.width)) * 100;
+                                const rawY = ((clientY - rect.top) / Math.max(1, rect.height)) * 100;
+                                const clampedX = Math.round(Math.min(94, Math.max(6, rawX)) * 10) / 10;
+                                const clampedY = Math.round(Math.min(92, Math.max(5, rawY)) * 10) / 10;
+                                ptr.lastX = clampedX;
+                                ptr.lastY = clampedY;
+                                setDraggingTacticalSlot({ index: ptr.index, x: clampedX, y: clampedY });
+                            };
+
+                            const commitTacticalPointerUp = () => {
+                                const ptr = tacticalPointerRef.current;
+                                if (!ptr) return;
+                                const slotIndex = ptr.index;
+                                const wasMoved = ptr.moved;
+                                const finalCoord = { x: ptr.lastX, y: ptr.lastY };
+                                tacticalPointerRef.current = null;
+                                setDraggingTacticalSlot(null);
+
+                                if (wasMoved) {
+                                    const nextIp = {
+                                        ...(lineup.inPossessionPositions || {}),
+                                        [slotIndex]: finalCoord
+                                    };
+                                    const updated: MatchdayXI = {
+                                        ...lineup,
+                                        inPossessionPositions: nextIp,
+                                        updatedAt: new Date().toISOString()
+                                    };
+                                    setLineup(updated);
+                                    saveLineup(updated);
+                                } else {
+                                    const slotPos = formation[slotIndex];
+                                    const isGk = slotIndex === 0 || slotPos?.label === "GK";
+                                    if (isGk) {
+                                        setModalTab("swap");
+                                        setActiveSlot({ type: "pitch", index: slotIndex, label: slotPos?.label || "GK" });
+                                    } else {
+                                        handleToggleRestDefenceSlot(slotIndex);
+                                    }
+                                }
+                            };
+
+                            return (
                         <div
                             ref={pitchBoardRef}
+                            onPointerMove={(e) => {
+                                if (!isTacticalShapeMode || !tacticalPointerRef.current) return;
+                                updateTacticalPointerPosition(e.clientX, e.clientY);
+                            }}
+                            onPointerUp={() => {
+                                if (!isTacticalShapeMode || !tacticalPointerRef.current) return;
+                                commitTacticalPointerUp();
+                            }}
                             className="relative w-full h-[460px] sm:h-[540px] lg:h-full max-w-[680px] mx-auto bg-[#2b7c3d] rounded-2xl shadow-xl overflow-hidden select-none"
                         >
                             {/* Pitch markings */}
@@ -5892,220 +6344,137 @@ export default function MatchdayXIPage() {
                                 <div className="absolute left-1/2 -translate-x-1/2 top-2 w-12 h-5 sm:w-14 sm:h-6 border-2 border-white/40 border-t-0"></div>
                                 <div className="absolute left-1/2 -translate-x-1/2 bottom-2 w-12 h-5 sm:w-14 sm:h-6 border-2 border-white/40 border-b-0"></div>
 
-                                {/* ========================================================= */}
-                                {/* ATTACKING-HALF ONLY OVERLAYS (SCORING DOWNWARDS ↓)        */}
-                                {/* ========================================================= */}
-
-                                {/* 1. 5 ATTACKING LANES (WIDE R • HALF-SPACE R • CENTRAL • HALF-SPACE L • WIDE L) */}
-                                {pitchMode === "lanes5" && (
-                                    <div className="absolute left-2 right-2 top-1/2 bottom-2 grid grid-cols-[19fr_19fr_24fr_19fr_19fr] pointer-events-none">
-                                        {/* Right Wing (Screen Left when attacking downwards) */}
-                                        <div className="relative h-full border-r border-dashed border-amber-300/65 bg-black/5 flex flex-col justify-end items-center pb-1.5">
-                                            <span className="px-1.5 py-0.5 rounded bg-slate-950/75 text-[8px] sm:text-[9px] font-black tracking-wider text-white/95 uppercase shadow-xs">
-                                                Wide R
+                                {/* FULL-PITCH 5 CORRIDORS + THIRDS LINES (WIDE R • HALF-SPACE R • CENTRAL • HALF-SPACE L • WIDE L) */}
+                                {isTacticalShapeMode && (
+                                    <>
+                                        <div className="absolute left-2 right-2 top-[33.5%] border-t border-dashed border-white/30 pointer-events-none" />
+                                        <div className="absolute left-2 right-2 top-[66.5%] border-t border-dashed border-amber-200/55 pointer-events-none flex justify-end pr-1.5">
+                                            <span className="-mt-2 px-1 py-0.2 rounded bg-slate-950/65 text-[7px] sm:text-[8px] font-extrabold uppercase tracking-wider text-amber-200/90">
+                                                Final 3rd ↓
+                                            </span>
+                                        </div>
+                                        <div className="absolute left-2 top-1/2 -translate-y-1/2 pl-1.5 pointer-events-none">
+                                            <span className="px-1 py-0.2 rounded bg-slate-950/65 text-[7px] sm:text-[8px] font-extrabold uppercase tracking-wider text-white/80">
+                                                Offside / Halfway
                                             </span>
                                         </div>
 
-                                        {/* Right Half-Space */}
-                                        <div className="relative h-full border-r border-dashed border-amber-300/80 bg-amber-400/18 flex flex-col justify-end items-center pb-1.5">
-                                            <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[8px] sm:text-[9px] font-black tracking-wider uppercase shadow-sm">
-                                                Half-Space R
-                                            </span>
+                                        <div className="absolute inset-2 grid grid-cols-[19fr_19fr_24fr_19fr_19fr] pointer-events-none">
+                                            <div className="relative h-full border-r border-dashed border-white/35 bg-black/5 flex flex-col justify-end items-center pb-1.5">
+                                                <span className="px-1.5 py-0.5 rounded bg-slate-950/75 text-[8px] sm:text-[9px] font-black tracking-wider text-white/95 uppercase shadow-xs">
+                                                    Wide R
+                                                </span>
+                                            </div>
+                                            <div className="relative h-full border-r border-dashed border-amber-200/55 bg-amber-400/12 flex flex-col justify-end items-center pb-1.5">
+                                                <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[8px] sm:text-[9px] font-black tracking-wider uppercase shadow-sm">
+                                                    Half-Space R
+                                                </span>
+                                            </div>
+                                            <div className="relative h-full border-r border-dashed border-amber-200/55 bg-sky-400/10 flex flex-col justify-end items-center pb-1.5">
+                                                <span className="px-1.5 py-0.5 rounded bg-sky-400 text-slate-950 text-[8px] sm:text-[9px] font-black tracking-wider uppercase shadow-sm">
+                                                    Central
+                                                </span>
+                                            </div>
+                                            <div className="relative h-full border-r border-dashed border-white/35 bg-amber-400/12 flex flex-col justify-end items-center pb-1.5">
+                                                <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[8px] sm:text-[9px] font-black tracking-wider uppercase shadow-sm">
+                                                    Half-Space L
+                                                </span>
+                                            </div>
+                                            <div className="relative h-full bg-black/5 flex flex-col justify-end items-center pb-1.5">
+                                                <span className="px-1.5 py-0.5 rounded bg-slate-950/75 text-[8px] sm:text-[9px] font-black tracking-wider text-white/95 uppercase shadow-xs">
+                                                    Wide L
+                                                </span>
+                                            </div>
                                         </div>
-
-                                        {/* Central Attacking Zone */}
-                                        <div className="relative h-full border-r border-dashed border-amber-300/80 bg-sky-400/12 flex flex-col justify-end items-center pb-1.5">
-                                            <span className="px-1.5 py-0.5 rounded bg-sky-400 text-slate-950 text-[8px] sm:text-[9px] font-black tracking-wider uppercase shadow-sm">
-                                                Central
-                                            </span>
-                                        </div>
-
-                                        {/* Left Half-Space */}
-                                        <div className="relative h-full border-r border-dashed border-amber-300/65 bg-amber-400/18 flex flex-col justify-end items-center pb-1.5">
-                                            <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[8px] sm:text-[9px] font-black tracking-wider uppercase shadow-sm">
-                                                Half-Space L
-                                            </span>
-                                        </div>
-
-                                        {/* Left Wing (Screen Right when attacking downwards) */}
-                                        <div className="relative h-full bg-black/5 flex flex-col justify-end items-center pb-1.5">
-                                            <span className="px-1.5 py-0.5 rounded bg-slate-950/75 text-[8px] sm:text-[9px] font-black tracking-wider text-white/95 uppercase shadow-xs">
-                                                Wide L
-                                            </span>
-                                        </div>
-                                    </div>
+                                    </>
                                 )}
 
-                                {/* 2. ATTACKING HALF 9-ZONE GRID (Z10–Z18 SCORING DOWNWARDS ↓, HIGHLIGHTING ZONE 14) */}
-                                {pitchMode === "zones18" && (
-                                    <div className="absolute left-2 right-2 top-1/2 bottom-2 grid grid-cols-3 grid-rows-3 pointer-events-none">
-                                        {([
-                                            { num: 10, tag: "Right Entry" },
-                                            { num: 11, tag: "Central Prog" },
-                                            { num: 12, tag: "Left Entry" },
-                                            { num: 13, tag: "Half-Space R" },
-                                            { num: 14, tag: "★ Golden Zone" },
-                                            { num: 15, tag: "Half-Space L" },
-                                            { num: 16, tag: "Byline R" },
-                                            { num: 17, tag: "Finish Box" },
-                                            { num: 18, tag: "Byline L" }
-                                        ] as const).map((z) => {
-                                            const isZ14 = z.num === 14;
-                                            const isHalfSpace = z.num === 13 || z.num === 15;
-                                            const isFinishBox = z.num === 17;
-                                            return (
-                                                <div
-                                                    key={z.num}
-                                                    className={`relative border border-dashed border-white/30 flex items-start justify-between p-1.5 ${
-                                                        isZ14
-                                                            ? "bg-amber-400/28 border-2 border-solid border-amber-300 shadow-[inset_0_0_16px_rgba(251,191,36,0.45)]"
-                                                            : isHalfSpace
-                                                                ? "bg-sky-400/18 border-sky-300/60"
-                                                                : isFinishBox
-                                                                    ? "bg-rose-500/18"
-                                                                    : ""
-                                                    }`}
-                                                >
-                                                    <span
-                                                        className={`px-1 py-0.2 rounded text-[8px] sm:text-[9px] font-black leading-tight ${
-                                                            isZ14
-                                                                ? "bg-amber-400 text-slate-950 shadow-xs"
-                                                                : isHalfSpace
-                                                                    ? "bg-sky-400/90 text-slate-950"
-                                                                    : "bg-slate-950/60 text-white/85"
-                                                        }`}
-                                                    >
-                                                        Z{z.num}
-                                                    </span>
-                                                    <span
-                                                        className={`px-1 py-0.2 rounded text-[7px] sm:text-[8px] font-black uppercase ${
-                                                            isZ14
-                                                                ? "bg-amber-950/85 border border-amber-300/60 text-amber-200"
-                                                                : isHalfSpace
-                                                                    ? "bg-slate-950/70 text-sky-200"
-                                                                    : isFinishBox
-                                                                        ? "bg-rose-950/80 text-rose-200"
-                                                                        : "text-white/60"
-                                                        }`}
-                                                    >
-                                                        {z.tag}
-                                                    </span>
-                                                </div>
-                                            );
-                                        })}
-                                    </div>
+                                {/* REST-DEFENCE ZONE FILL BOX & TACTICAL MOVEMENT ARROWS SVG */}
+                                {isTacticalShapeMode && (
+                                    <>
+                                        {hasRdBox && (
+                                            <div
+                                                style={{
+                                                    left: `${minRdX}%`,
+                                                    top: `${minRdY}%`,
+                                                    width: `${maxRdX - minRdX}%`,
+                                                    height: `${maxRdY - minRdY}%`
+                                                }}
+                                                className="absolute rounded-2xl bg-sky-400/18 border-2 border-dashed border-emerald-300/90 shadow-[inset_0_0_24px_rgba(56,189,248,0.28)] pointer-events-none transition-all duration-75"
+                                            />
+                                        )}
+                                        <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 100 100" preserveAspectRatio="none">
+                                            <defs>
+                                                <marker id="ip-arrow" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4.2" markerHeight="4.2" orient="auto-start-reverse">
+                                                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#fde047" />
+                                                </marker>
+                                            </defs>
+
+                                            {backUnit.length >= 2 && backUnit.slice(0, -1).map((pt, i) => (
+                                                <line
+                                                    key={`rd-back-${i}`}
+                                                    x1={pt.x}
+                                                    y1={pt.y}
+                                                    x2={backUnit[i + 1].x}
+                                                    y2={backUnit[i + 1].y}
+                                                    stroke="rgba(110, 231, 183, 0.65)"
+                                                    strokeWidth="0.48"
+                                                    strokeDasharray="1.5 1.2"
+                                                />
+                                            ))}
+                                            {pivotUnit.length >= 2 && pivotUnit.slice(0, -1).map((pt, i) => (
+                                                <line
+                                                    key={`rd-piv-${i}`}
+                                                    x1={pt.x}
+                                                    y1={pt.y}
+                                                    x2={pivotUnit[i + 1].x}
+                                                    y2={pivotUnit[i + 1].y}
+                                                    stroke="rgba(110, 231, 183, 0.65)"
+                                                    strokeWidth="0.48"
+                                                    strokeDasharray="1.5 1.2"
+                                                />
+                                            ))}
+                                            {interUnitLinks.map((lnk, i) => (
+                                                <line
+                                                    key={`rd-inter-${i}`}
+                                                    x1={lnk.x1}
+                                                    y1={lnk.y1}
+                                                    x2={lnk.x2}
+                                                    y2={lnk.y2}
+                                                    stroke="rgba(125, 211, 252, 0.55)"
+                                                    strokeWidth="0.44"
+                                                    strokeDasharray="1.3 1.2"
+                                                />
+                                            ))}
+
+                                            {showArrows && formation.map((bPos, sIdx) => {
+                                                const cur = getEffectiveSlotCoords(sIdx, bPos);
+                                                const dx = cur.x - bPos.x;
+                                                const dy = cur.y - bPos.y;
+                                                const dist = Math.hypot(dx, dy);
+                                                if (dist < 4.5) return null;
+                                                const shorten = 4.4;
+                                                const endX = cur.x - (dx / dist) * Math.min(shorten, dist * 0.45);
+                                                const endY = cur.y - (dy / dist) * Math.min(shorten, dist * 0.45);
+                                                return (
+                                                    <g key={`move-arrow-${sIdx}`}>
+                                                        <circle cx={bPos.x} cy={bPos.y} r="1.15" fill="rgba(255,255,255,0.55)" />
+                                                        <line
+                                                            x1={bPos.x}
+                                                            y1={bPos.y}
+                                                            x2={endX}
+                                                            y2={endY}
+                                                            stroke="rgba(253, 224, 71, 0.85)"
+                                                            strokeWidth="0.55"
+                                                            strokeDasharray="1.8 1.2"
+                                                            markerEnd="url(#ip-arrow)"
+                                                        />
+                                                    </g>
+                                                );
+                                            })}
+                                        </svg>
+                                    </>
                                 )}
-
-                                {/* 3. REST-DEFENCE SHIELD BOX & TACTICAL MOVEMENT ARROWS SVG */}
-                                {(pitchMode === "lanes5" || pitchMode === "zones18") && (() => {
-                                    const rdSet = new Set<number>(lineup.restDefenceSlots || []);
-                                    const getEffectiveSlotCoords = (sIdx: number, bPos: { x: number; y: number }) => {
-                                        if (draggingTacticalSlot && draggingTacticalSlot.index === sIdx) {
-                                            return { x: draggingTacticalSlot.x, y: draggingTacticalSlot.y };
-                                        }
-                                        if (lineup.inPossessionPositions?.[sIdx]) {
-                                            return lineup.inPossessionPositions[sIdx];
-                                        }
-                                        return { x: bPos.x, y: bPos.y };
-                                    };
-
-                                    const rdCoords = formation
-                                        .map((bPos, sIdx) => ({ sIdx, ...getEffectiveSlotCoords(sIdx, bPos) }))
-                                        .filter(pt => rdSet.has(pt.sIdx));
-
-                                    const hasRdBox = rdCoords.length >= 2;
-                                    const minRdX = hasRdBox ? Math.max(4, Math.min(...rdCoords.map(p => p.x)) - 7.5) : 0;
-                                    const maxRdX = hasRdBox ? Math.min(96, Math.max(...rdCoords.map(p => p.x)) + 7.5) : 0;
-                                    const minRdY = hasRdBox ? Math.max(4, Math.min(...rdCoords.map(p => p.y)) - 6.5) : 0;
-                                    const maxRdY = hasRdBox ? Math.min(94, Math.max(...rdCoords.map(p => p.y)) + 7.5) : 0;
-
-                                    // Sort RD coordinates by depth so back-line & pivot links look clean
-                                    const sortedByY = [...rdCoords].sort((a, b) => a.y - b.y);
-                                    const backUnit = sortedByY.length >= 4 ? sortedByY.slice(0, 3).sort((a, b) => a.x - b.x) : sortedByY.sort((a, b) => a.x - b.x);
-                                    const pivotUnit = sortedByY.length >= 4 ? sortedByY.slice(3).sort((a, b) => a.x - b.x) : [];
-
-                                    const showArrows = lineup.showInPossessionArrows ?? true;
-
-                                    return (
-                                        <>
-                                            {hasRdBox && (
-                                                <div
-                                                    style={{
-                                                        left: `${minRdX}%`,
-                                                        top: `${minRdY}%`,
-                                                        width: `${maxRdX - minRdX}%`,
-                                                        height: `${maxRdY - minRdY}%`
-                                                    }}
-                                                    className="absolute rounded-2xl bg-emerald-400/18 border-2 border-dashed border-emerald-300/85 shadow-[inset_0_0_24px_rgba(16,185,129,0.28)] pointer-events-none transition-all duration-75"
-                                                >
-                                                    <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-emerald-400 text-slate-950 text-[8px] sm:text-[9px] font-black uppercase tracking-wider whitespace-nowrap shadow-sm">
-                                                        🛡️ {rdCoords.length === 5 ? "Rest Defence (3-2)" : `Rest Defence (${rdCoords.length})`}
-                                                    </span>
-                                                </div>
-                                            )}
-                                            <svg className="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 100 100" preserveAspectRatio="none">
-                                                <defs>
-                                                    <marker id="ip-arrow" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4.2" markerHeight="4.2" orient="auto-start-reverse">
-                                                        <path d="M 0 1 L 10 5 L 0 9 z" fill="#fde047" />
-                                                    </marker>
-                                                </defs>
-
-                                                {/* Subtle Rest-Defence unit connection links */}
-                                                {backUnit.length >= 2 && backUnit.slice(0, -1).map((pt, i) => (
-                                                    <line
-                                                        key={`rd-back-${i}`}
-                                                        x1={pt.x}
-                                                        y1={pt.y}
-                                                        x2={backUnit[i + 1].x}
-                                                        y2={backUnit[i + 1].y}
-                                                        stroke="rgba(110, 231, 183, 0.55)"
-                                                        strokeWidth="0.45"
-                                                        strokeDasharray="1.5 1.2"
-                                                    />
-                                                ))}
-                                                {pivotUnit.length >= 2 && pivotUnit.slice(0, -1).map((pt, i) => (
-                                                    <line
-                                                        key={`rd-piv-${i}`}
-                                                        x1={pt.x}
-                                                        y1={pt.y}
-                                                        x2={pivotUnit[i + 1].x}
-                                                        y2={pivotUnit[i + 1].y}
-                                                        stroke="rgba(110, 231, 183, 0.55)"
-                                                        strokeWidth="0.45"
-                                                        strokeDasharray="1.5 1.2"
-                                                    />
-                                                ))}
-
-                                                {/* Movement arrows from Base XI position -> In-Possession position */}
-                                                {showArrows && formation.map((bPos, sIdx) => {
-                                                    const cur = getEffectiveSlotCoords(sIdx, bPos);
-                                                    const dx = cur.x - bPos.x;
-                                                    const dy = cur.y - bPos.y;
-                                                    const dist = Math.hypot(dx, dy);
-                                                    if (dist < 4.5) return null;
-                                                    const shorten = 4.4;
-                                                    const endX = cur.x - (dx / dist) * Math.min(shorten, dist * 0.45);
-                                                    const endY = cur.y - (dy / dist) * Math.min(shorten, dist * 0.45);
-                                                    return (
-                                                        <g key={`move-arrow-${sIdx}`}>
-                                                            <circle cx={bPos.x} cy={bPos.y} r="1.15" fill="rgba(255,255,255,0.55)" />
-                                                            <line
-                                                                x1={bPos.x}
-                                                                y1={bPos.y}
-                                                                x2={endX}
-                                                                y2={endY}
-                                                                stroke="rgba(253, 224, 71, 0.85)"
-                                                                strokeWidth="0.55"
-                                                                strokeDasharray="1.8 1.2"
-                                                                markerEnd="url(#ip-arrow)"
-                                                            />
-                                                        </g>
-                                                    );
-                                                })}
-                                            </svg>
-                                        </>
-                                    );
-                                })()}
 
                                 {/* Watermark (#4 Clipped to circular center-circle frame so square image backgrounds disappear) */}
                                 {settings.logo && (
@@ -6119,7 +6488,6 @@ export default function MatchdayXIPage() {
 
                             {/* Player positions */}
                             {formation.map((pos, idx) => {
-                                const isTacticalShapeMode = pitchMode === "lanes5" || pitchMode === "zones18";
                                 const renderedPos = isTacticalShapeMode
                                     ? (draggingTacticalSlot && draggingTacticalSlot.index === idx
                                         ? { x: draggingTacticalSlot.x, y: draggingTacticalSlot.y }
@@ -6172,23 +6540,28 @@ export default function MatchdayXIPage() {
                                         touchAction: isTacticalShapeMode ? "none" : undefined
                                     }}
                                     onDragOver={(e) => {
+                                        if (isTacticalShapeMode) return;
                                         handleDragOver(e);
                                         if (dragOverSlot?.type !== "pitch" || dragOverSlot.index !== idx) {
                                             setDragOverSlot({ type: "pitch", index: idx });
                                         }
                                     }}
                                     onDragLeave={() => {
+                                        if (isTacticalShapeMode) return;
                                         if (dragOverSlot?.type === "pitch" && dragOverSlot.index === idx) {
                                             setDragOverSlot(null);
                                         }
                                     }}
-                                    onDrop={(e) => handleDropOnPitch(e, idx)}
+                                    onDrop={(e) => {
+                                        if (isTacticalShapeMode) return;
+                                        handleDropOnPitch(e, idx);
+                                    }}
                                 >
                                     <div
                                         className={`flex flex-col items-center group relative ${
                                             isTacticalShapeMode ? "cursor-grab active:cursor-grabbing" : "cursor-pointer transition-all duration-150"
                                         } ${isPitchSlotDragOver ? "scale-110 z-30" : ""} ${isPitchSlotBeingDragged ? "opacity-40 scale-95" : ""}`}
-                                        draggable={!isTacticalShapeMode && !!playerId && !isEditingThisNumber && editingNamePlayerId !== playerId}
+                                        draggable={!isTacticalShapeMode && Boolean(playerId) && !isEditingThisNumber && !(playerId && editingNamePlayerId === playerId)}
                                         onDragStart={(e) => {
                                             if (isTacticalShapeMode) {
                                                 e.preventDefault();
@@ -6199,8 +6572,10 @@ export default function MatchdayXIPage() {
                                         onDragEnd={handleDragEnd}
                                         onPointerDown={(e) => {
                                             if (!isTacticalShapeMode) return;
-                                            if (isEditingThisNumber || editingNamePlayerId === playerId) return;
+                                            if (e.pointerType === "mouse" && e.button !== 0) return;
+                                            if (isEditingThisNumber || Boolean(playerId && editingNamePlayerId === playerId)) return;
                                             if ((e.target as HTMLElement)?.closest("button, input")) return;
+                                            e.preventDefault();
                                             e.stopPropagation();
                                             try {
                                                 e.currentTarget.setPointerCapture(e.pointerId);
@@ -6209,23 +6584,16 @@ export default function MatchdayXIPage() {
                                                 index: idx,
                                                 startClientX: e.clientX,
                                                 startClientY: e.clientY,
-                                                moved: false
+                                                moved: false,
+                                                lastX: renderedPos.x,
+                                                lastY: renderedPos.y
                                             };
                                         }}
                                         onPointerMove={(e) => {
                                             if (!isTacticalShapeMode) return;
                                             const ptr = tacticalPointerRef.current;
-                                            if (!ptr || ptr.index !== idx || !pitchBoardRef.current) return;
-                                            const dxPx = e.clientX - ptr.startClientX;
-                                            const dyPx = e.clientY - ptr.startClientY;
-                                            if (!ptr.moved && Math.hypot(dxPx, dyPx) < 5) return;
-                                            ptr.moved = true;
-                                            const rect = pitchBoardRef.current.getBoundingClientRect();
-                                            const rawX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100;
-                                            const rawY = ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100;
-                                            const clampedX = Math.round(Math.min(94, Math.max(6, rawX)) * 10) / 10;
-                                            const clampedY = Math.round(Math.min(92, Math.max(5, rawY)) * 10) / 10;
-                                            setDraggingTacticalSlot({ index: idx, x: clampedX, y: clampedY });
+                                            if (!ptr || ptr.index !== idx) return;
+                                            updateTacticalPointerPosition(e.clientX, e.clientY);
                                         }}
                                         onPointerUp={(e) => {
                                             if (!isTacticalShapeMode) return;
@@ -6236,31 +6604,7 @@ export default function MatchdayXIPage() {
                                                     e.currentTarget.releasePointerCapture(e.pointerId);
                                                 }
                                             } catch {}
-                                            tacticalPointerRef.current = null;
-
-                                            if (ptr.moved && draggingTacticalSlot && draggingTacticalSlot.index === idx) {
-                                                const finalCoord = { x: draggingTacticalSlot.x, y: draggingTacticalSlot.y };
-                                                setDraggingTacticalSlot(null);
-                                                const nextIp = {
-                                                    ...(lineup.inPossessionPositions || {}),
-                                                    [idx]: finalCoord
-                                                };
-                                                const updated: MatchdayXI = {
-                                                    ...lineup,
-                                                    inPossessionPositions: nextIp,
-                                                    updatedAt: new Date().toISOString()
-                                                };
-                                                setLineup(updated);
-                                                saveLineup(updated);
-                                            } else {
-                                                setDraggingTacticalSlot(null);
-                                                if (!playerId || isGkSlot) {
-                                                    setModalTab("swap");
-                                                    setActiveSlot({ type: "pitch", index: idx, label: pos.label });
-                                                } else {
-                                                    handleToggleRestDefenceSlot(idx);
-                                                }
-                                            }
+                                            commitTacticalPointerUp();
                                         }}
                                         onPointerCancel={() => {
                                             if (!isTacticalShapeMode) return;
@@ -6419,7 +6763,9 @@ export default function MatchdayXIPage() {
                                             title={
                                                 playerId
                                                     ? `${fullPlayerName}${lineup.customNames?.[playerId]?.trim() && !isTrialistId(playerId) ? ` (Stats: ${player?.firstName} ${player?.lastName})` : ""} • ${isTacticalShapeMode ? "Drag to move / Tap to toggle Rest Defence" : pos.label}`
-                                                    : pos.label
+                                                    : isTacticalShapeMode
+                                                        ? `${pos.label} • Drag to move / Tap to toggle Rest Defence`
+                                                        : pos.label
                                             }
                                             onDoubleClick={(e) => {
                                                 if (!playerId) return;
@@ -6488,7 +6834,42 @@ export default function MatchdayXIPage() {
                                 </div>
                                 );
                             })}
+
+                            {/* Top-layer Rest-Defence Labels (z-20 above shirts & nameplates so Counterpress text is never blocked) */}
+                            {hasRdBox && (
+                                <div className="absolute inset-0 z-20 pointer-events-none">
+                                    <div
+                                        style={{
+                                            left: `${(minRdX + maxRdX) / 2}%`,
+                                            top: `${minRdY}%`
+                                        }}
+                                        className="absolute -translate-x-1/2 -translate-y-1/2 flex items-center gap-1.5 whitespace-nowrap"
+                                    >
+                                        <span className="px-2 py-0.5 rounded-full bg-emerald-400 text-slate-950 text-[8px] sm:text-[9px] font-black uppercase tracking-wider shadow-md">
+                                            🛡️ {rdBadgeLabel}
+                                        </span>
+                                        {(isDiamond121 || hasTwoLines) && (
+                                            <span className="px-2 py-0.5 rounded-full bg-slate-950/95 border border-emerald-300/80 text-emerald-200 text-[7.5px] sm:text-[8.5px] font-black uppercase tracking-wider shadow-md">
+                                                1st Line • Cover
+                                            </span>
+                                        )}
+                                    </div>
+                                    {(isDiamond121 || hasTwoLines) && (
+                                        <span
+                                            style={{
+                                                left: `${(minRdX + maxRdX) / 2}%`,
+                                                top: `${maxRdY}%`
+                                            }}
+                                            className="absolute -translate-x-1/2 -translate-y-1/2 px-2.5 py-0.5 rounded-full bg-slate-950/95 border border-sky-300/85 text-sky-200 text-[8px] sm:text-[9px] font-black uppercase tracking-wider whitespace-nowrap shadow-md"
+                                        >
+                                            2nd Line • Counterpress
+                                        </span>
+                                    )}
+                                </div>
+                            )}
                         </div>
+                            );
+                        })()}
                     </div>
 
                     {/* ==================== MOBILE QUICK BENCH STRIP UNDER PITCH (< 1024px) ==================== */}
@@ -7928,6 +8309,84 @@ export default function MatchdayXIPage() {
                             </div>
                         </div>
                     </div>
+                );
+            })()}
+
+            {/* GOLDEN MOMENT #9: SKY SPORTS / MNF ANIMATED 9:16 WALK-OUT XI VIDEO MODAL */}
+            {lineup && (() => {
+                const gkColor = getEffectiveGkKitColor();
+                const outfieldColor = getEffectiveOutfieldKitColor();
+
+                const getFullBroadcastPlayerName = (pl: Player | null, fallbackLabel: string): string => {
+                    if (!pl) return fallbackLabel;
+                    const custom = lineup.customNames?.[pl.id]?.trim();
+                    // Use custom name if it's a trialist or a full name (not an abbreviated "J. Surname" pitch tag)
+                    if (custom && (isTrialistId(pl.id) || !/^[A-Za-z]\.\s+/.test(custom))) {
+                        return custom;
+                    }
+                    const full = `${pl.firstName || ""} ${pl.lastName || ""}`.trim();
+                    return full || formatPlayerName(pl) || fallbackLabel;
+                };
+
+                const animatedSlots: AnimatedPitchSlotItem[] = formation.map((pos, idx) => {
+                    const rawPid = lineup.starters[idx];
+                    const pl = resolvePlayerOrTrialist(rawPid);
+                    const pid = pl ? rawPid : null;
+                    const posLabel = getDisplayPosition(pos.label);
+                    const fullName = getFullBroadcastPlayerName(pl, `Unassigned (${posLabel})`);
+                    const num = getSlotDisplayNumber("pitch", idx, pos.number, pl);
+                    const isGk = idx === 0 || pos.label === "GK";
+                    const cat = getPositionCategory(pos.label);
+                    const unitOrder = isGk ? 0 : cat === "DEF" ? 1 : cat === "MID" ? 2 : 3;
+
+                    return {
+                        index: idx,
+                        number: num,
+                        fullName,
+                        positionLabel: posLabel,
+                        unitOrder,
+                        isGk,
+                        isCaptain: Boolean(pid && lineup.captainId === pid),
+                        isViceCaptain: Boolean(pid && lineup.viceCaptainId === pid),
+                        kitColor: isGk ? gkColor : outfieldColor,
+                        baseX: pos.x,
+                        baseY: pos.y,
+                    };
+                });
+
+                const benchFullNames = (lineup.substitutes || [])
+                    .map((sid) => resolvePlayerOrTrialist(sid))
+                    .filter((p): p is Player => Boolean(p))
+                    .map((p) => getFullBroadcastPlayerName(p, "Substitute"));
+
+                const matchDateLabel = nextMatch?.date
+                    ? new Date(nextMatch.date).toLocaleDateString("en-GB", {
+                          weekday: "short",
+                          day: "numeric",
+                          month: "short",
+                      })
+                    : undefined;
+
+                return (
+                    <AnimatedXiVideoModal
+                        open={walkoutVideoModalOpen}
+                        onOpenChange={setWalkoutVideoModalOpen}
+                        clubName={settings.name || "ClubFlow"}
+                        clubLogo={settings.logo || undefined}
+                        primaryColor={settings.primaryColor || undefined}
+                        opponentName={nextMatch?.opponent}
+                        isHome={nextMatch ? Boolean(nextMatch.isHome) : true}
+                        competition={nextMatch?.competition || "Matchday"}
+                        matchDateLabel={matchDateLabel}
+                        kickoffTime={nextMatch ? (koInputValue || nextMatch.time || "14:00").slice(0, 5) : undefined}
+                        venueLabel={
+                            lineup.venueNotes?.trim() ||
+                            (nextMatch ? (nextMatch.isHome ? settings.homeGround || "Home" : "Away") : undefined)
+                        }
+                        formationName={lineup.formation}
+                        slots={animatedSlots}
+                        benchFullNames={benchFullNames}
+                    />
                 );
             })()}
         </div>

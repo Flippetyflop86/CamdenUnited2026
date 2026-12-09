@@ -51,7 +51,8 @@ import {
     Pause,
     Play,
     Wand2,
-    Square
+    Square,
+    Loader2
 } from "lucide-react";
 import { useClub } from "@/context/club-context";
 import { useAuth } from "@/context/auth-context";
@@ -61,6 +62,8 @@ import { Label } from "@/components/ui/label";
 import { resolveFixtureKickoffTime } from "@/lib/whatsapp-utils";
 import { serializeRecruitForDb, normalizeRecruitPosition } from "@/lib/recruitment-utils";
 import { formatClubScoreline, parseMatchScoreline } from "@/lib/match-stats-sync";
+import { VisualScoutingCard } from "@/components/scouting/visual-scouting-card";
+import type { ScoutOppositionReportData } from "@/app/api/public/scout-opposition/route";
 
 interface DangerManItem {
     id: string;
@@ -726,6 +729,122 @@ export default function OppositionReportsPage() {
     };
 
     // =========================================================================
+    // INSTANT FA FULL-TIME / UNIVERSAL AI OPPOSITION SCOUT
+    // =========================================================================
+    const [aiScoutUrl, setAiScoutUrl] = useState("");
+    const [aiScoutTeamFilter, setAiScoutTeamFilter] = useState("");
+    const [isAiScouting, setIsAiScouting] = useState(false);
+    const [aiScoutError, setAiScoutError] = useState<string | null>(null);
+    const [aiScoutReport, setAiScoutReport] = useState<ScoutOppositionReportData | null>(null);
+    const [aiScoutDivisionTeams, setAiScoutDivisionTeams] = useState<{
+        leagueName: string;
+        sourceUrl: string;
+        teams: Array<{ position: number; teamName: string; played: number; points: number; teamUrl: string | null }>;
+    } | null>(null);
+    const [isSavingAiScout, setIsSavingAiScout] = useState(false);
+    const [savedAiScoutSuccess, setSavedAiScoutSuccess] = useState(false);
+
+    const handleRunAiScout = async (overrideUrl?: string, overrideTeamName?: string) => {
+        const targetUrl = (overrideUrl ?? aiScoutUrl ?? settings.leagueUrl ?? "").trim();
+        const targetTeam = (overrideTeamName ?? aiScoutTeamFilter).trim();
+        if (!targetUrl) {
+            setAiScoutError("Paste an FA Full-Time team or division table link above first.");
+            return;
+        }
+        setAiScoutError(null);
+        setSavedAiScoutSuccess(false);
+        setIsAiScouting(true);
+
+        try {
+            const res = await fetch("/api/public/scout-opposition", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    url: targetUrl,
+                    targetTeamName: targetTeam || undefined,
+                }),
+            });
+            const data = await res.json();
+            if (!res.ok || !data?.success) {
+                setAiScoutError(data?.error || "Could not scout that URL. Check the link and try again.");
+                return;
+            }
+            if (data.mode === "pick_team" && Array.isArray(data.teams)) {
+                setAiScoutReport(null);
+                setAiScoutDivisionTeams({
+                    leagueName: data.leagueName || "League Division",
+                    sourceUrl: data.sourceUrl || targetUrl,
+                    teams: data.teams,
+                });
+                return;
+            }
+            if (data.report) {
+                setAiScoutDivisionTeams(null);
+                setAiScoutReport(data.report);
+            }
+        } catch {
+            setAiScoutError("Network error while contacting AI Scout.");
+        } finally {
+            setIsAiScouting(false);
+        }
+    };
+
+    const handleSaveAiScoutToReports = async (scouted: ScoutOppositionReportData) => {
+        setIsSavingAiScout(true);
+        try {
+            const existing = reports.find((r) => isMatchingTeam(r.name, scouted.teamName));
+            const base = existing ? { ...existing } : createBlankReport(scouted.teamName);
+
+            const newDangerList: DangerManItem[] = scouted.dangerPlayers.map((dp, idx) => ({
+                id: `ai-dm-${Date.now()}-${idx}`,
+                number: String(idx === 0 ? "9" : idx === 1 ? "10" : "7"),
+                name: dp.name,
+                position: idx === 0 ? "FWD" : idx === 1 ? "ATT" : "MID",
+                foot: "Right",
+                strengths: dp.goals > 0 ? `${dp.goals} goals in ${dp.appearances || "?"} apps (${dp.goalsPerGame.toFixed(2)}/game)` : `${dp.appearances} apps`,
+                weaknesses: dp.yellowCards >= 3 || dp.redCards > 0 ? `${dp.yellowCards}Y${dp.redCards > 0 ? ` / ${dp.redCards}R` : ""} — isolate 1v1` : "Cut early supply & press first touch",
+                notes: dp.tacticalNote,
+            }));
+
+            const mergedStrengths = [
+                ...scouted.strengths.map((s) => `• ${s}`),
+                ...(base.strengths ? [base.strengths] : []),
+            ].join("\n");
+
+            const mergedWeaknesses = [
+                ...scouted.weaknesses.map((w) => `• ${w}`),
+                ...(base.weaknesses ? [base.weaknesses] : []),
+            ].join("\n");
+
+            const toSave: ScoutingReport = {
+                ...base,
+                name: existing ? existing.name : scouted.teamName,
+                competition: base.competition || scouted.leagueName,
+                strengths: mergedStrengths,
+                weaknesses: mergedWeaknesses,
+                inPossession:
+                    base.inPossession ||
+                    `• ${scouted.headlineVerdict}\n• Recommended Rest-Defence: ${scouted.gameplanCues.restDefenceShape}`,
+                outOfPossession:
+                    base.outOfPossession || `• ${scouted.gameplanCues.outOfPossession}`,
+                transition:
+                    base.transition || `• ${scouted.gameplanCues.keyExploit}`,
+                dangerMenList:
+                    newDangerList.length > 0
+                        ? [...newDangerList, ...(base.dangerMenList || []).filter((old) => !newDangerList.some((n) => n.name.toLowerCase() === (old.name || "").toLowerCase()))]
+                        : base.dangerMenList || [],
+            };
+
+            const saved = await persistReportSnapshot(toSave, true);
+            if (saved) {
+                setSavedAiScoutSuccess(true);
+            }
+        } finally {
+            setIsSavingAiScout(false);
+        }
+    };
+
+    // =========================================================================
     // 1-TAP TOUCHLINE QUICK-TAG PILLS (SHOWN INSIDE EDIT BOXES)
     // =========================================================================
     type QuickPillSectionKey =
@@ -895,7 +1014,7 @@ export default function OppositionReportsPage() {
             return (
                 <p
                     onClick={handleEditReport}
-                    className="text-xs text-muted-foreground italic cursor-text py-1 rounded-xl hover:bg-surface-2/60 transition-colors"
+                    className="text-sm text-muted-foreground italic cursor-text py-1.5 rounded-xl hover:bg-surface-2/60 transition-colors"
                 >
                     {emptyPlaceholder}
                 </p>
@@ -903,14 +1022,14 @@ export default function OppositionReportsPage() {
         }
 
         return (
-            <div className="space-y-1.5">
+            <div className="space-y-2">
                 {lines.map((line, idx) => (
                     <div
                         key={idx}
                         onClick={handleEditReport}
-                        className="group flex items-start justify-between gap-2 rounded-xl bg-surface-2/50 hover:bg-surface-2 border border-border/60 px-2.5 py-1.5 cursor-text transition-colors"
+                        className="group flex items-start justify-between gap-2.5 rounded-xl bg-surface-2/60 hover:bg-surface-2 border border-border/70 px-3 py-2 cursor-text transition-colors"
                     >
-                        <span className="text-xs md:text-sm text-foreground whitespace-pre-wrap break-words leading-relaxed flex-1">
+                        <span className="text-sm md:text-[15px] font-medium text-foreground whitespace-pre-wrap break-words leading-relaxed flex-1">
                             {line}
                         </span>
                         <button
@@ -1915,6 +2034,158 @@ export default function OppositionReportsPage() {
             </datalist>
 
             {/* ================================================================= */}
+            {/* GOLDEN MOMENT #2: INSTANT FA FULL-TIME AI SCOUTING CARD GENERATOR */}
+            {/* ================================================================= */}
+            <div className="rounded-3xl bg-gradient-to-br from-[#060b17] via-[#0c1629] to-[#070d19] border border-emerald-500/30 p-4 sm:p-5 shadow-xl text-white space-y-3.5">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+                    <div className="space-y-0.5">
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-[10px] font-black uppercase tracking-widest">
+                            <Sparkles className="h-3 w-3" />
+                            Instant AI Opposition Scout
+                        </div>
+                        <h3 className="text-base sm:text-lg font-black tracking-tight text-white">
+                            Paste Any FA Full-Time Link → Visual Scouting Card in 3 Seconds
+                        </h3>
+                        <p className="text-xs text-slate-400 font-medium">
+                            Auto-pulls their form, home vs away leaks, top goalscorers, and builds a shareable WhatsApp scouting card.
+                        </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {settings.leagueUrl && nextMatch?.opponent && (
+                            <button
+                                type="button"
+                                disabled={isAiScouting}
+                                onClick={() => {
+                                    setAiScoutUrl(settings.leagueUrl || "");
+                                    setAiScoutTeamFilter(nextMatch.opponent);
+                                    handleRunAiScout(settings.leagueUrl || undefined, nextMatch.opponent);
+                                }}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs shadow-md transition-all disabled:opacity-60"
+                            >
+                                <Zap className="h-3.5 w-3.5" />
+                                Auto-Scout Next Opponent: {nextMatch.opponent}
+                            </button>
+                        )}
+                        {aiScoutReport && (
+                            <button
+                                type="button"
+                                onClick={() => setAiScoutReport(null)}
+                                className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold"
+                            >
+                                Hide Card
+                            </button>
+                        )}
+                    </div>
+                </div>
+
+                <form
+                    onSubmit={(e) => {
+                        e.preventDefault();
+                        handleRunAiScout();
+                    }}
+                    className="flex flex-col sm:flex-row gap-2"
+                >
+                    <div className="relative flex-1">
+                        <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <input
+                            type="url"
+                            value={aiScoutUrl}
+                            onChange={(e) => setAiScoutUrl(e.target.value)}
+                            placeholder={
+                                settings.leagueUrl
+                                    ? `Paste opposition FA Full-Time link (or leave blank to use synced league)...`
+                                    : "Paste fulltime.thefa.com team or division table link..."
+                            }
+                            className="w-full h-11 pl-10 pr-3.5 rounded-2xl bg-slate-950/95 border border-slate-700/90 text-xs sm:text-sm font-semibold text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                        />
+                    </div>
+                    <input
+                        type="text"
+                        list="opposition-known-teams"
+                        value={aiScoutTeamFilter}
+                        onChange={(e) => setAiScoutTeamFilter(e.target.value)}
+                        placeholder="Opponent name (optional)..."
+                        className="h-11 sm:w-48 px-3.5 rounded-2xl bg-slate-950/95 border border-slate-700/90 text-xs sm:text-sm font-semibold text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                    />
+                    <button
+                        type="submit"
+                        disabled={isAiScouting}
+                        className="h-11 px-5 rounded-2xl bg-gradient-to-r from-emerald-400 to-teal-400 hover:from-emerald-300 hover:to-teal-300 text-slate-950 font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 shrink-0 shadow-md transition-all disabled:opacity-60"
+                    >
+                        {isAiScouting ? (
+                            <>
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                                Scouting...
+                            </>
+                        ) : (
+                            <>
+                                <Wand2 className="h-4 w-4" />
+                                Scout Team
+                            </>
+                        )}
+                    </button>
+                </form>
+
+                {aiScoutError && (
+                    <div className="rounded-xl bg-rose-500/15 border border-rose-400/40 px-3.5 py-2 text-xs font-bold text-rose-200">
+                        {aiScoutError}
+                    </div>
+                )}
+
+                {!isAiScouting && aiScoutDivisionTeams && (
+                    <div className="rounded-2xl bg-slate-950/85 border border-slate-800 p-3.5 space-y-2.5">
+                        <div className="flex items-center justify-between">
+                            <span className="text-xs font-black text-emerald-300">
+                                {aiScoutDivisionTeams.leagueName} — Tap any club to generate their Scouting Card:
+                            </span>
+                            <button
+                                type="button"
+                                onClick={() => setAiScoutDivisionTeams(null)}
+                                className="text-[11px] font-bold text-slate-400 hover:text-white"
+                            >
+                                Close
+                            </button>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-1.5">
+                            {aiScoutDivisionTeams.teams.map((t) => (
+                                <button
+                                    key={`${t.position}-${t.teamName}`}
+                                    type="button"
+                                    onClick={() =>
+                                        handleRunAiScout(
+                                            t.teamUrl || aiScoutDivisionTeams.sourceUrl,
+                                            t.teamName
+                                        )
+                                    }
+                                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-900 hover:bg-emerald-500/15 border border-slate-800 hover:border-emerald-400/50 text-left transition-all"
+                                >
+                                    <span className="text-xs font-extrabold text-white truncate">
+                                        #{t.position} {t.teamName}
+                                    </span>
+                                    <span className="text-[10px] font-bold text-emerald-300 shrink-0">
+                                        {t.points} pts
+                                    </span>
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                )}
+
+                {!isAiScouting && aiScoutReport && (
+                    <div className="pt-1">
+                        <VisualScoutingCard
+                            report={aiScoutReport}
+                            clubName={settings.name}
+                            onSaveToReports={handleSaveAiScoutToReports}
+                            isSaving={isSavingAiScout}
+                            savedSuccess={savedAiScoutSuccess}
+                        />
+                    </div>
+                )}
+            </div>
+
+            {/* ================================================================= */}
             {/* DEDICATED MOBILE OPPOSITION REPORTS (< 768px)                     */}
             {/* ================================================================= */}
             <div className="md:hidden space-y-3.5 pb-20">
@@ -2546,68 +2817,68 @@ export default function OppositionReportsPage() {
                                             ) : (
                                                 <div
                                                     onClick={handleEditReport}
-                                                    className="space-y-1.5 cursor-pointer"
+                                                    className="space-y-2 cursor-pointer"
                                                 >
                                                     <div className="flex items-center justify-between gap-2">
-                                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                                        <div className="flex items-center gap-2 flex-wrap">
                                                             {dm.number && (
-                                                                <span className="px-1.5 py-0.5 rounded bg-amber-500 text-slate-950 text-[10px] font-black">
+                                                                <span className="px-2 py-0.5 rounded-md bg-amber-500 text-slate-950 text-xs font-black">
                                                                     #{dm.number}
                                                                 </span>
                                                             )}
                                                             {dm.position && (
-                                                                <span className="px-1.5 py-0.5 rounded bg-surface-1 border border-border text-[10px] font-extrabold text-foreground">
+                                                                <span className="px-2 py-0.5 rounded-md bg-surface-1 border border-border text-xs font-extrabold text-foreground">
                                                                     {dm.position}
                                                                 </span>
                                                             )}
-                                                            <span className="text-xs font-extrabold text-foreground break-words">
+                                                            <span className="text-sm font-extrabold text-foreground break-words">
                                                                 {dm.name || "Key Threat"}
                                                             </span>
                                                         </div>
                                                         <div className="flex items-center gap-1.5">
-                                                            <span className="text-[10px] font-bold text-muted-foreground">
+                                                            <span className="text-xs font-bold text-amber-600 dark:text-amber-400">
                                                                 {dm.foot} foot
                                                             </span>
                                                             <button
                                                                 type="button"
                                                                 onClick={(e) => handleSendDangerManToBlackBook(dm, e)}
                                                                 disabled={sentDangerManIds.has(dm.id)}
-                                                                className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition-colors flex items-center gap-1 ${
+                                                                className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition-colors flex items-center gap-1 ${
                                                                     sentDangerManIds.has(dm.id)
-                                                                        ? "bg-emerald-500/15 text-emerald-500 border-emerald-500/30"
+                                                                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35"
                                                                         : "bg-surface-1 hover:bg-brand/10 text-brand border-brand/30"
                                                                 }`}
                                                                 title="Add this opposition player to your Recruitment Black Book"
                                                             >
-                                                                <UserPlus className="h-2.5 w-2.5" />
+                                                                <UserPlus className="h-3 w-3" />
                                                                 {sentDangerManIds.has(dm.id) ? "In Black Book ✓" : "+ Black Book"}
                                                             </button>
                                                             <button
                                                                 type="button"
                                                                 onClick={(e) => handleRemoveDangerMan(dm.id, e)}
-                                                                className="h-6 w-6 rounded-md flex items-center justify-center text-muted-foreground hover:text-rose-500 hover:bg-rose-500/10 transition-colors"
+                                                                className="h-7 w-7 rounded-md flex items-center justify-center text-muted-foreground hover:text-rose-500 hover:bg-rose-500/10 transition-colors"
                                                                 title="Delete this player"
                                                             >
-                                                                <Trash2 className="h-3 w-3" />
+                                                                <Trash2 className="h-3.5 w-3.5" />
                                                             </button>
                                                         </div>
                                                     </div>
                                                     {(dm.strengths || dm.weaknesses) && (
-                                                        <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                                        <div className="flex flex-wrap gap-2 pt-0.5">
                                                             {dm.strengths && (
-                                                                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
+                                                                <span className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold leading-snug px-2.5 py-1 rounded-lg bg-emerald-500/12 border border-emerald-500/35 text-emerald-900 dark:text-emerald-200">
                                                                     💪 {dm.strengths}
                                                                 </span>
                                                             )}
                                                             {dm.weaknesses && (
-                                                                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-500/10 border border-rose-500/30 text-rose-400">
+                                                                <span className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold leading-snug px-2.5 py-1 rounded-lg bg-rose-500/12 border border-rose-500/35 text-rose-900 dark:text-rose-200">
                                                                     🎯 {dm.weaknesses}
                                                                 </span>
                                                             )}
                                                         </div>
                                                     )}
                                                     {dm.notes && (
-                                                        <p className="text-xs text-muted-foreground whitespace-pre-wrap break-words leading-relaxed">
+                                                        <p className="text-sm text-foreground/85 whitespace-pre-wrap break-words leading-relaxed">
                                                             {dm.notes}
                                                         </p>
                                                     )}
@@ -3259,32 +3530,32 @@ export default function OppositionReportsPage() {
             {/* #1: "UP NEXT" MATCHWEEK SCOUTING BANNER                           */}
             {/* ================================================================= */}
             {nextMatch && (
-                <div className="rounded-2xl border border-brand/30 bg-surface-1 p-3.5 md:p-4 shadow-xs border-l-4 border-l-brand flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="space-y-1 min-w-0">
+                <div className="rounded-2xl border border-brand/30 bg-surface-1 p-4 md:p-5 shadow-xs border-l-4 border-l-brand flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-1.5 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-brand/15 text-brand text-[10px] font-black uppercase tracking-wider">
-                                <Zap className="h-3 w-3 fill-brand" /> Up Next Opponent
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-brand/15 text-brand text-xs font-black uppercase tracking-wider">
+                                <Zap className="h-3.5 w-3.5 fill-brand" /> Up Next Opponent
                             </span>
-                            <span className="text-xs font-bold text-muted-foreground">
+                            <span className="text-xs sm:text-sm font-bold text-muted-foreground">
                                 {formatDateShort(nextMatch.date)} • KO {nextMatch.time} ({nextMatch.isHome ? "HOME" : "AWAY"})
                             </span>
                             {nextMatchLeagueRow && (
-                                <span className="px-2 py-0.5 rounded bg-surface-2 border border-border text-[10px] font-extrabold text-foreground">
+                                <span className="px-2.5 py-0.5 rounded-md bg-surface-2 border border-border text-xs font-extrabold text-foreground">
                                     League #{nextMatchLeagueRow.position} • {nextMatchLeagueRow.points} pts
                                 </span>
                             )}
                         </div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-base md:text-lg font-black text-foreground truncate">
+                        <div className="flex items-center gap-2.5 flex-wrap">
+                            <span className="text-lg md:text-xl font-black text-foreground truncate">
                                 vs {nextMatch.opponent}
                             </span>
                             {nextMatchHasReport ? (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-500">
-                                    <CheckCircle2 className="h-3.5 w-3.5" /> Report Ready
+                                <span className="inline-flex items-center gap-1 text-xs sm:text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                                    <CheckCircle2 className="h-4 w-4" /> Report Ready
                                 </span>
                             ) : (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-500">
-                                    <AlertTriangle className="h-3.5 w-3.5" /> No Scouting Report Yet
+                                <span className="inline-flex items-center gap-1 text-xs sm:text-sm font-bold text-amber-600 dark:text-amber-400">
+                                    <AlertTriangle className="h-4 w-4" /> No Scouting Report Yet
                                 </span>
                             )}
                         </div>
@@ -3297,11 +3568,11 @@ export default function OppositionReportsPage() {
                             onClick={() => handleOpenOrStartForTeam(nextMatch.opponent)}
                             className={
                                 nextMatchHasReport
-                                    ? "bg-surface-2 hover:bg-surface-2/80 text-foreground border border-border font-bold text-xs"
-                                    : "bg-brand hover:bg-brand/90 text-brand-foreground font-bold text-xs"
+                                    ? "bg-surface-2 hover:bg-surface-2/80 text-foreground border border-border font-bold text-xs sm:text-sm h-9 px-3.5"
+                                    : "bg-brand hover:bg-brand/90 text-brand-foreground font-bold text-xs sm:text-sm h-9 px-3.5"
                             }
                         >
-                            <Target className="h-3.5 w-3.5 mr-1.5" />
+                            <Target className="h-4 w-4 mr-1.5" />
                             {nextMatchHasReport
                                 ? `Open ${nextMatch.opponent} Report`
                                 : `Start Report for ${nextMatch.opponent}`}
@@ -3315,10 +3586,10 @@ export default function OppositionReportsPage() {
             {/* ================================================================= */}
             <div className="lg:hidden space-y-2.5 bg-surface-1 border border-border rounded-2xl p-3">
                 <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground">
                         Select Saved Report or League Team
                     </span>
-                    <span className="text-[11px] font-bold text-brand">
+                    <span className="text-xs font-bold text-brand">
                         {reports.length} Saved
                     </span>
                 </div>
@@ -3333,7 +3604,7 @@ export default function OppositionReportsPage() {
                                 key={rep.id}
                                 type="button"
                                 onClick={() => handleSelectReport(rep)}
-                                className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap border transition-colors flex items-center gap-1.5 shrink-0 ${
+                                className={`px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap border transition-colors flex items-center gap-1.5 shrink-0 ${
                                     isSelected
                                         ? "bg-brand text-brand-foreground border-brand shadow-xs"
                                         : "bg-surface-2 text-foreground border-border hover:border-brand/40"
@@ -3341,7 +3612,7 @@ export default function OppositionReportsPage() {
                             >
                                 <span>{rep.name}</span>
                                 {lRow?.position && (
-                                    <span className="text-[10px] opacity-80 font-black">#{lRow.position}</span>
+                                    <span className="text-xs opacity-80 font-black">#{lRow.position}</span>
                                 )}
                             </button>
                         );
@@ -3354,11 +3625,11 @@ export default function OppositionReportsPage() {
                                 key={dir.name}
                                 type="button"
                                 onClick={() => handleOpenOrStartForTeam(dir.name)}
-                                className="px-2.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap border border-dashed border-border bg-surface-1 text-muted-foreground hover:text-foreground flex items-center gap-1 shrink-0"
+                                className="px-2.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap border border-dashed border-border bg-surface-1 text-muted-foreground hover:text-foreground flex items-center gap-1 shrink-0"
                             >
-                                <Plus className="h-3 w-3 text-brand" />
+                                <Plus className="h-3.5 w-3.5 text-brand" />
                                 <span>{dir.name}</span>
-                                {dir.position && <span className="text-[10px] font-bold">#{dir.position}</span>}
+                                {dir.position && <span className="text-xs font-bold">#{dir.position}</span>}
                             </button>
                         ))}
                 </div>
@@ -3372,12 +3643,12 @@ export default function OppositionReportsPage() {
                 <Card className="hidden lg:block lg:col-span-3 h-fit sticky top-6 bg-surface-1 border-border">
                     <CardHeader className="p-4 pb-3 space-y-2.5 border-b border-border">
                         <div className="relative">
-                            <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+                            <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
                             <Input
                                 placeholder="Search opponent..."
                                 value={teamSearch}
                                 onChange={(e) => setTeamSearch(e.target.value)}
-                                className="pl-8 h-8 text-xs bg-surface-2 border-border"
+                                className="pl-9 h-9 text-sm bg-surface-2 border-border"
                             />
                         </div>
                     </CardHeader>
@@ -3386,12 +3657,12 @@ export default function OppositionReportsPage() {
                         {/* Saved Scouting Reports */}
                         <div>
                             <div className="flex items-center justify-between px-1.5 mb-1.5">
-                                <span className="text-[10px] font-extrabold text-muted-foreground uppercase tracking-wider">
+                                <span className="text-xs font-extrabold text-muted-foreground uppercase tracking-wider">
                                     Saved Reports ({filteredSavedReports.length})
                                 </span>
                             </div>
                             {filteredSavedReports.length === 0 ? (
-                                <p className="px-2 py-3 text-xs text-muted-foreground italic">
+                                <p className="px-2 py-3 text-sm text-muted-foreground italic">
                                     No saved reports matching search.
                                 </p>
                             ) : (
@@ -3413,16 +3684,16 @@ export default function OppositionReportsPage() {
                                             >
                                                 <div className="min-w-0 flex-1">
                                                     <div className="flex items-center gap-1.5">
-                                                        <span className="text-xs font-extrabold text-foreground truncate">
+                                                        <span className="text-sm font-extrabold text-foreground truncate">
                                                             {rep.name}
                                                         </span>
                                                         {lRow?.position && (
-                                                            <span className="px-1.5 py-0.2 rounded bg-surface-2 border border-border text-[9px] font-black text-brand shrink-0">
+                                                            <span className="px-1.5 py-0.5 rounded bg-surface-2 border border-border text-[11px] font-black text-brand shrink-0">
                                                                 #{lRow.position}
                                                             </span>
                                                         )}
                                                     </div>
-                                                    <div className="text-[10px] text-muted-foreground flex items-center gap-2 mt-0.5">
+                                                    <div className="text-xs text-muted-foreground flex items-center gap-2 mt-0.5">
                                                         <span>{rep.formation}</span>
                                                         <span>•</span>
                                                         <span>{formatDateShort(rep.updatedAt)}</span>
@@ -3450,7 +3721,7 @@ export default function OppositionReportsPage() {
                         {filteredDirectoryTeams.length > 0 && (
                             <div className="pt-2 border-t border-border">
                                 <div className="flex items-center justify-between px-1.5 mb-1.5">
-                                    <span className="text-[10px] font-extrabold text-muted-foreground uppercase tracking-wider">
+                                    <span className="text-xs font-extrabold text-muted-foreground uppercase tracking-wider">
                                         League &amp; Schedule Teams
                                     </span>
                                 </div>
@@ -3466,20 +3737,20 @@ export default function OppositionReportsPage() {
                                             >
                                                 <div className="min-w-0 flex-1 flex items-center gap-1.5">
                                                     {dir.position && (
-                                                        <span className="w-5 text-[10px] font-black text-muted-foreground tabular-nums">
+                                                        <span className="w-6 text-xs font-black text-muted-foreground tabular-nums">
                                                             #{dir.position}
                                                         </span>
                                                     )}
-                                                    <span className="text-xs font-semibold text-foreground truncate">
+                                                    <span className="text-sm font-semibold text-foreground truncate">
                                                         {dir.name}
                                                     </span>
                                                 </div>
                                                 {existingReport ? (
-                                                    <span className="text-[10px] font-bold text-emerald-500 shrink-0">
+                                                    <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
                                                         Saved
                                                     </span>
                                                 ) : (
-                                                    <span className="text-[10px] font-bold text-brand opacity-75 group-hover:opacity-100 shrink-0">
+                                                    <span className="text-xs font-bold text-brand opacity-80 group-hover:opacity-100 shrink-0">
                                                         + Scout
                                                     </span>
                                                 )}
@@ -3496,13 +3767,13 @@ export default function OppositionReportsPage() {
                 <div className="lg:col-span-9 space-y-4 md:space-y-5">
                     {/* 1. REPORT HEADER & FORMATION / ACTION BAR */}
                     <Card className="bg-surface-1 border-border shadow-xs">
-                        <CardContent className="p-4 md:p-5 space-y-4">
+                        <CardContent className="p-4 md:p-6 space-y-4">
                             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                                 <div className="flex-1 min-w-0">
                                     {isEditing ? (
                                         <div className="grid grid-cols-1 sm:grid-cols-[1fr_200px_160px] gap-3">
                                             <div className="space-y-1">
-                                                <Label className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">
+                                                <Label className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground">
                                                     Opposition Team Name
                                                 </Label>
                                                 <Input
@@ -3518,7 +3789,7 @@ export default function OppositionReportsPage() {
                                                 />
                                             </div>
                                             <div className="space-y-1">
-                                                <Label className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">
+                                                <Label className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground">
                                                     Competition
                                                 </Label>
                                                 <Input
@@ -3529,11 +3800,11 @@ export default function OppositionReportsPage() {
                                                         )
                                                     }
                                                     placeholder={activeFixture?.competition || "e.g. League, Cup..."}
-                                                    className="h-10 text-xs font-bold bg-surface-2 border-border"
+                                                    className="h-10 text-sm font-bold bg-surface-2 border-border"
                                                 />
                                             </div>
                                             <div className="space-y-1">
-                                                <Label className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">
+                                                <Label className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground">
                                                     Expected Shape ({activeOppFormat})
                                                 </Label>
                                                 <select
@@ -3543,7 +3814,7 @@ export default function OppositionReportsPage() {
                                                             prev ? { ...prev, formation: e.target.value } : null
                                                         )
                                                     }
-                                                    className="w-full h-10 px-3 rounded-md border border-border bg-surface-2 text-xs font-bold text-foreground outline-none"
+                                                    className="w-full h-10 px-3 rounded-md border border-border bg-surface-2 text-sm font-bold text-foreground outline-none"
                                                 >
                                                     {(["11v11", "9v9", "7v7", "5v5"] as const)
                                                         .filter((fmt) => enabledFormats.includes(fmt) || fmt === activeOppFormat)
@@ -3560,16 +3831,16 @@ export default function OppositionReportsPage() {
                                             </div>
                                         </div>
                                     ) : (
-                                        <div className="space-y-1">
+                                        <div className="space-y-1.5">
                                             <div className="flex items-center gap-2 flex-wrap">
-                                                <span className="text-[11px] font-extrabold uppercase tracking-wider text-brand bg-brand/10 px-2.5 py-0.5 rounded border border-brand/20">
+                                                <span className="text-xs font-extrabold uppercase tracking-wider text-brand bg-brand/10 px-2.5 py-1 rounded-md border border-brand/25">
                                                     {activeCompetitionLabel}
                                                     {activeFixtureDateStr ? ` • ${activeFixtureDateStr}` : ""}
                                                 </span>
-                                                <Badge variant="outline" className="text-[11px] font-extrabold">
+                                                <Badge variant="outline" className="text-xs font-extrabold px-2.5 py-0.5">
                                                     Shape: {activeReport.formation} ({activeOppFormat})
                                                 </Badge>
-                                                <span className="text-[11px] text-muted-foreground">
+                                                <span className="text-xs sm:text-[13px] font-medium text-muted-foreground">
                                                     Updated {formatDateShort(activeReport.updatedAt)}
                                                 </span>
                                             </div>
@@ -3651,28 +3922,28 @@ export default function OppositionReportsPage() {
                             {/* #3 & #4: LIVE LEAGUE STANDINGS + HEAD-TO-HEAD STRIP       */}
                             {/* ========================================================= */}
                             {activeReport.name.trim() && (
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-3 border-t border-border">
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-3.5 border-t border-border">
                                     {/* #3: Live League Standings Box */}
-                                    <div className="rounded-xl bg-surface-2/70 border border-border p-3 flex flex-col justify-between gap-2">
+                                    <div className="rounded-xl bg-surface-2/70 border border-border p-3.5 sm:p-4 flex flex-col justify-between gap-2.5">
                                         <div className="flex items-center justify-between">
-                                            <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                                                <Trophy className="h-3.5 w-3.5 text-amber-500" />
+                                            <span className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                                                <Trophy className="h-4 w-4 text-amber-500" />
                                                 Live League Standing
                                             </span>
                                             {activeLeagueStats && (
-                                                <span className="px-2 py-0.5 rounded-md bg-brand/15 text-brand border border-brand/30 text-xs font-black">
+                                                <span className="px-2.5 py-0.5 rounded-md bg-brand/15 text-brand border border-brand/30 text-xs sm:text-sm font-black">
                                                     Position #{activeLeagueStats.position}
                                                 </span>
                                             )}
                                         </div>
 
                                         {activeLeagueStats ? (
-                                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                                <div className="flex items-center gap-3 text-xs font-bold text-foreground tabular-nums">
+                                            <div className="flex flex-wrap items-center justify-between gap-2.5">
+                                                <div className="flex items-center gap-3 text-sm sm:text-[15px] font-extrabold text-foreground tabular-nums">
                                                     <span>{activeLeagueStats.played}P</span>
-                                                    <span className="text-emerald-500">{activeLeagueStats.won}W</span>
-                                                    <span className="text-amber-500">{activeLeagueStats.drawn}D</span>
-                                                    <span className="text-rose-500">{activeLeagueStats.lost}L</span>
+                                                    <span className="text-emerald-600 dark:text-emerald-400">{activeLeagueStats.won}W</span>
+                                                    <span className="text-amber-600 dark:text-amber-400">{activeLeagueStats.drawn}D</span>
+                                                    <span className="text-rose-600 dark:text-rose-400">{activeLeagueStats.lost}L</span>
                                                     <span>
                                                         GD{" "}
                                                         {activeLeagueStats.goal_difference > 0
@@ -3699,7 +3970,7 @@ export default function OppositionReportsPage() {
                                                                 return (
                                                                     <span
                                                                         key={idx}
-                                                                        className={`w-5 h-5 rounded text-[10px] font-black flex items-center justify-center ${badgeCls}`}
+                                                                        className={`w-6 h-6 rounded-md text-xs font-black flex items-center justify-center ${badgeCls}`}
                                                                     >
                                                                         {u}
                                                                     </span>
@@ -3709,25 +3980,25 @@ export default function OppositionReportsPage() {
                                                 )}
                                             </div>
                                         ) : (
-                                            <p className="text-xs text-muted-foreground">
+                                            <p className="text-sm text-muted-foreground">
                                                 Not in current division table (or Cup / Friendly opponent)
                                             </p>
                                         )}
                                     </div>
 
                                     {/* #4: Head-to-Head (H2H) History Box */}
-                                    <div className="rounded-xl bg-surface-2/70 border border-border p-3 flex flex-col justify-between gap-2">
-                                        <div className="flex items-center justify-between">
-                                            <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                                                <Swords className="h-3.5 w-3.5 text-brand" />
+                                    <div className="rounded-xl bg-surface-2/70 border border-border p-3.5 sm:p-4 flex flex-col justify-between gap-2.5">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                                                <Swords className="h-4 w-4 text-brand" />
                                                 Head-to-Head vs {activeReport.name}
                                             </span>
                                             {h2hData.past.length > 0 && (
-                                                <span className="text-xs font-extrabold text-foreground tabular-nums">
-                                                    <span className="text-emerald-500">{h2hData.wins}W</span> -{" "}
-                                                    <span className="text-amber-500">{h2hData.draws}D</span> -{" "}
-                                                    <span className="text-rose-500">{h2hData.losses}L</span>{" "}
-                                                    <span className="text-muted-foreground text-[11px]">
+                                                <span className="text-sm font-extrabold text-foreground tabular-nums shrink-0">
+                                                    <span className="text-emerald-600 dark:text-emerald-400">{h2hData.wins}W</span> -{" "}
+                                                    <span className="text-amber-600 dark:text-amber-400">{h2hData.draws}D</span> -{" "}
+                                                    <span className="text-rose-600 dark:text-rose-400">{h2hData.losses}L</span>{" "}
+                                                    <span className="text-muted-foreground text-xs">
                                                         ({h2hData.gf}:{h2hData.ga})
                                                     </span>
                                                 </span>
@@ -3735,15 +4006,15 @@ export default function OppositionReportsPage() {
                                         </div>
 
                                         {h2hData.past.length > 0 || h2hData.upcoming.length > 0 ? (
-                                            <div className="space-y-1">
+                                            <div className="space-y-1.5">
                                                 {h2hData.past.slice(0, 2).map((m: any) => (
                                                     <div
                                                         key={m.id}
-                                                        className="flex items-center justify-between text-xs gap-2"
+                                                        className="flex items-center justify-between text-sm gap-2 flex-wrap"
                                                     >
-                                                        <div className="flex items-center gap-1.5 min-w-0">
+                                                        <div className="flex items-center gap-2 min-w-0">
                                                             <span
-                                                                className={`w-4 h-4 rounded text-[9px] font-black flex items-center justify-center shrink-0 ${
+                                                                className={`w-5 h-5 rounded text-[11px] font-black flex items-center justify-center shrink-0 ${
                                                                     m.result === "Win"
                                                                         ? "bg-emerald-500 text-white"
                                                                         : m.result === "Draw"
@@ -3753,23 +4024,23 @@ export default function OppositionReportsPage() {
                                                             >
                                                                 {m.result?.[0]}
                                                             </span>
-                                                            <span className="font-bold text-foreground font-mono">
+                                                            <span className="font-extrabold text-foreground font-mono text-sm">
                                                                 {formatClubScoreline(m.scoreline, Boolean(m.isHome)) || "—"}
                                                             </span>
-                                                            <span className="text-[10px] text-muted-foreground">
+                                                            <span className="text-xs sm:text-[13px] font-medium text-muted-foreground">
                                                                 ({m.isHome ? "H" : "A"}) • {formatDateShort(m.date)}
                                                             </span>
                                                         </div>
                                                         {m.goalscorers && (
-                                                            <span className="text-[10px] text-muted-foreground break-words">
+                                                            <span className="text-xs sm:text-[13px] font-medium text-muted-foreground break-words">
                                                                 ⚽ {m.goalscorers}
                                                             </span>
                                                         )}
                                                     </div>
                                                 ))}
                                                 {h2hData.upcoming.length > 0 && (
-                                                    <div className="text-[11px] font-bold text-brand flex items-center gap-1.5 pt-0.5">
-                                                        <Calendar className="h-3 w-3" />
+                                                    <div className="text-xs sm:text-sm font-bold text-brand flex items-center gap-1.5 pt-0.5">
+                                                        <Calendar className="h-3.5 w-3.5" />
                                                         Next Meeting: {formatDateShort(h2hData.upcoming[0].date)} (
                                                         {h2hData.upcoming[0].isHome ? "Home" : "Away"} • KO{" "}
                                                         {h2hData.upcoming[0].time})
@@ -3777,7 +4048,7 @@ export default function OppositionReportsPage() {
                                                 )}
                                             </div>
                                         ) : (
-                                            <p className="text-xs text-muted-foreground">
+                                            <p className="text-sm text-muted-foreground">
                                                 No previous fixtures recorded against {activeReport.name} yet.
                                             </p>
                                         )}
@@ -3791,13 +4062,13 @@ export default function OppositionReportsPage() {
                     {/* SECTION 1: DANGER MEN & KEY THREATS                       */}
                     {/* ========================================================= */}
                     <Card className="bg-surface-1 border-amber-500/30 shadow-xs overflow-hidden border-l-4 border-l-amber-500">
-                        <CardHeader className="p-4 pb-2 flex flex-row items-center justify-between">
+                        <CardHeader className="p-4 md:p-5 pb-2.5 flex flex-row items-center justify-between">
                             <div>
-                                <CardTitle className="text-sm font-black uppercase tracking-wider text-amber-500 flex items-center gap-1.5">
+                                <CardTitle className="text-base font-black uppercase tracking-wider text-amber-600 dark:text-amber-400 flex items-center gap-2">
                                     <ShieldAlert className="h-4 w-4" />
                                     Danger Men &amp; Key Players to Watch
                                 </CardTitle>
-                                <p className="text-[11px] text-muted-foreground">
+                                <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
                                     Log their standout players by shirt number, position, preferred foot &amp; how to stop them
                                 </p>
                             </div>
@@ -3807,7 +4078,7 @@ export default function OppositionReportsPage() {
                                         type="button"
                                         size="sm"
                                         onClick={handleSaveReport}
-                                        className="h-8 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white"
+                                        className="h-9 text-xs sm:text-sm font-bold bg-emerald-600 hover:bg-emerald-700 text-white"
                                     >
                                         <Save className="h-3.5 w-3.5 mr-1" />
                                         Save
@@ -3818,32 +4089,32 @@ export default function OppositionReportsPage() {
                                     size="sm"
                                     variant="outline"
                                     onClick={handleAddDangerMan}
-                                    className="h-8 text-xs font-bold border-amber-500/40 text-amber-500 hover:bg-amber-500/10"
+                                    className="h-9 text-xs sm:text-sm font-bold border-amber-500/40 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10"
                                 >
-                                    <Plus className="h-3.5 w-3.5 mr-1" />
+                                    <Plus className="h-4 w-4 mr-1" />
                                     Add Player
                                 </Button>
                             </div>
                         </CardHeader>
-                        <CardContent className="p-4 pt-2 space-y-3">
+                        <CardContent className="p-4 md:p-5 pt-2.5 space-y-3">
                             {/* Structured Danger Men Cards */}
                             {(activeReport.dangerMenList || []).length > 0 && (
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                                     {(activeReport.dangerMenList || []).map((dm, dmIdx) => (
                                         <div
                                             key={dm.id || `dm-d-${dmIdx}`}
-                                            className="rounded-xl bg-surface-2 border border-border p-3 space-y-2"
+                                            className="rounded-xl bg-surface-2 border border-border p-3.5 sm:p-4 space-y-2.5"
                                         >
                                             {isEditing ? (
                                                 <>
-                                                    <div className="grid grid-cols-[52px_72px_1fr_82px_auto] gap-1.5 items-center">
+                                                    <div className="grid grid-cols-[58px_78px_1fr_92px_auto] gap-1.5 items-center">
                                                         <Input
                                                             placeholder="#9"
                                                             value={dm.number ?? ""}
                                                             onChange={(e) =>
                                                                 handleUpdateDangerMan(dm.id, "number", e.target.value, dmIdx)
                                                             }
-                                                            className="h-8 text-xs font-bold text-center text-foreground bg-surface-1 px-1.5"
+                                                            className="h-9 text-sm font-bold text-center text-foreground bg-surface-1 px-1.5"
                                                         />
                                                         <Input
                                                             placeholder="Pos (ST)"
@@ -3851,7 +4122,7 @@ export default function OppositionReportsPage() {
                                                             onChange={(e) =>
                                                                 handleUpdateDangerMan(dm.id, "position", e.target.value, dmIdx)
                                                             }
-                                                            className="h-8 text-xs font-bold text-foreground bg-surface-1 px-2"
+                                                            className="h-9 text-sm font-bold text-foreground bg-surface-1 px-2"
                                                         />
                                                         <Input
                                                             placeholder="Player name / nickname..."
@@ -3859,14 +4130,14 @@ export default function OppositionReportsPage() {
                                                             onChange={(e) =>
                                                                 handleUpdateDangerMan(dm.id, "name", e.target.value, dmIdx)
                                                             }
-                                                            className="h-8 text-xs font-semibold text-foreground bg-surface-1 px-2"
+                                                            className="h-9 text-sm font-semibold text-foreground bg-surface-1 px-2.5"
                                                         />
                                                         <select
                                                             value={dm.foot || "Right"}
                                                             onChange={(e) =>
                                                                 handleUpdateDangerMan(dm.id, "foot", e.target.value, dmIdx)
                                                             }
-                                                            className="h-8 rounded-md border border-border bg-surface-1 px-1.5 text-[11px] font-semibold text-foreground"
+                                                            className="h-9 rounded-md border border-border bg-surface-1 px-2 text-xs sm:text-sm font-semibold text-foreground"
                                                         >
                                                             <option value="Right">Right</option>
                                                             <option value="Left">Left</option>
@@ -3875,19 +4146,19 @@ export default function OppositionReportsPage() {
                                                         <button
                                                             type="button"
                                                             onClick={() => handleRemoveDangerMan(dm.id)}
-                                                            className="h-8 w-8 rounded-md flex items-center justify-center text-rose-500 hover:bg-rose-500/10"
+                                                            className="h-9 w-9 rounded-md flex items-center justify-center text-rose-500 hover:bg-rose-500/10"
                                                         >
-                                                            <Trash2 className="h-3.5 w-3.5" />
+                                                            <Trash2 className="h-4 w-4" />
                                                         </button>
                                                     </div>
-                                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                                         <Input
                                                             placeholder="💪 Strengths (e.g. Pace, 1v1, aerial)..."
                                                             value={dm.strengths ?? ""}
                                                             onChange={(e) =>
                                                                 handleUpdateDangerMan(dm.id, "strengths", e.target.value, dmIdx)
                                                             }
-                                                            className="h-8 text-xs text-foreground bg-emerald-500/5 border-emerald-500/30"
+                                                            className="h-9 text-sm text-foreground bg-emerald-500/5 border-emerald-500/30"
                                                         />
                                                         <Input
                                                             placeholder="🎯 Weaknesses / Exploit (e.g. Press 1st touch)..."
@@ -3895,7 +4166,7 @@ export default function OppositionReportsPage() {
                                                             onChange={(e) =>
                                                                 handleUpdateDangerMan(dm.id, "weaknesses", e.target.value, dmIdx)
                                                             }
-                                                            className="h-8 text-xs text-foreground bg-rose-500/5 border-rose-500/30"
+                                                            className="h-9 text-sm text-foreground bg-rose-500/5 border-rose-500/30"
                                                         />
                                                     </div>
                                                     <textarea
@@ -3905,49 +4176,49 @@ export default function OppositionReportsPage() {
                                                         onChange={(e) =>
                                                             handleUpdateDangerMan(dm.id, "notes", e.target.value, dmIdx)
                                                         }
-                                                        className="w-full rounded-md border border-border bg-surface-1 px-2.5 py-1.5 text-xs text-foreground placeholder:text-muted-foreground outline-none resize-y"
+                                                        className="w-full rounded-md border border-border bg-surface-1 px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground outline-none resize-y"
                                                     />
                                                 </>
                                             ) : (
                                                 <div
                                                     onClick={handleEditReport}
-                                                    className="flex items-start gap-2.5 cursor-pointer"
+                                                    className="flex items-start gap-3 cursor-pointer"
                                                 >
-                                                    <div className="h-8 min-w-8 px-2 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-500 font-black text-xs flex items-center justify-center shrink-0">
+                                                    <div className="h-10 min-w-10 px-2.5 rounded-xl bg-amber-500/15 border border-amber-500/35 text-amber-700 dark:text-amber-300 font-black text-sm flex items-center justify-center shrink-0">
                                                         {dm.number ? `#${dm.number.replace(/^#/, "")}` : dm.position || "!"}
                                                     </div>
-                                                    <div className="min-w-0 flex-1 space-y-1">
-                                                        <div className="flex items-center gap-1.5 flex-wrap">
-                                                            <span className="text-xs font-extrabold text-foreground break-words">
+                                                    <div className="min-w-0 flex-1 space-y-2">
+                                                        <div className="flex items-center gap-2 flex-wrap">
+                                                            <span className="text-base font-extrabold text-foreground break-words">
                                                                 {dm.name || `Opposition ${dm.position || "Player"}`}
                                                             </span>
                                                             {dm.position && (
-                                                                <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-surface-1 border border-border text-muted-foreground">
+                                                                <span className="text-xs font-bold px-2 py-0.5 rounded-md bg-surface-1 border border-border text-foreground/85">
                                                                     {dm.position}
                                                                 </span>
                                                             )}
                                                             {dm.foot && (
-                                                                <span className="text-[10px] font-semibold text-amber-500">
+                                                                <span className="text-xs font-bold text-amber-600 dark:text-amber-400">
                                                                     • {dm.foot} Foot
                                                                 </span>
                                                             )}
                                                         </div>
                                                         {(dm.strengths || dm.weaknesses) && (
-                                                            <div className="flex flex-wrap gap-1.5">
+                                                            <div className="flex flex-wrap gap-2">
                                                                 {dm.strengths && (
-                                                                    <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
+                                                                    <span className="inline-flex items-center gap-1.5 text-[13px] sm:text-sm font-semibold leading-snug px-3 py-1.5 rounded-lg bg-emerald-500/12 border border-emerald-500/35 text-emerald-900 dark:text-emerald-200">
                                                                         💪 {dm.strengths}
                                                                     </span>
                                                                 )}
                                                                 {dm.weaknesses && (
-                                                                    <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-500/10 border border-rose-500/30 text-rose-400">
+                                                                    <span className="inline-flex items-center gap-1.5 text-[13px] sm:text-sm font-semibold leading-snug px-3 py-1.5 rounded-lg bg-rose-500/12 border border-rose-500/35 text-rose-900 dark:text-rose-200">
                                                                         🎯 {dm.weaknesses}
                                                                     </span>
                                                                 )}
                                                             </div>
                                                         )}
                                                         {dm.notes && (
-                                                            <p className="text-xs text-muted-foreground whitespace-pre-wrap break-words leading-relaxed">
+                                                            <p className="text-sm text-foreground/85 whitespace-pre-wrap break-words leading-relaxed">
                                                                 {dm.notes}
                                                             </p>
                                                         )}
@@ -3957,23 +4228,23 @@ export default function OppositionReportsPage() {
                                                             type="button"
                                                             onClick={(e) => handleSendDangerManToBlackBook(dm, e)}
                                                             disabled={sentDangerManIds.has(dm.id)}
-                                                            className={`px-2 py-1 rounded-lg text-[10px] font-extrabold border transition-colors flex items-center gap-1 shrink-0 ${
+                                                            className={`px-2.5 py-1.5 rounded-lg text-xs font-extrabold border transition-colors flex items-center gap-1.5 shrink-0 ${
                                                                 sentDangerManIds.has(dm.id)
-                                                                    ? "bg-emerald-500/15 text-emerald-500 border-emerald-500/30"
+                                                                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35"
                                                                     : "bg-surface-1 hover:bg-brand/10 text-brand border-brand/30"
                                                             }`}
                                                             title="Send this opposition standout to your Recruitment Black Book"
                                                         >
-                                                            <UserPlus className="h-3 w-3" />
+                                                            <UserPlus className="h-3.5 w-3.5" />
                                                             {sentDangerManIds.has(dm.id) ? "In Black Book ✓" : "+ Black Book"}
                                                         </button>
                                                         <button
                                                             type="button"
                                                             onClick={(e) => handleRemoveDangerMan(dm.id, e)}
-                                                            className="h-7 w-7 rounded-lg flex items-center justify-center text-muted-foreground hover:text-rose-500 hover:bg-rose-500/10 transition-colors"
+                                                            className="h-8 w-8 rounded-lg flex items-center justify-center text-muted-foreground hover:text-rose-500 hover:bg-rose-500/10 transition-colors"
                                                             title="Delete this player"
                                                         >
-                                                            <Trash2 className="h-3.5 w-3.5" />
+                                                            <Trash2 className="h-4 w-4" />
                                                         </button>
                                                     </div>
                                                 </div>
@@ -3993,24 +4264,24 @@ export default function OppositionReportsPage() {
                                         )
                                     }
                                     placeholder="Quick player notes — write 'Player Name - note' on each line to auto-format into individual player callout cards..."
-                                    className="w-full min-h-[72px] rounded-xl border border-border bg-surface-2 p-3 text-xs text-foreground placeholder:text-muted-foreground focus:ring-2 focus:ring-amber-500 outline-none resize-y"
+                                    className="w-full min-h-[84px] rounded-xl border border-border bg-surface-2 p-3 text-sm text-foreground placeholder:text-muted-foreground focus:ring-2 focus:ring-amber-500 outline-none resize-y"
                                 />
                             ) : activeReport.dangerMen ? (
                                 <div
                                     onClick={handleEditReport}
-                                    className="space-y-1.5 cursor-text"
+                                    className="space-y-2 cursor-text"
                                 >
                                     {parseScoutingNotesIntoItems(activeReport.dangerMen).map((item, idx) =>
                                         item.subject ? (
                                             <div
                                                 key={idx}
-                                                className="flex items-start justify-between gap-2.5 rounded-xl bg-surface-2/70 hover:bg-surface-2 border border-border p-2.5 transition-colors"
+                                                className="flex items-start justify-between gap-2.5 rounded-xl bg-surface-2/70 hover:bg-surface-2 border border-border p-3 transition-colors"
                                             >
                                                 <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                                                    <span className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/35 text-amber-400 text-[11px] font-extrabold shrink-0">
+                                                    <span className="px-2.5 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/35 text-amber-700 dark:text-amber-300 text-xs font-extrabold shrink-0">
                                                         {item.subject}
                                                     </span>
-                                                    <span className="text-xs md:text-sm text-foreground leading-snug break-words">
+                                                    <span className="text-sm md:text-[15px] font-medium text-foreground leading-relaxed break-words">
                                                         {item.detail}
                                                     </span>
                                                 </div>
@@ -4026,9 +4297,9 @@ export default function OppositionReportsPage() {
                                         ) : (
                                             <div
                                                 key={idx}
-                                                className="flex items-start justify-between gap-2.5 bg-surface-2/60 hover:bg-surface-2 rounded-xl px-3 py-2 border border-border transition-colors"
+                                                className="flex items-start justify-between gap-2.5 bg-surface-2/60 hover:bg-surface-2 rounded-xl px-3 py-2.5 border border-border transition-colors"
                                             >
-                                                <span className="text-xs md:text-sm text-foreground whitespace-pre-wrap break-words leading-relaxed flex-1">
+                                                <span className="text-sm md:text-[15px] font-medium text-foreground whitespace-pre-wrap break-words leading-relaxed flex-1">
                                                     {item.detail}
                                                 </span>
                                                 <button
@@ -4046,7 +4317,7 @@ export default function OppositionReportsPage() {
                             ) : (activeReport.dangerMenList || []).length === 0 ? (
                                 <p
                                     onClick={handleEditReport}
-                                    className="text-xs text-muted-foreground italic cursor-text rounded-xl p-2 -m-2 hover:bg-surface-2/60 transition-colors"
+                                    className="text-sm text-muted-foreground italic cursor-text rounded-xl p-2 -m-2 hover:bg-surface-2/60 transition-colors"
                                 >
                                     No danger men logged yet. Click here or &ldquo;Add Player&rdquo; to enter key threats...
                                 </p>
@@ -4063,26 +4334,26 @@ export default function OppositionReportsPage() {
                         {/* 1. STRENGTHS */}
                         <Card className="bg-surface-1 border-border border-l-4 border-l-emerald-500 shadow-xs">
                             <CardHeader className="p-4 pb-2 flex flex-row items-center justify-between">
-                                <CardTitle className="text-xs font-black uppercase tracking-wider text-emerald-500 flex items-center gap-1.5">
-                                    <Sparkles className="h-3.5 w-3.5" />
+                                <CardTitle className="text-sm font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
+                                    <Sparkles className="h-4 w-4" />
                                     Their Strengths
                                 </CardTitle>
-                                <div className="flex items-center gap-2">
+                                <div className="flex items-center gap-2.5">
                                     {!isEditing && activeReport.strengths?.trim() && (
                                         <button
                                             type="button"
                                             onClick={(e) => handleClearSectionNotes("strengths", e)}
-                                            className="text-[11px] font-bold text-rose-400 hover:text-rose-300 flex items-center gap-1 transition-colors"
+                                            className="text-xs font-bold text-rose-500 hover:text-rose-400 flex items-center gap-1 transition-colors"
                                             title="Clear all Strengths notes"
                                         >
-                                            <Trash2 className="h-3 w-3" /> Clear
+                                            <Trash2 className="h-3.5 w-3.5" /> Clear
                                         </button>
                                     )}
                                     {!isEditing && (
                                         <button
                                             type="button"
                                             onClick={handleEditReport}
-                                            className="text-[11px] font-bold text-muted-foreground hover:text-emerald-500 transition-colors"
+                                            className="text-xs font-bold text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors"
                                         >
                                             + Edit
                                         </button>
@@ -4101,7 +4372,7 @@ export default function OppositionReportsPage() {
                                                 )
                                             }
                                             placeholder="What are they good at? (e.g. Physical midfield, fast wingers, strong aerial presence)..."
-                                            className="w-full min-h-[110px] rounded-xl border border-border bg-surface-2 p-3 text-xs text-foreground placeholder:text-muted-foreground focus:ring-2 focus:ring-emerald-500 outline-none resize-y"
+                                            className="w-full min-h-[115px] rounded-xl border border-border bg-surface-2 p-3 text-sm text-foreground placeholder:text-muted-foreground focus:ring-2 focus:ring-emerald-500 outline-none resize-y"
                                         />
                                     </div>
                                 ) : (
@@ -4116,26 +4387,26 @@ export default function OppositionReportsPage() {
                         {/* 2. WEAKNESSES */}
                         <Card className="bg-surface-1 border-border border-l-4 border-l-rose-500 shadow-xs">
                             <CardHeader className="p-4 pb-2 flex flex-row items-center justify-between">
-                                <CardTitle className="text-xs font-black uppercase tracking-wider text-rose-500 flex items-center gap-1.5">
-                                    <Target className="h-3.5 w-3.5" />
+                                <CardTitle className="text-sm font-black uppercase tracking-wider text-rose-600 dark:text-rose-400 flex items-center gap-1.5">
+                                    <Target className="h-4 w-4" />
                                     Their Weaknesses (How We Hurt Them)
                                 </CardTitle>
-                                <div className="flex items-center gap-2">
+                                <div className="flex items-center gap-2.5">
                                     {!isEditing && activeReport.weaknesses?.trim() && (
                                         <button
                                             type="button"
                                             onClick={(e) => handleClearSectionNotes("weaknesses", e)}
-                                            className="text-[11px] font-bold text-rose-400 hover:text-rose-300 flex items-center gap-1 transition-colors"
+                                            className="text-xs font-bold text-rose-500 hover:text-rose-400 flex items-center gap-1 transition-colors"
                                             title="Clear all Weaknesses notes"
                                         >
-                                            <Trash2 className="h-3 w-3" /> Clear
+                                            <Trash2 className="h-3.5 w-3.5" /> Clear
                                         </button>
                                     )}
                                     {!isEditing && (
                                         <button
                                             type="button"
                                             onClick={handleEditReport}
-                                            className="text-[11px] font-bold text-muted-foreground hover:text-rose-500 transition-colors"
+                                            className="text-xs font-bold text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
                                         >
                                             + Edit
                                         </button>
@@ -4154,7 +4425,7 @@ export default function OppositionReportsPage() {
                                                 )
                                             }
                                             placeholder="Where can we exploit them? (e.g. Slow CBs against balls in behind, keeper struggles under high crosses, fitness drops after 65 mins)..."
-                                            className="w-full min-h-[110px] rounded-xl border border-border bg-surface-2 p-3 text-xs text-foreground placeholder:text-muted-foreground focus:ring-2 focus:ring-rose-500 outline-none resize-y"
+                                            className="w-full min-h-[115px] rounded-xl border border-border bg-surface-2 p-3 text-sm text-foreground placeholder:text-muted-foreground focus:ring-2 focus:ring-rose-500 outline-none resize-y"
                                         />
                                     </div>
                                 ) : (
@@ -4169,26 +4440,26 @@ export default function OppositionReportsPage() {
                         {/* 3. IN POSSESSION */}
                         <Card className="bg-surface-1 border-border border-l-4 border-l-blue-500 shadow-xs">
                             <CardHeader className="p-4 pb-2 flex flex-row items-center justify-between">
-                                <CardTitle className="text-xs font-black uppercase tracking-wider text-blue-500 flex items-center gap-1.5">
-                                    <Users className="h-3.5 w-3.5" />
+                                <CardTitle className="text-sm font-black uppercase tracking-wider text-blue-600 dark:text-blue-400 flex items-center gap-1.5">
+                                    <Users className="h-4 w-4" />
                                     In Possession (Build-Up &amp; Shape)
                                 </CardTitle>
-                                <div className="flex items-center gap-2">
+                                <div className="flex items-center gap-2.5">
                                     {!isEditing && activeReport.inPossession?.trim() && (
                                         <button
                                             type="button"
                                             onClick={(e) => handleClearSectionNotes("inPossession", e)}
-                                            className="text-[11px] font-bold text-rose-400 hover:text-rose-300 flex items-center gap-1 transition-colors"
+                                            className="text-xs font-bold text-rose-500 hover:text-rose-400 flex items-center gap-1 transition-colors"
                                             title="Clear all In Possession notes"
                                         >
-                                            <Trash2 className="h-3 w-3" /> Clear
+                                            <Trash2 className="h-3.5 w-3.5" /> Clear
                                         </button>
                                     )}
                                     {!isEditing && (
                                         <button
                                             type="button"
                                             onClick={handleEditReport}
-                                            className="text-[11px] font-bold text-muted-foreground hover:text-blue-500 transition-colors"
+                                            className="text-xs font-bold text-muted-foreground hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
                                         >
                                             + Edit
                                         </button>
@@ -4207,7 +4478,7 @@ export default function OppositionReportsPage() {
                                                 )
                                             }
                                             placeholder="How do they build up and attack? (e.g. Play short to #6 or go direct to #9? Full-backs overlap high?)..."
-                                            className="w-full min-h-[110px] rounded-xl border border-border bg-surface-2 p-3 text-xs text-foreground placeholder:text-muted-foreground focus:ring-2 focus:ring-blue-500 outline-none resize-y"
+                                            className="w-full min-h-[115px] rounded-xl border border-border bg-surface-2 p-3 text-sm text-foreground placeholder:text-muted-foreground focus:ring-2 focus:ring-blue-500 outline-none resize-y"
                                         />
                                     </div>
                                 ) : (
@@ -4222,26 +4493,26 @@ export default function OppositionReportsPage() {
                         {/* 4. OUT OF POSSESSION */}
                         <Card className="bg-surface-1 border-border border-l-4 border-l-purple-500 shadow-xs">
                             <CardHeader className="p-4 pb-2 flex flex-row items-center justify-between">
-                                <CardTitle className="text-xs font-black uppercase tracking-wider text-purple-500 flex items-center gap-1.5">
-                                    <Swords className="h-3.5 w-3.5" />
+                                <CardTitle className="text-sm font-black uppercase tracking-wider text-purple-600 dark:text-purple-400 flex items-center gap-1.5">
+                                    <Swords className="h-4 w-4" />
                                     Out of Possession (Defensive Shape &amp; Press)
                                 </CardTitle>
-                                <div className="flex items-center gap-2">
+                                <div className="flex items-center gap-2.5">
                                     {!isEditing && activeReport.outOfPossession?.trim() && (
                                         <button
                                             type="button"
                                             onClick={(e) => handleClearSectionNotes("outOfPossession", e)}
-                                            className="text-[11px] font-bold text-rose-400 hover:text-rose-300 flex items-center gap-1 transition-colors"
+                                            className="text-xs font-bold text-rose-500 hover:text-rose-400 flex items-center gap-1 transition-colors"
                                             title="Clear all Out of Possession notes"
                                         >
-                                            <Trash2 className="h-3 w-3" /> Clear
+                                            <Trash2 className="h-3.5 w-3.5" /> Clear
                                         </button>
                                     )}
                                     {!isEditing && (
                                         <button
                                             type="button"
                                             onClick={handleEditReport}
-                                            className="text-[11px] font-bold text-muted-foreground hover:text-purple-500 transition-colors"
+                                            className="text-xs font-bold text-muted-foreground hover:text-purple-600 dark:hover:text-purple-400 transition-colors"
                                         >
                                             + Edit
                                         </button>
@@ -4260,7 +4531,7 @@ export default function OppositionReportsPage() {
                                                 )
                                             }
                                             placeholder="How do they defend? (e.g. High line with aggressive press, or compact mid/low block? Spaces left in wide channels?)..."
-                                            className="w-full min-h-[110px] rounded-xl border border-border bg-surface-2 p-3 text-xs text-foreground placeholder:text-muted-foreground focus:ring-2 focus:ring-purple-500 outline-none resize-y"
+                                            className="w-full min-h-[115px] rounded-xl border border-border bg-surface-2 p-3 text-sm text-foreground placeholder:text-muted-foreground focus:ring-2 focus:ring-purple-500 outline-none resize-y"
                                         />
                                     </div>
                                 ) : (
@@ -4275,26 +4546,26 @@ export default function OppositionReportsPage() {
                         {/* 5. TRANSITION */}
                         <Card className="bg-surface-1 border-border border-l-4 border-l-orange-500 shadow-xs">
                             <CardHeader className="p-4 pb-2 flex flex-row items-center justify-between">
-                                <CardTitle className="text-xs font-black uppercase tracking-wider text-orange-500 flex items-center gap-1.5">
-                                    <Zap className="h-3.5 w-3.5" />
+                                <CardTitle className="text-sm font-black uppercase tracking-wider text-orange-600 dark:text-orange-400 flex items-center gap-1.5">
+                                    <Zap className="h-4 w-4" />
                                     Transition (Attacking &amp; Defensive)
                                 </CardTitle>
-                                <div className="flex items-center gap-2">
+                                <div className="flex items-center gap-2.5">
                                     {!isEditing && activeReport.transition?.trim() && (
                                         <button
                                             type="button"
                                             onClick={(e) => handleClearSectionNotes("transition", e)}
-                                            className="text-[11px] font-bold text-rose-400 hover:text-rose-300 flex items-center gap-1 transition-colors"
+                                            className="text-xs font-bold text-rose-500 hover:text-rose-400 flex items-center gap-1 transition-colors"
                                             title="Clear all Transition notes"
                                         >
-                                            <Trash2 className="h-3 w-3" /> Clear
+                                            <Trash2 className="h-3.5 w-3.5" /> Clear
                                         </button>
                                     )}
                                     {!isEditing && (
                                         <button
                                             type="button"
                                             onClick={handleEditReport}
-                                            className="text-[11px] font-bold text-muted-foreground hover:text-orange-500 transition-colors"
+                                            className="text-xs font-bold text-muted-foreground hover:text-orange-600 dark:hover:text-orange-400 transition-colors"
                                         >
                                             + Edit
                                         </button>
@@ -4313,7 +4584,7 @@ export default function OppositionReportsPage() {
                                                 )
                                             }
                                             placeholder="What happens when the ball turns over? (e.g. Look for early ball over the top to wingers; slow to track back when they lose it)..."
-                                            className="w-full min-h-[110px] rounded-xl border border-border bg-surface-2 p-3 text-xs text-foreground placeholder:text-muted-foreground focus:ring-2 focus:ring-orange-500 outline-none resize-y"
+                                            className="w-full min-h-[115px] rounded-xl border border-border bg-surface-2 p-3 text-sm text-foreground placeholder:text-muted-foreground focus:ring-2 focus:ring-orange-500 outline-none resize-y"
                                         />
                                     </div>
                                 ) : (
@@ -4328,26 +4599,26 @@ export default function OppositionReportsPage() {
                         {/* 6. SET PIECES */}
                         <Card className="bg-surface-1 border-border border-l-4 border-l-cyan-500 shadow-xs">
                             <CardHeader className="p-4 pb-2 flex flex-row items-center justify-between">
-                                <CardTitle className="text-xs font-black uppercase tracking-wider text-cyan-500 flex items-center gap-1.5">
-                                    <Flag className="h-3.5 w-3.5" />
+                                <CardTitle className="text-sm font-black uppercase tracking-wider text-cyan-600 dark:text-cyan-400 flex items-center gap-1.5">
+                                    <Flag className="h-4 w-4" />
                                     Set Pieces (Corners, Free Kicks &amp; Throws)
                                 </CardTitle>
-                                <div className="flex items-center gap-2">
+                                <div className="flex items-center gap-2.5">
                                     {!isEditing && activeReport.setPieces?.trim() && (
                                         <button
                                             type="button"
                                             onClick={(e) => handleClearSectionNotes("setPieces", e)}
-                                            className="text-[11px] font-bold text-rose-400 hover:text-rose-300 flex items-center gap-1 transition-colors"
+                                            className="text-xs font-bold text-rose-500 hover:text-rose-400 flex items-center gap-1 transition-colors"
                                             title="Clear all Set Pieces notes"
                                         >
-                                            <Trash2 className="h-3 w-3" /> Clear
+                                            <Trash2 className="h-3.5 w-3.5" /> Clear
                                         </button>
                                     )}
                                     {!isEditing && (
                                         <button
                                             type="button"
                                             onClick={handleEditReport}
-                                            className="text-[11px] font-bold text-muted-foreground hover:text-cyan-500 transition-colors"
+                                            className="text-xs font-bold text-muted-foreground hover:text-cyan-600 dark:hover:text-cyan-400 transition-colors"
                                         >
                                             + Edit
                                         </button>
@@ -4366,7 +4637,7 @@ export default function OppositionReportsPage() {
                                                 )
                                             }
                                             placeholder="Inswinging corners to near post? Long throw specialist? Zonal or man-marking when defending corners?..."
-                                            className="w-full min-h-[110px] rounded-xl border border-border bg-surface-2 p-3 text-xs text-foreground placeholder:text-muted-foreground focus:ring-2 focus:ring-cyan-500 outline-none resize-y"
+                                            className="w-full min-h-[115px] rounded-xl border border-border bg-surface-2 p-3 text-sm text-foreground placeholder:text-muted-foreground focus:ring-2 focus:ring-cyan-500 outline-none resize-y"
                                         />
                                     </div>
                                 ) : (
@@ -4383,13 +4654,13 @@ export default function OppositionReportsPage() {
                     {/* #15: POST-MATCH REVIEW / NOTES FOR NEXT TIME              */}
                     {/* ========================================================= */}
                     <Card className="bg-surface-1 border-border shadow-xs">
-                        <CardHeader className="p-4 pb-2 flex flex-row items-center justify-between">
+                        <CardHeader className="p-4 md:p-5 pb-2 flex flex-row items-center justify-between">
                             <div>
-                                <CardTitle className="text-xs font-black uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                                <CardTitle className="text-sm font-black uppercase tracking-wider text-foreground flex items-center gap-1.5">
                                     <ClipboardCheck className="h-4 w-4 text-brand" />
                                     Post-Match Review &amp; Notes for Next Meeting
                                 </CardTitle>
-                                <p className="text-[11px] text-muted-foreground">
+                                <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
                                     Log what worked after full-time so you have it ready for the reverse fixture
                                 </p>
                             </div>

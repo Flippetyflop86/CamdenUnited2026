@@ -5,10 +5,12 @@ import { validateExternalLeagueUrl } from '@/lib/safe-url';
 import {
     parseUniversalStandings,
     extractUniversalDivisionResults,
+    extractUniversalClubFixtures,
     sortUniversalResultsChronologically,
     enrichStandingsFromResultsText,
     parseFormTokenList,
     findMatchingUniversalTeam,
+    UniversalClubFixture,
 } from '@/lib/universal-league-parser';
 
 // Run in London (UK) on Vercel so UK football websites (like Mitoo) don't geo-block US datacenter IPs
@@ -306,9 +308,11 @@ async function enrichFaFullTimeStandings(
     resolvedTableUrl: string,
     tableMarkdown: string,
     teams: any[],
-    fetchJinaMarkdown: (target: string) => Promise<string>
-) {
-    if (!resolvedTableUrl || teams.length === 0) return;
+    fetchJinaMarkdown: (target: string) => Promise<string>,
+    clubName = ''
+): Promise<UniversalClubFixture[]> {
+    const collectedPages: string[] = tableMarkdown ? [tableMarkdown] : [];
+    if (!resolvedTableUrl || teams.length === 0) return [];
 
     const isBlockedJina = (txt: string) =>
         !txt || /Title:\s*(Just a moment|Attention Required|Performing security verification)/i.test(txt);
@@ -360,6 +364,7 @@ async function enrichFaFullTimeStandings(
         let allResults: ParsedDivisionResult[] = [];
 
         if (!isBlockedJina(page1Md)) {
+            collectedPages.push(page1Md);
             const p1Results = extractDivisionResultsFromMarkdown(page1Md, teamNames);
             allResults.push(...p1Results);
 
@@ -374,9 +379,11 @@ async function enrichFaFullTimeStandings(
                     fetchJinaMarkdown(page3Obj.toString()),
                 ]);
                 if (!isBlockedJina(p2Md)) {
+                    collectedPages.push(p2Md);
                     allResults.push(...extractDivisionResultsFromMarkdown(p2Md, teamNames));
                 }
                 if (!isBlockedJina(p3Md)) {
+                    collectedPages.push(p3Md);
                     allResults.push(...extractDivisionResultsFromMarkdown(p3Md, teamNames));
                 }
             }
@@ -440,6 +447,11 @@ async function enrichFaFullTimeStandings(
             });
         }
     } catch {}
+
+    if (clubName && collectedPages.length > 0) {
+        return extractUniversalClubFixtures(collectedPages.join('\n'), clubName);
+    }
+    return [];
 }
 
 function cleanDetectedLeagueTitle(rawTitle: string): string {
@@ -1192,9 +1204,16 @@ export async function POST(request: Request) {
 
             if (bestParsed && bestParsed.teams.length > 0) {
                 let teamPageUrl: string | null = null;
+                let inlineMatches: UniversalClubFixture[] = [];
                 if (isFaFullTime) {
                     teamPageUrl = extractOurFaDisplayTeamUrl(bestMarkdown, clubName);
-                    await enrichFaFullTimeStandings(bestResolvedUrl, bestMarkdown, bestParsed.teams, fetchJinaMarkdown);
+                    inlineMatches = await enrichFaFullTimeStandings(
+                        bestResolvedUrl,
+                        bestMarkdown,
+                        bestParsed.teams,
+                        fetchJinaMarkdown,
+                        clubName
+                    );
                 }
                 await enrichFromCombinedCountiesOfficial(
                     `${bestResolvedUrl} ${bestParsed.leagueName || ''} ${divisionHint || ''}`,
@@ -1209,6 +1228,7 @@ export async function POST(request: Request) {
                     teamPageUrl,
                     teams: bestParsed.teams,
                     standings: bestParsed.teams,
+                    ...(inlineMatches.length > 0 ? { matches: inlineMatches } : {}),
                 });
             }
 

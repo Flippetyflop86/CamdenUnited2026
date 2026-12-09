@@ -616,6 +616,115 @@ export default function DashboardPage() {
         }
     };
 
+    const syncFixturesForDashboard = async (
+        targetUrl: string,
+        teamPageUrl?: string | null,
+        divisionHint?: string,
+        inlineMatches?: any[]
+    ) => {
+        if (!targetUrl || !clubId) return;
+        try {
+            const fixRes = await fetch('/api/sync-fixtures', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    url: targetUrl,
+                    teamPageUrl: teamPageUrl || undefined,
+                    divisionHint: divisionHint || settings.defaultCompetition || undefined,
+                    clubName: settings.name || 'ClubFlow',
+                    clubId,
+                }),
+            });
+            const fixData = await fixRes.json().catch(() => null);
+            const incoming = [
+                ...(Array.isArray(fixData?.matches) ? fixData.matches : []),
+                ...(Array.isArray(inlineMatches) ? inlineMatches : []),
+            ];
+            if (incoming.length === 0) return;
+
+            const { data: existingRows } = await supabase
+                .from('matches')
+                .select('id, date, opponent, result, scoreline')
+                .eq('club_id', clubId);
+
+            const normOpp = (s: string) =>
+                String(s || '')
+                    .toLowerCase()
+                    .replace(/\b(fc|afc|1st|first|xi)\b/gi, '')
+                    .replace(/[^a-z0-9]/g, '')
+                    .trim();
+
+            const existingMap = new Map<string, any>();
+            for (const em of existingRows || []) {
+                const k = `${em.date}__${normOpp(em.opponent) || String(em.opponent || '').toLowerCase().trim()}`;
+                existingMap.set(k, em);
+            }
+
+            const compFallback = settings.defaultCompetition || divisionHint || 'League';
+            const toInsert: any[] = [];
+            const toUpdate: Array<{ id: string; result: string; scoreline: string }> = [];
+
+            for (const m of incoming) {
+                if (!m?.date || !m?.opponent) continue;
+                const k = `${m.date}__${normOpp(m.opponent) || String(m.opponent).toLowerCase().trim()}`;
+                const ex = existingMap.get(k);
+                if (!ex) {
+                    existingMap.set(k, m);
+                    toInsert.push({
+                        club_id: clubId,
+                        date: m.date,
+                        time: m.time || '15:00',
+                        opponent: m.opponent,
+                        is_home: Boolean(m.is_home),
+                        result: m.result || 'Pending',
+                        scoreline: m.scoreline || null,
+                        competition:
+                            m.competition === 'League' && compFallback
+                                ? compFallback
+                                : m.competition || compFallback,
+                        notes: m.notes || null,
+                    });
+                } else if (
+                    m.scoreline &&
+                    m.result &&
+                    m.result !== 'Pending' &&
+                    (!ex.scoreline || ex.result === 'Pending')
+                ) {
+                    toUpdate.push({
+                        id: ex.id,
+                        result: m.result,
+                        scoreline: m.scoreline,
+                    });
+                }
+            }
+
+            if (toInsert.length > 0) {
+                await supabase.from('matches').insert(toInsert);
+            }
+            for (const u of toUpdate) {
+                await supabase
+                    .from('matches')
+                    .update({ result: u.result, scoreline: u.scoreline })
+                    .eq('id', u.id);
+            }
+            if (toInsert.length > 0 || toUpdate.length > 0) {
+                await fetchMatches();
+            }
+        } catch {}
+    };
+
+    // Auto-backfill fixtures on Dashboard if club already connected a leagueUrl and matches are currently empty
+    useEffect(() => {
+        if (!isInitialLoaded || !clubId || !settings.leagueUrl || matches.length > 0 || typeof window === 'undefined') {
+            return;
+        }
+        const guardKey = `clubflow_auto_fix_backfill_${clubId}`;
+        if (sessionStorage.getItem(guardKey) === '1') return;
+        sessionStorage.setItem(guardKey, '1');
+        syncFixturesForDashboard(settings.leagueUrl);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isInitialLoaded, clubId, settings.leagueUrl, matches.length]);
+
     const syncLeague = async () => {
         if (!settings.leagueUrl) return;
         setIsSyncing(true);
@@ -623,7 +732,12 @@ export default function DashboardPage() {
             const res = await fetch('/api/sync-league', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ url: settings.leagueUrl, clubName: settings.name })
+                body: JSON.stringify({
+                    url: settings.leagueUrl,
+                    clubName: settings.name,
+                    clubId,
+                    divisionHint: settings.defaultCompetition || undefined,
+                })
             });
             const data = await res.json();
             if (data.success) {
@@ -644,6 +758,12 @@ export default function DashboardPage() {
                 } else if (data.position) {
                     await updateSettings({ leaguePosition: data.position });
                 }
+                await syncFixturesForDashboard(
+                    data.resolvedUrl || settings.leagueUrl,
+                    data.teamPageUrl,
+                    data.leagueName,
+                    data.matches
+                );
             }
         } catch (e) {
             console.error(e);
@@ -1682,16 +1802,32 @@ export default function DashboardPage() {
         });
     }, [matches, savedXis]);
 
+    const unassignedPositionCount = useMemo(
+        () =>
+            players.filter((p) => {
+                const up = (p.position || "").toUpperCase().trim();
+                return !up || ["TBC", "UNASSIGNED", "UNKNOWN", "NONE", "-", "?"].includes(up);
+            }).length,
+        [players]
+    );
+
     const setupChecklistSteps = useMemo(
         () => [
             {
                 id: "squad",
-                label: "Complete your squad",
+                label:
+                    players.length === 0
+                        ? "Add players to squad"
+                        : unassignedPositionCount > 0
+                          ? "Add player positions"
+                          : "Complete your squad",
                 sublabel:
-                    players.length > 0
-                        ? `${players.length} ${players.length === 1 ? "player" : "players"} added`
-                        : "Add or bulk-import players",
-                done: players.length > 0,
+                    players.length === 0
+                        ? "Add or bulk-import players"
+                        : unassignedPositionCount > 0
+                          ? `${unassignedPositionCount} of ${players.length} need positions`
+                          : `${players.length} ${players.length === 1 ? "player" : "players"} positioned`,
+                done: players.length > 0 && unassignedPositionCount === 0,
                 href: players.length > 0 ? "/squad" : "/squad?add=true",
             },
             {
@@ -1729,6 +1865,7 @@ export default function DashboardPage() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [
             players.length,
+            unassignedPositionCount,
             matches.length,
             nextMatch,
             trainingSessions.length,
@@ -1741,18 +1878,45 @@ export default function DashboardPage() {
 
     const completedSetupCount = setupChecklistSteps.filter((s) => s.done).length;
 
-    // Personalised Step 9 "First Meaningful Action" driven by selected priorities & role
+    // Personalised Step 9 "First Meaningful Action" — always prioritises "Add players to squad" -> "Add player positions" first
     const recommendedFirstAction = useMemo(() => {
         const priorities = settings.selectedPriorities || [];
         const roleLower = (settings.onboardingRole || "").toLowerCase();
+
+        const squadAction = {
+            id: "squad",
+            title: "Add players to squad",
+            description:
+                "Add or bulk-import your players so you can organise selection, track availability and prepare for matchday.",
+            ctaLabel: "Add players to squad",
+            href: "/squad?add=true",
+            icon: Users,
+        };
+
+        const positionsAction = {
+            id: "positions",
+            title: "Add player positions",
+            description:
+                unassignedPositionCount === players.length
+                    ? `Assign positions to your ${players.length} ${players.length === 1 ? "player" : "players"} so your tactics board and selection lists are ready.`
+                    : `${unassignedPositionCount} of your ${players.length} squad players still need positions assigned.`,
+            ctaLabel: "Add player positions",
+            href: "/squad",
+            icon: Shirt,
+        };
+
+        if (players.length === 0) {
+            return squadAction;
+        }
+        if (unassignedPositionCount > 0) {
+            return positionsAction;
+        }
 
         const lineupAction = {
             id: "lineup",
             title: "Build your first starting XI",
             description:
-                players.length > 0
-                    ? `Put your ${players.length} ${players.length === 1 ? "player" : "players"} onto the Matchday Planner and shape your formation.`
-                    : "Open the Matchday Planner to choose your preferred formation and start shaping your team sheet.",
+                `Put your ${players.length} ${players.length === 1 ? "player" : "players"} onto the Matchday Planner and shape your formation.`,
             ctaLabel: "Build starting XI",
             href: "/matchday-xi",
             icon: ShieldHalf,
@@ -1770,16 +1934,6 @@ export default function DashboardPage() {
             ctaLabel: "Schedule training",
             href: "/training?add=true",
             icon: CalendarDays,
-        };
-
-        const squadAction = {
-            id: "squad",
-            title: "Finish setting up your squad",
-            description:
-                "Add or bulk-import your players so you can organise selection, track availability and prepare for matchday.",
-            ctaLabel: "Add your players",
-            href: "/squad?add=true",
-            icon: Users,
         };
 
         const fixtureAction = {
@@ -1805,16 +1959,13 @@ export default function DashboardPage() {
             icon: Target,
         };
 
-        // 1. Honour explicit user-selected priorities in order
+        // 1. Honour explicit user-selected priorities in order (once squad & player positions are complete)
         for (const p of priorities) {
             if (p === "starting_xi" && !hasAnySavedLineup) {
-                return players.length === 0 ? squadAction : lineupAction;
+                return lineupAction;
             }
             if (p === "training" && trainingSessions.length === 0) {
                 return trainingAction;
-            }
-            if ((p === "availability" || p === "performance") && players.length === 0) {
-                return squadAction;
             }
             if (p === "opposition") {
                 if (matches.length === 0) return fixtureAction;
@@ -1828,11 +1979,9 @@ export default function DashboardPage() {
         // 2. Tie-break using selected club role if no priority matched
         if (roleLower.includes("coach") && trainingSessions.length === 0) return trainingAction;
         if (roleLower.includes("secretary") && matches.length === 0) return fixtureAction;
-        if (roleLower.includes("admin") && players.length === 0) return squadAction;
-        if (roleLower.includes("manager") && players.length > 0 && !hasAnySavedLineup) return lineupAction;
+        if (roleLower.includes("manager") && !hasAnySavedLineup) return lineupAction;
 
         // 3. Natural progressive onboarding fallback
-        if (players.length === 0) return squadAction;
         if (matches.length === 0) return fixtureAction;
         if (trainingSessions.length === 0) return trainingAction;
         if (!hasAnySavedLineup) return lineupAction;
@@ -1845,6 +1994,7 @@ export default function DashboardPage() {
         settings.normalTrainingTime,
         settings.defaultCompetition,
         players.length,
+        unassignedPositionCount,
         matches.length,
         trainingSessions.length,
         hasAnySavedLineup,

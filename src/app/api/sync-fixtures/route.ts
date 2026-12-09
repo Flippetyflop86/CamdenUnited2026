@@ -3,6 +3,52 @@ import * as cheerio from 'cheerio';
 import { checkRateLimit, getClientIdentifier } from '@/lib/rate-limit';
 import { validateExternalLeagueUrl } from '@/lib/safe-url';
 import { getDefaultKickoffTime, resolveFixtureSurface } from '@/lib/whatsapp-utils';
+import {
+    extractUniversalClubFixtures,
+    isUniversalClubMatch,
+    normalizeUniversalClubKey,
+    UniversalClubFixture,
+} from '@/lib/universal-league-parser';
+
+const BROWSER_HEADERS = {
+    'User-Agent':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'Accept-Language': 'en-GB,en;q=0.9',
+};
+
+function mergeFixtureLists(...lists: Array<any[] | undefined | null>): UniversalClubFixture[] {
+    const map = new Map<string, UniversalClubFixture>();
+    for (const list of lists) {
+        if (!Array.isArray(list)) continue;
+        for (const item of list) {
+            if (!item?.date || !item?.opponent) continue;
+            const key = `${item.date}__${normalizeUniversalClubKey(item.opponent) || String(item.opponent).toLowerCase().trim()}`;
+            const existing = map.get(key);
+            if (!existing || (!existing.scoreline && item.scoreline)) {
+                map.set(key, item);
+            }
+        }
+    }
+    return Array.from(map.values()).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+}
+
+async function fetchCombinedCountiesClubFixtures(clubName: string): Promise<UniversalClubFixture[]> {
+    try {
+        const res = await fetch('http://www.ccleague.co.uk/26_7fix.htm', {
+            headers: BROWSER_HEADERS,
+            cache: 'no-store',
+        });
+        if (!res.ok) return [];
+        const html = await res.text();
+        return extractUniversalClubFixtures(html, clubName, {
+            resolveKickoff: dateIso => getDefaultKickoffTime(dateIso),
+            resolveSurface: (opponent, isHome) => resolveFixtureSurface({ opponent, isHome }),
+        });
+    } catch {
+        return [];
+    }
+}
 
 function parseDateToken(raw: string): string | null {
     // 1. Long date e.g. "Saturday, 31 October 2026"
@@ -33,7 +79,7 @@ function parseDateToken(raw: string): string | null {
 export async function POST(request: Request) {
     try {
         const body = await request.json();
-        let { url, clubName, clubId, teamPageUrl } = body;
+        let { url, clubName, clubId, teamPageUrl, divisionHint } = body;
 
         const clientId = getClientIdentifier(request, clubId || clubName);
         const rateLimit = checkRateLimit('sync-fixtures', clientId, 40);
@@ -55,6 +101,16 @@ export async function POST(request: Request) {
             return NextResponse.json({ success: false, error: urlCheck.error }, { status: 400 });
         }
         let fetchUrl = urlCheck.url;
+
+        // Direct Combined Counties official site support
+        if (/ccleague\.co\.uk/i.test(fetchUrl)) {
+            const cclMatches = await fetchCombinedCountiesClubFixtures(clubName);
+            return NextResponse.json({
+                success: true,
+                matches: cclMatches,
+                fixtures: cclMatches,
+            });
+        }
 
         const isFaFullTime = /fulltime\.thefa\.com/i.test(fetchUrl);
 
@@ -180,24 +236,31 @@ export async function POST(request: Request) {
                 }
             };
 
-            // Fetch our club's full-season displayTeam.html page (all League & Cup games on 1 page) + full-season division fixtures & results
-            const initialTargets: string[] = [];
-            if (resolvedTeamUrl) initialTargets.push(resolvedTeamUrl);
-            if (!/\/displayTeam\.html/i.test(baseDivisionUrl)) {
-                initialTargets.push(
-                    buildFullSeasonFaUrl('fixtures.html', 1),
-                    buildFullSeasonFaUrl('results.html', 1)
-                );
+            // Fetch our club's full-season displayTeam.html page FIRST by itself (1 single Jina request covers all League & Cup past results + upcoming fixtures, avoiding Jina/Cloudflare burst 403s!)
+            const jinaPages: string[] = [];
+            let teamPageSucceeded = false;
+
+            if (resolvedTeamUrl) {
+                const tpMd = await fetchJinaPage(resolvedTeamUrl);
+                if (!isBlockedJina(tpMd)) {
+                    jinaPages.push(tpMd);
+                    if ((tpMd.match(/displayFixture|displayTeam|\b\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}\b/gi) || []).length >= 4) {
+                        teamPageSucceeded = true;
+                    }
+                }
             }
 
-            const uniqueTargets = Array.from(new Set(initialTargets));
-            const jinaPages = await Promise.all(uniqueTargets.map(u => fetchJinaPage(u)));
+            if (!teamPageSucceeded && !/\/displayTeam\.html/i.test(baseDivisionUrl)) {
+                const divisionTargets = [
+                    buildFullSeasonFaUrl('fixtures.html', 1),
+                    buildFullSeasonFaUrl('results.html', 1),
+                ];
+                const divPages = await Promise.all(divisionTargets.map(u => fetchJinaPage(u)));
+                jinaPages.push(...divPages);
 
-            // If division fixtures/results page 1 had >= 85 lines with displayFixture and we didn't have displayTeam.html, also grab page 2
-            if (!resolvedTeamUrl && !/\/displayTeam\.html/i.test(baseDivisionUrl)) {
                 const extraTargets: string[] = [];
-                jinaPages.forEach((md, idx) => {
-                    const u = uniqueTargets[idx];
+                divPages.forEach((md, idx) => {
+                    const u = divisionTargets[idx];
                     if (!isBlockedJina(md) && (md.match(/displayFixture/gi) || []).length >= 70) {
                         if (/\/fixtures\.html/i.test(u)) extraTargets.push(buildFullSeasonFaUrl('fixtures.html', 2));
                         if (/\/results\.html/i.test(u)) extraTargets.push(buildFullSeasonFaUrl('results.html', 2));
@@ -209,14 +272,22 @@ export async function POST(request: Request) {
                 }
             }
 
-            const validPages = jinaPages.filter(md => !isBlockedJina(md));
-            if (validPages.length === 0 && jinaPages.some(md => /Just a moment|Performing security verification/i.test(md))) {
-                return NextResponse.json({
-                    success: false,
-                    errorType: 'BLOCKED',
-                    error: 'FA Full-Time presented a temporary browser security check on automated fixture requests. You can paste your copied fixtures list directly into Match Schedule Import.',
-                }, { status: 403 });
+            // Optional ScraperAPI fallback if Jina pages were temporarily blocked
+            if (jinaPages.every(md => isBlockedJina(md)) && process.env.SCRAPER_API_KEY) {
+                const fallbackTarget = resolvedTeamUrl || buildFullSeasonFaUrl('fixtures.html', 1);
+                try {
+                    const scraperUrl = `https://api.scraperapi.com/?api_key=${encodeURIComponent(process.env.SCRAPER_API_KEY)}&url=${encodeURIComponent(fallbackTarget)}&country_code=gb`;
+                    const proxyRes = await fetch(scraperUrl, { cache: 'no-store' });
+                    if (proxyRes.ok) {
+                        const proxyHtml = await proxyRes.text();
+                        if (!/<title>\s*(Just a moment|Attention Required)/i.test(proxyHtml)) {
+                            jinaPages.push(proxyHtml);
+                        }
+                    }
+                } catch {}
             }
+
+            const validPages = jinaPages.filter(md => !isBlockedJina(md));
 
             const faMatchMap = new Map<string, any>();
 
@@ -461,7 +532,37 @@ export async function POST(request: Request) {
                 }
             }
 
-            const uniqueFa = Array.from(faMatchMap.values()).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+            const universalFromFa = validPages.flatMap(md =>
+                extractUniversalClubFixtures(md, clubName, {
+                    resolveKickoff: dateIso => getDefaultKickoffTime(dateIso),
+                    resolveSurface: (opponent, isHome) => resolveFixtureSurface({ opponent, isHome }),
+                })
+            );
+
+            let uniqueFa = mergeFixtureLists(Array.from(faMatchMap.values()), universalFromFa);
+
+            // Official Combined Counties League live fixture feed fallback/enrichment (covers all 60 CCL clubs across Premier North, Premier South & Div 1 even when FA Full-Time puts up a temporary security screen)
+            const mayBeCombinedCounties =
+                /league=3956158|combined\s+counties/i.test(`${fetchUrl} ${divisionHint || ''}`) ||
+                uniqueFa.length === 0;
+            if (mayBeCombinedCounties) {
+                const hasUpcoming = uniqueFa.some(m => m.result === 'Pending');
+                if (uniqueFa.length === 0 || !hasUpcoming) {
+                    const cclMatches = await fetchCombinedCountiesClubFixtures(clubName);
+                    if (cclMatches.length > 0) {
+                        uniqueFa = mergeFixtureLists(uniqueFa, cclMatches);
+                    }
+                }
+            }
+
+            if (uniqueFa.length === 0 && validPages.length === 0) {
+                return NextResponse.json({
+                    success: false,
+                    errorType: 'BLOCKED',
+                    error: 'FA Full-Time presented a temporary browser security check on automated fixture requests. You can paste your copied fixtures list directly into Match Schedule Import.',
+                }, { status: 403 });
+            }
+
             return NextResponse.json({
                 success: true,
                 matches: uniqueFa,
@@ -470,32 +571,37 @@ export async function POST(request: Request) {
         }
 
         // For Mitoo URLs, upgrade TeamHist.cfm -> TeamHistAll.cfm (which includes both League and Cup fixtures) and MDX2025 -> MDX2026
-        if (/mitoofootball\.com/i.test(fetchUrl)) {
-            fetchUrl = fetchUrl.replace(/LeagueCode=MDX2025/i, 'LeagueCode=MDX2026');
+        const isMitoo = /mitoofootball\.com|football\.mitoo\.co\.uk/i.test(fetchUrl);
+        if (isMitoo) {
+            fetchUrl = fetchUrl
+                .replace(/football\.mitoo\.co\.uk/i, 'mitoofootball.com')
+                .replace(/LeagueCode=MDX2025/i, 'LeagueCode=MDX2026');
             if (/TeamHist\.cfm/i.test(fetchUrl)) {
                 fetchUrl = fetchUrl.replace(/TeamHist\.cfm/i, 'TeamHistAll.cfm');
             } else if (/LeagueTab\.cfm/i.test(fetchUrl)) {
-                // First fetch LeagueTab to find our club's CI parameter if not in URL
-                const tabRes = await fetch(fetchUrl, {
-                    headers: { 'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' },
-                    cache: 'no-store'
-                });
-                if (tabRes.ok) {
-                    const tabHtml = await tabRes.text();
-                    const $tab = cheerio.load(tabHtml);
-                    let teamHref = '';
-                    $tab('a').each((_, a) => {
-                        const txt = $tab(a).text().trim();
-                        const href = $tab(a).attr('href') || '';
-                        if (txt.toLowerCase() === clubName.toLowerCase().trim() && /TeamHist/i.test(href)) {
-                            teamHref = href;
-                        }
+                // Fetch LeagueTab to find our club's TeamHist link using fuzzy club matching (handles "Camden United FC" vs "Camden United")
+                try {
+                    const tabRes = await fetch(fetchUrl, {
+                        headers: BROWSER_HEADERS,
+                        cache: 'no-store',
                     });
-                    if (teamHref) {
-                        const base = new URL(fetchUrl);
-                        fetchUrl = `${base.origin}/${teamHref.replace(/^\//, '').replace(/TeamHist\.cfm/i, 'TeamHistAll.cfm')}`;
+                    if (tabRes.ok) {
+                        const tabHtml = await tabRes.text();
+                        const $tab = cheerio.load(tabHtml);
+                        let teamHref = '';
+                        $tab('a').each((_, a) => {
+                            const txt = $tab(a).text().trim();
+                            const href = $tab(a).attr('href') || '';
+                            if (/TeamHist/i.test(href) && isUniversalClubMatch(txt, clubName)) {
+                                teamHref = href;
+                            }
+                        });
+                        if (teamHref) {
+                            const base = new URL(fetchUrl);
+                            fetchUrl = `${base.origin}/${teamHref.replace(/^\//, '').replace(/TeamHist\.cfm/i, 'TeamHistAll.cfm')}`;
+                        }
                     }
-                }
+                } catch {}
             }
         }
 
@@ -633,12 +739,83 @@ export async function POST(request: Request) {
             });
         });
 
-        const uniqueMatches = Array.from(new Set(matches.map(m => JSON.stringify(m)))).map(s => JSON.parse(s));
+        // Also run Universal Multi-Line & Single-Line Fixture Extractor on this page
+        const universalOnPage = extractUniversalClubFixtures(html, clubName, {
+            resolveKickoff: dateIso => getDefaultKickoffTime(dateIso),
+            resolveSurface: (opponent, isHome) => resolveFixtureSurface({ opponent, isHome }),
+        });
+
+        let combinedMatches = mergeFixtureLists(matches, universalOnPage);
+
+        // If the user pasted a League Standings / Table URL that doesn't list fixtures directly on the same page,
+        // automatically follow same-site "Fixtures", "Results", or "Fixtures & Results" navigation links!
+        if (combinedMatches.length < 3) {
+            try {
+                const baseOrigin = new URL(fetchUrl).origin;
+                const candidateLinks: { url: string; priority: number }[] = [];
+                const seenUrls = new Set<string>([fetchUrl]);
+
+                $('a[href]').each((_, el) => {
+                    const href = ($(el).attr('href') || '').trim();
+                    const label = $(el).text().replace(/\s+/g, ' ').trim();
+                    if (!href || href.startsWith('#') || href.startsWith('javascript:') || href.startsWith('mailto:')) {
+                        return;
+                    }
+                    const combinedText = `${label} ${href}`;
+                    if (!/\b(fixtures?|results?|schedule|calendar|match[\-\s_]*list)\b/i.test(combinedText)) {
+                        return;
+                    }
+                    try {
+                        const resolved = new URL(href, fetchUrl).toString();
+                        if (seenUrls.has(resolved)) return;
+                        if (new URL(resolved).origin !== baseOrigin) return;
+                        const safe = validateExternalLeagueUrl(resolved);
+                        if (!safe.ok) return;
+                        seenUrls.add(safe.url);
+                        const priority = /\bfixtures[\-\s_&/]*results\b/i.test(combinedText)
+                            ? 25
+                            : /\bfixtures?\b/i.test(label)
+                              ? 20
+                              : /\bresults?\b/i.test(label)
+                                ? 15
+                                : 10;
+                        candidateLinks.push({ url: safe.url, priority });
+                    } catch {}
+                });
+
+                candidateLinks.sort((a, b) => b.priority - a.priority);
+                const subTargets = candidateLinks.slice(0, 3);
+                if (subTargets.length > 0) {
+                    const subPages = await Promise.all(
+                        subTargets.map(async item => {
+                            try {
+                                const r = await fetch(item.url, { headers: BROWSER_HEADERS, cache: 'no-store' });
+                                if (!r.ok) return '';
+                                const t = await r.text();
+                                if (/<title>\s*(Just a moment|Attention Required)/i.test(t)) return '';
+                                return t;
+                            } catch {
+                                return '';
+                            }
+                        })
+                    );
+                    const discoveredMatches = subPages
+                        .filter(Boolean)
+                        .flatMap(subHtml =>
+                            extractUniversalClubFixtures(subHtml, clubName, {
+                                resolveKickoff: dateIso => getDefaultKickoffTime(dateIso),
+                                resolveSurface: (opponent, isHome) => resolveFixtureSurface({ opponent, isHome }),
+                            })
+                        );
+                    combinedMatches = mergeFixtureLists(combinedMatches, discoveredMatches);
+                }
+            } catch {}
+        }
 
         return NextResponse.json({
             success: true,
-            matches: uniqueMatches,
-            fixtures: uniqueMatches
+            matches: combinedMatches,
+            fixtures: combinedMatches
         });
 
     } catch (error: any) {

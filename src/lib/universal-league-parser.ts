@@ -986,3 +986,470 @@ export function enrichStandingsFromResultsText(
 
     return extracted.length;
 }
+
+export type UniversalClubFixture = {
+    date: string;
+    time: string;
+    opponent: string;
+    is_home: boolean;
+    result: 'Win' | 'Draw' | 'Loss' | 'Pending';
+    scoreline: string | null;
+    competition: string;
+    notes: string;
+};
+
+export function inferSeasonStartYear(rawInput?: string): number {
+    if (rawInput) {
+        const seasonMatch = rawInput.match(/\b(20\d{2})\s*[\/\-]\s*(?:20)?(\d{2})\b/);
+        if (seasonMatch) {
+            const startYr = parseInt(seasonMatch[1], 10);
+            const endSuffix = parseInt(seasonMatch[2], 10);
+            if (endSuffix === (startYr + 1) % 100) {
+                return startYr;
+            }
+        }
+    }
+    const now = new Date();
+    const m = now.getMonth() + 1;
+    return m >= 7 ? now.getFullYear() : now.getFullYear() - 1;
+}
+
+export function parseSeasonAwareDateKey(raw: string, seasonStartYear: number): string | null {
+    const withYear = parseUniversalDateKey(raw);
+    if (withYear) return withYear;
+
+    const yearlessMatch = raw.match(
+        /\b(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i
+    );
+    if (yearlessMatch) {
+        const dayNum = parseInt(yearlessMatch[1], 10);
+        if (dayNum < 1 || dayNum > 31) return null;
+        const day = String(dayNum).padStart(2, '0');
+        const monthAbbr = yearlessMatch[2].toLowerCase().slice(0, 3);
+        const monthMap: Record<string, number> = {
+            jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
+            jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,
+        };
+        const monthNum = monthMap[monthAbbr];
+        if (!monthNum) return null;
+        const year = monthNum >= 7 ? seasonStartYear : seasonStartYear + 1;
+        return `${year}-${String(monthNum).padStart(2, '0')}-${day}`;
+    }
+    return null;
+}
+
+function defaultKickoffForDateIso(dateIso: string): string {
+    try {
+        const dt = new Date(`${dateIso}T12:00:00Z`);
+        const dow = dt.getUTCDay();
+        // Saturday (6) or Sunday (0) -> 15:00; Monday-Friday -> 19:45
+        return dow === 0 || dow === 6 ? '15:00' : '19:45';
+    } catch {
+        return '15:00';
+    }
+}
+
+function classifyCompetitionLabel(compContext: string): string {
+    if (
+        /\b(cup|trophy|vase|shield|plate|bowl|memorial|challenge|fa\s+cup|quarter[\s\-]*finals?|semi[\s\-]*finals?|round\s+\d+|first\s+round|second\s+round|third\s+round|fourth\s+round|preliminary)\b/i.test(
+            compContext
+        )
+    ) {
+        return 'Cup';
+    }
+    if (/\b(friendly|pre[\-\s]?season|trial)\b/i.test(compContext)) {
+        return 'Friendly';
+    }
+    return 'League';
+}
+
+function cleanFixtureTeamToken(raw: string): string {
+    return decodeAndCleanText(raw)
+        .replace(/^(?:L|Cup|CCFL|League|FT|AET)\s+/i, '')
+        .replace(/\(\s*\d{1,2}:\d{2}\s*\)/g, '')
+        .replace(/\b\d{1,2}:\d{2}\b/g, '')
+        .replace(/\*+$/g, '')
+        .replace(/\bUtd\.?\b/g, 'United')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+/**
+ * Universal Single-Line & Multi-Line Club Fixture + Result Extractor:
+ * Extracts both completed season results AND upcoming scheduled fixtures for `clubName`
+ * from FA Full-Time markdown, Combined Counties <PRE> feeds, Mitoo HTML, or generic league tables/div blocks.
+ */
+export function extractUniversalClubFixtures(
+    rawInput: string,
+    clubName: string,
+    options?: {
+        resolveKickoff?: (dateIso: string) => string;
+        resolveSurface?: (opponent: string, isHome: boolean) => string;
+    }
+): UniversalClubFixture[] {
+    if (!rawInput || !clubName || !clubName.trim()) return [];
+
+    const seasonStartYear = inferSeasonStartYear(rawInput);
+    const fixtureMap = new Map<string, UniversalClubFixture>();
+
+    const recordMatch = (
+        dateIso: string | null,
+        explicitTime: string | null,
+        homeRaw: string,
+        awayRaw: string,
+        scoreTuple: { h: number; a: number } | null,
+        compContext: string
+    ) => {
+        if (!dateIso) return;
+        const homeTeam = cleanFixtureTeamToken(homeRaw);
+        const awayTeam = cleanFixtureTeamToken(awayRaw);
+        if (!homeTeam || !awayTeam || homeTeam.length < 2 || awayTeam.length < 2) return;
+        if (
+            /^(?:home|away|team|club|date|time|venue|competition|status|postponed|abandoned|void|tbc|tba|fixtures?|results?)$/i.test(
+                homeTeam
+            ) ||
+            /^(?:home|away|team|club|date|time|venue|competition|status|postponed|abandoned|void|tbc|tba|fixtures?|results?)$/i.test(
+                awayTeam
+            )
+        ) {
+            return;
+        }
+        if (parseSeasonAwareDateKey(homeTeam, seasonStartYear) || parseSeasonAwareDateKey(awayTeam, seasonStartYear)) {
+            return;
+        }
+
+        const weAreHome = isUniversalClubMatch(homeTeam, clubName);
+        const weAreAway = isUniversalClubMatch(awayTeam, clubName);
+        if (!weAreHome && !weAreAway) return;
+        if (weAreHome && weAreAway) return;
+
+        const opponent = weAreHome ? awayTeam : homeTeam;
+        if (!opponent || opponent.length < 2 || isUniversalClubMatch(opponent, clubName)) return;
+
+        let scoreline: string | null = null;
+        let result: 'Win' | 'Draw' | 'Loss' | 'Pending' = 'Pending';
+        if (
+            scoreTuple &&
+            !isNaN(scoreTuple.h) &&
+            !isNaN(scoreTuple.a) &&
+            scoreTuple.h >= 0 &&
+            scoreTuple.a >= 0 &&
+            scoreTuple.h <= 40 &&
+            scoreTuple.a <= 40
+        ) {
+            scoreline = `${scoreTuple.h} - ${scoreTuple.a}`;
+            result = weAreHome
+                ? scoreTuple.h > scoreTuple.a
+                    ? 'Win'
+                    : scoreTuple.h < scoreTuple.a
+                      ? 'Loss'
+                      : 'Draw'
+                : scoreTuple.a > scoreTuple.h
+                  ? 'Win'
+                  : scoreTuple.a < scoreTuple.h
+                    ? 'Loss'
+                    : 'Draw';
+        }
+
+        const koTime =
+            explicitTime ||
+            (options?.resolveKickoff ? options.resolveKickoff(dateIso) : defaultKickoffForDateIso(dateIso));
+        const surface = options?.resolveSurface ? options.resolveSurface(opponent, weAreHome) : '4G';
+        const competition = classifyCompetitionLabel(compContext);
+
+        const entry: UniversalClubFixture = {
+            date: dateIso,
+            time: koTime,
+            opponent,
+            is_home: weAreHome,
+            result,
+            scoreline,
+            competition,
+            notes: `[Location: ${weAreHome ? 'Home' : 'Away'}][Surface: ${surface}]`,
+        };
+
+        const dedupeKey = `${dateIso}__${normalizeUniversalClubKey(opponent) || opponent.toLowerCase()}`;
+        const existing = fixtureMap.get(dedupeKey);
+        if (!existing || (!existing.scoreline && entry.scoreline)) {
+            fixtureMap.set(dedupeKey, entry);
+        }
+    };
+
+    // Convert raw HTML tags (like <B>, <U>, <TR>, <DIV>, <BR>) to clean lines while preserving multi-space <PRE> columns
+    const preCleaned = rawInput
+        .replace(/<!--[\s\S]*?-->/g, '\n')
+        .replace(/<(?:script|style|noscript|svg)\b[\s\S]*?<\/(?:script|style|noscript|svg)>/gi, '\n')
+        .replace(/<\/?(?:tr|div|p|li|h[1-6]|pre|br|hr)\b[^>]*>/gi, '\n');
+
+    const lines = preCleaned.split(/\r?\n/);
+    let currentDateIso: string | null = null;
+    let currentCompHeader = 'League';
+
+    for (const rawLine of lines) {
+        const noHtmlLine = rawLine.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&');
+        // Strip fixed-width trailing attendance column (2+ spaces followed by 1-5 digits at end of line) BEFORE collapsing spaces
+        const noTrailingAttendance = noHtmlLine.replace(/\s{2,}\d{1,5}\s*$/, '');
+        const trimmed = noTrailingAttendance.trim();
+        if (!trimmed) continue;
+
+        const plainLine = decodeAndCleanText(
+            trimmed
+                .replace(/!\[[^\]]*\]\([^)]+\)/g, ' ')
+                .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        );
+        if (!plainLine) continue;
+
+        // Postponed / abandoned / void match rows — skip so P-P never pollutes fixtures
+        if (/\b(postponed|abandoned|void|walkover)\b|\bP\s*[\-–]\s*P\b|\bA\s*[\-–]\s*A\b/i.test(plainLine)) {
+            const dOnly = parseSeasonAwareDateKey(plainLine, seasonStartYear);
+            if (dOnly && plainLine.length < 44) currentDateIso = dOnly;
+            continue;
+        }
+
+        const lineDate = parseSeasonAwareDateKey(plainLine, seasonStartYear);
+        const plainNoDateOrTime = plainLine
+            .replace(/\b\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}\b/g, ' ')
+            .replace(
+                /\b(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+)?\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?:\s+\d{2,4})?\b/gi,
+                ' '
+            )
+            .replace(/\(?\b\d{1,2}:\d{2}\b\)?/g, ' ')
+            .trim();
+
+        // Standalone date header (e.g. "Tuesday 1st December" or "Saturday, 12 December 2026")
+        if (lineDate && (!plainNoDateOrTime || (!/\b(vs?)\b|\d+\s*[\-–]\s*\d+/i.test(plainNoDateOrTime) && plainLine.length < 48))) {
+            currentDateIso = lineDate;
+            continue;
+        }
+
+        // Competition / Division sub-header (e.g. "Premier Division North", "F.A. Vase - Third Round")
+        if (
+            !lineDate &&
+            plainLine.length < 68 &&
+            !/\d+\s*[\-–]\s*\d+/.test(plainLine) &&
+            !/\s+(?:v|vs\.?)\s+/i.test(plainLine) &&
+            /\b(division|premier|league|cup|vase|trophy|shield|plate|challenge|memorial|combination|round|final)\b/i.test(
+                plainLine
+            ) &&
+            !isUniversalClubMatch(plainLine, clubName)
+        ) {
+            currentCompHeader = plainLine;
+            continue;
+        }
+
+        const effectiveDate = lineDate || currentDateIso;
+        if (!effectiveDate) continue;
+
+        const timeMatch = plainLine.match(/\(?\b([01]?\d|2[0-3]):([0-5]\d)\b\)?/);
+        const explicitTime = timeMatch ? `${timeMatch[1].padStart(2, '0')}:${timeMatch[2]}` : null;
+        const compCtx = `${currentCompHeader} ${plainLine}`;
+
+        // 1. Markdown Link-based FA Full-Time rows
+        const linkScoreRe =
+            /\[([^\]]+)\]\([^)]*(?:displayFixture|displayTeam)[^)]*\)[^\n\[]*?\[(\d{1,2})\s*[\-–]\s*(\d{1,2})(?:\s*\([^)]*\))?\]\([^)]*displayFixture[^)]*\)[^\n\[]*?\[([^\]]+)\]\([^)]*(?:displayFixture|displayTeam)[^)]*\)/i;
+        const lScore = trimmed.match(linkScoreRe);
+        if (lScore) {
+            recordMatch(
+                effectiveDate,
+                explicitTime,
+                lScore[1],
+                lScore[4],
+                { h: parseInt(lScore[2], 10), a: parseInt(lScore[3], 10) },
+                compCtx
+            );
+            continue;
+        }
+
+        const linkVsRe =
+            /\[([^\]]+)\]\([^)]*(?:displayFixture|displayTeam)[^)]*\)[^\n\[]*?(?:\[(?:vs?|tbc|\d{1,2}:\d{2}|[\-\s]+)\]\([^)]*displayFixture[^)]*\)|\b(?:vs?|V|VS|\d{1,2}:\d{2})\b)[^\n\[]*?\[([^\]]+)\]\([^)]*(?:displayFixture|displayTeam)[^)]*\)/i;
+        const lVs = trimmed.match(linkVsRe);
+        if (lVs) {
+            recordMatch(effectiveDate, explicitTime, lVs[1], lVs[2], null, compCtx);
+            continue;
+        }
+
+        // 2. Pipe-delimited Markdown / table rows
+        if (trimmed.includes('|')) {
+            const cells = trimmed
+                .replace(/^\|/, '')
+                .replace(/\|$/, '')
+                .split('|')
+                .map(c =>
+                    decodeAndCleanText(
+                        c.replace(/!\[[^\]]*\]\([^)]+\)/g, ' ').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+                    )
+                )
+                .filter(Boolean);
+
+            let handledPipe = false;
+            for (let i = 0; i < cells.length; i++) {
+                const cScore = cells[i].match(/^(\d{1,2})\s*[\-–]\s*(\d{1,2})(?:\s*(?:AET|HT|FT|pens?.*))?$/i);
+                if (cScore && i >= 1 && i + 1 < cells.length) {
+                    recordMatch(
+                        effectiveDate,
+                        explicitTime,
+                        cells[i - 1],
+                        cells[i + 1],
+                        { h: parseInt(cScore[1], 10), a: parseInt(cScore[2], 10) },
+                        `${currentCompHeader} ${cells.join(' ')}`
+                    );
+                    handledPipe = true;
+                    break;
+                }
+                const cVs = cells[i].match(/^(?:v|vs\.?|tbc|\-|–|\d{1,2}:\d{2})$/i);
+                if (cVs && i >= 1 && i + 1 < cells.length && !parseSeasonAwareDateKey(cells[i - 1], seasonStartYear)) {
+                    recordMatch(
+                        effectiveDate,
+                        explicitTime,
+                        cells[i - 1],
+                        cells[i + 1],
+                        null,
+                        `${currentCompHeader} ${cells.join(' ')}`
+                    );
+                    handledPipe = true;
+                    break;
+                }
+            }
+            if (!handledPipe) {
+                const ourIdx = cells.findIndex(c => isUniversalClubMatch(c, clubName));
+                if (ourIdx !== -1) {
+                    const prevC = ourIdx > 0 ? cells[ourIdx - 1] : '';
+                    const nextC = ourIdx + 1 < cells.length ? cells[ourIdx + 1] : '';
+                    const isMeta = (val: string) =>
+                        !val ||
+                        Boolean(parseSeasonAwareDateKey(val, seasonStartYear)) ||
+                        /^\d{1,2}:\d{2}$/.test(val) ||
+                        /^(?:l|cup|league|ccfl|f|tbc|w|d)$/i.test(val) ||
+                        /\b(division|premier|cup|trophy|vase|shield)\b/i.test(val);
+                    if (!isMeta(nextC)) {
+                        recordMatch(effectiveDate, explicitTime, cells[ourIdx], nextC, null, `${currentCompHeader} ${cells.join(' ')}`);
+                        handledPipe = true;
+                    } else if (!isMeta(prevC)) {
+                        recordMatch(effectiveDate, explicitTime, prevC, cells[ourIdx], null, `${currentCompHeader} ${cells.join(' ')}`);
+                        handledPipe = true;
+                    }
+                }
+            }
+            if (handledPipe) continue;
+        }
+
+        // 3. Single-line plain text scored or upcoming ("Rayners Lane 2-1 Amersham Town" or "Rayners Lane v Burnham (15:00)")
+        const candidateMatchStr = plainNoDateOrTime
+            .replace(/^(?:L|Cup|CCFL|League)\s+/i, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+
+        const inlineScore = candidateMatchStr.match(
+            /^([A-Za-z0-9&'().\-\s]{2,48}?)\s+(\d{1,2})\s*[\-–]\s*(\d{1,2})\s+([A-Za-z0-9&'().\-\s]{2,48})$/
+        );
+        if (inlineScore) {
+            recordMatch(
+                effectiveDate,
+                explicitTime,
+                inlineScore[1],
+                inlineScore[4],
+                { h: parseInt(inlineScore[2], 10), a: parseInt(inlineScore[3], 10) },
+                compCtx
+            );
+            continue;
+        }
+
+        const inlineVs = candidateMatchStr.match(
+            /^([A-Za-z0-9&'().\-\s]{2,48}?)\s+(?:v|vs\.?)\s+([A-Za-z0-9&'().\-\s]{2,48})$/i
+        );
+        if (inlineVs) {
+            recordMatch(effectiveDate, explicitTime, inlineVs[1], inlineVs[2], null, compCtx);
+            continue;
+        }
+    }
+
+    // 4. Multi-Line Sequential Block Scanner (handles div/mobile stacked layouts: Home \n 2-1/vs/15:00 \n Away, or Home \n 2 \n 1 \n Away)
+    const seqTokens: { text: string; dateIso: string | null; comp: string; time: string | null }[] = [];
+    let rollingDate: string | null = null;
+    let rollingComp = 'League';
+
+    for (const rawLine of lines) {
+        const plain = decodeAndCleanText(
+            rawLine
+                .replace(/<[^>]+>/g, ' ')
+                .replace(/!\[[^\]]*\]\([^)]+\)/g, ' ')
+                .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        );
+        if (!plain) continue;
+        if (/^(?:ft|full[\-\s]?time|ht|aet|result|match\s*centre|details|report)$/i.test(plain)) continue;
+        if (/\b(postponed|abandoned|void)\b|\bP\s*[\-–]\s*P\b/i.test(plain)) continue;
+
+        const d = parseSeasonAwareDateKey(plain, seasonStartYear);
+        if (d && plain.length < 48 && !/\d+\s*[\-–]\s*\d+/.test(plain.replace(/\b\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}\b/g, ''))) {
+            rollingDate = d;
+            continue;
+        }
+        if (
+            !d &&
+            plain.length < 68 &&
+            !/\d+\s*[\-–]\s*\d+/.test(plain) &&
+            !/\s+(?:v|vs\.?)\s+/i.test(plain) &&
+            /\b(division|premier|league|cup|vase|trophy|shield|plate|challenge|memorial|round|final)\b/i.test(plain) &&
+            !isUniversalClubMatch(plain, clubName)
+        ) {
+            rollingComp = plain;
+            continue;
+        }
+        const tm = plain.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+        seqTokens.push({
+            text: plain,
+            dateIso: d || rollingDate,
+            comp: rollingComp,
+            time: tm ? `${tm[1].padStart(2, '0')}:${tm[2]}` : null,
+        });
+    }
+
+    for (let i = 0; i < seqTokens.length; i++) {
+        const tok = seqTokens[i].text;
+        const dIso = seqTokens[i].dateIso;
+        if (!dIso) continue;
+
+        // 4A. Standalone middle separator: "2 - 1", "v", "vs", or kick-off time "15:00"
+        const midScore = tok.match(/^(\d{1,2})\s*[\-–:]\s*(\d{1,2})(?:\s*(?:\([^)]*\)|AET|HT|FT))?$/i);
+        if (midScore && !tok.includes(':') && i >= 1 && i + 1 < seqTokens.length) {
+            recordMatch(
+                dIso,
+                seqTokens[i - 1].time || seqTokens[i + 1].time,
+                seqTokens[i - 1].text,
+                seqTokens[i + 1].text,
+                { h: parseInt(midScore[1], 10), a: parseInt(midScore[2], 10) },
+                seqTokens[i].comp
+            );
+            continue;
+        }
+
+        const midVsOrTime = tok.match(/^(?:v|vs\.?|\(?\d{1,2}:\d{2}\)?)$/i);
+        if (midVsOrTime && i >= 1 && i + 1 < seqTokens.length) {
+            const ko = tok.includes(':') ? seqTokens[i].time : seqTokens[i - 1].time || seqTokens[i + 1].time;
+            recordMatch(dIso, ko, seqTokens[i - 1].text, seqTokens[i + 1].text, null, seqTokens[i].comp);
+            continue;
+        }
+
+        // 4B. Stacked single-number scores: Home \n 2 \n 1 \n Away
+        if (/^\d{1,2}$/.test(tok) && i + 1 < seqTokens.length && /^\d{1,2}$/.test(seqTokens[i + 1].text)) {
+            const prevIsNum = i >= 1 && /^[+\-]?\d+$/.test(seqTokens[i - 1].text);
+            const next2IsNum = i + 2 < seqTokens.length && /^[+\-]?\d+$/.test(seqTokens[i + 2].text);
+            if (prevIsNum || next2IsNum) continue;
+
+            const hs = parseInt(tok, 10);
+            const as = parseInt(seqTokens[i + 1].text, 10);
+            if (i >= 1 && i + 2 < seqTokens.length) {
+                recordMatch(
+                    dIso,
+                    seqTokens[i - 1].time,
+                    seqTokens[i - 1].text,
+                    seqTokens[i + 2].text,
+                    { h: hs, a: as },
+                    seqTokens[i].comp
+                );
+            }
+        }
+    }
+
+    return Array.from(fixtureMap.values()).sort((a, b) => a.date.localeCompare(b.date));
+}

@@ -608,7 +608,8 @@ export default function LeagueTablePage() {
     const syncFixturesFromLeagueUrl = async (
         resolvedLeagueUrl: string,
         teamPageUrl?: string | null,
-        detectedLeagueName?: string
+        detectedLeagueName?: string,
+        inlineMatches?: any[]
     ) => {
         if (!resolvedLeagueUrl || !clubId) return;
         try {
@@ -618,12 +619,17 @@ export default function LeagueTablePage() {
                 body: JSON.stringify({
                     url: resolvedLeagueUrl,
                     teamPageUrl: teamPageUrl || undefined,
+                    divisionHint: detectedLeagueName || settings.defaultCompetition || undefined,
                     clubName: settings.name || 'ClubFlow',
                     clubId,
                 }),
             });
             const fixData = await fixRes.json().catch(() => null);
-            if (!fixData?.success || !Array.isArray(fixData.matches) || fixData.matches.length === 0) {
+            const candidateMatches = [
+                ...(Array.isArray(fixData?.matches) ? fixData.matches : []),
+                ...(Array.isArray(inlineMatches) ? inlineMatches : []),
+            ];
+            if (candidateMatches.length === 0) {
                 return;
             }
 
@@ -642,7 +648,7 @@ export default function LeagueTablePage() {
             const toInsert: any[] = [];
             const toUpdateCompleted: Array<{ id: string; result: string; scoreline: string }> = [];
 
-            for (const m of fixData.matches) {
+            for (const m of candidateMatches) {
                 if (!m?.date || !m?.opponent) continue;
                 const key = `${m.date}__${normalizeTeamKey(m.opponent) || String(m.opponent).toLowerCase().trim()}`;
                 const existing = existingByKey.get(key);
@@ -740,7 +746,7 @@ export default function LeagueTablePage() {
 
                 await persistStandingsDirectly(data.teams, resolved);
                 // Also sync full-season fixtures & results in the background so /matches and Next Opponent stay populated
-                syncFixturesFromLeagueUrl(resolved, data.teamPageUrl, data.leagueName);
+                syncFixturesFromLeagueUrl(resolved, data.teamPageUrl, data.leagueName, data.matches);
                 setShowImporter(false);
                 return true;
             } else if (!silent) {
@@ -957,6 +963,17 @@ export default function LeagueTablePage() {
         if (activeUrl && !hasAutoSyncedRef.current && (!hasValidCachedTable || !isCacheFresh || !hasFormPopulated)) {
             hasAutoSyncedRef.current = true;
             autoSyncFromUrl(activeUrl, true);
+        } else if (activeUrl && clubId) {
+            // If league table cache is fresh, still ensure fixtures are auto-uploaded if /matches is currently empty
+            supabase
+                .from('matches')
+                .select('id', { count: 'exact', head: true })
+                .eq('club_id', clubId)
+                .then(({ count }) => {
+                    if ((count || 0) === 0) {
+                        syncFixturesFromLeagueUrl(activeUrl, undefined, settings.defaultCompetition || undefined);
+                    }
+                });
         }
     }, [clubId, settings.leagueUrl, settings.name]);
 

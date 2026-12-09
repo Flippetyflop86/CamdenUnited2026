@@ -235,12 +235,16 @@ async function handleScheduledLeagueAndSquadSync(request: Request) {
                     body: JSON.stringify({
                         url: syncData?.resolvedUrl || leagueUrl,
                         teamPageUrl: syncData?.teamPageUrl || undefined,
+                        divisionHint: syncData?.leagueName || (club as any).default_competition || undefined,
                         clubName: club.name || "Club",
                         clubId: club.id,
                     }),
                 });
                 const fixData = await fixRes.json().catch(() => null);
-                const incomingFixtures: any[] = Array.isArray(fixData?.matches) ? fixData.matches : [];
+                const incomingFixtures: any[] = [
+                    ...(Array.isArray(fixData?.matches) ? fixData.matches : []),
+                    ...(Array.isArray(syncData?.matches) ? syncData.matches : []),
+                ];
 
                 if (incomingFixtures.length > 0) {
                     const { data: existingMatches } = await supabase

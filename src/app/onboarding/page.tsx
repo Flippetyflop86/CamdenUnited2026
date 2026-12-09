@@ -26,7 +26,6 @@ import {
     ArrowRight,
     BarChart3,
     Calendar,
-    Camera,
     Check,
     CheckCircle2,
     ClipboardList,
@@ -53,7 +52,7 @@ import {
 } from "lucide-react";
 
 type OnboardingStepId = 1 | 2 | 3 | 4 | 5 | 6 | 7;
-type SquadEntryMode = "manual" | "paste" | "csv" | "scan";
+type SquadEntryMode = "manual" | "paste" | "csv";
 type FormationCode = string;
 type PositionGroupKey = "GK" | "DEF" | "MID" | "FWD" | "TBC";
 
@@ -402,33 +401,6 @@ function parseSquadPasteText(raw: string): ParsedSquadDraft[] {
     return parsed;
 }
 
-async function runBrowserOcrFallback(file: File): Promise<string> {
-    if (typeof window === "undefined") return "";
-    const w = window as unknown as {
-        Tesseract?: { recognize: (f: File, lang: string) => Promise<{ data?: { text?: string } }> };
-    };
-    if (!w.Tesseract) {
-        await new Promise<void>((resolve, reject) => {
-            const existing = document.querySelector('script[data-tesseract="1"]') as HTMLScriptElement | null;
-            if (existing) {
-                if (w.Tesseract) return resolve();
-                existing.addEventListener("load", () => resolve());
-                existing.addEventListener("error", () => reject(new Error("Could not load image scanner")));
-                return;
-            }
-            const script = document.createElement("script");
-            script.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
-            script.async = true;
-            script.dataset.tesseract = "1";
-            script.onload = () => resolve();
-            script.onerror = () => reject(new Error("Could not load image scanner"));
-            document.head.appendChild(script);
-        });
-    }
-    const result = await w.Tesseract!.recognize(file, "eng");
-    return result?.data?.text || "";
-}
-
 function getHexLuminance(hex: string): number {
     const clean = (hex || "").replace("#", "").trim();
     const full =
@@ -681,8 +653,8 @@ function MatchweekRhythmChart({
             return {
                 short: dayName.slice(0, 3),
                 heightPct: 38,
-                tag: "Stats",
-                detail: "Goals & MOTM",
+                tag: "Review",
+                detail: "Post-match review",
                 color: "#f59e0b",
                 active: true,
             };
@@ -757,7 +729,7 @@ function MatchweekRhythmChart({
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                     <span className="h-2 w-2 rounded-full bg-amber-500" />
-                    Post-match stats
+                    Post-match review
                 </span>
             </div>
         </div>
@@ -943,7 +915,6 @@ function OnboardingFlowInner() {
     const [rawSquadPaste, setRawSquadPaste] = useState("");
     const [csvStagedPlayers, setCsvStagedPlayers] = useState<ParsedSquadDraft[]>([]);
     const [isBulkImporting, setIsBulkImporting] = useState(false);
-    const [isScanningImage, setIsScanningImage] = useState(false);
     const [squadFeedback, setSquadFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
     // Step 5: Your 7-Day ClubFlow & Matchday Rules
@@ -966,7 +937,6 @@ function OnboardingFlowInner() {
 
     const badgeInputRef = useRef<HTMLInputElement>(null);
     const csvInputRef = useRef<HTMLInputElement>(null);
-    const scanImageInputRef = useRef<HTMLInputElement>(null);
     const manualNameInputRef = useRef<HTMLInputElement>(null);
     const onboardingFlowStartRef = useRef<number>(Date.now());
 
@@ -1459,6 +1429,7 @@ function OnboardingFlowInner() {
                 body: JSON.stringify({
                     url: effectiveFixturesUrl,
                     teamPageUrl: leagueData?.teamPageUrl || undefined,
+                    divisionHint: String(leagueData?.leagueName || competition.trim() || "").trim() || undefined,
                     clubName: targetClub,
                     clubId,
                 }),
@@ -1548,7 +1519,12 @@ function OnboardingFlowInner() {
                 }
             }
 
-            if (fixturesData?.success && Array.isArray(fixturesData.matches) && fixturesData.matches.length > 0 && clubId) {
+            const mergedIncomingFixtures = [
+                ...(Array.isArray(fixturesData?.matches) ? fixturesData.matches : []),
+                ...(Array.isArray(leagueData?.matches) ? leagueData.matches : []),
+            ];
+
+            if (mergedIncomingFixtures.length > 0 && clubId) {
                 const { data: existingMatches } = await supabase
                     .from("matches")
                     .select("date, opponent")
@@ -1559,7 +1535,7 @@ function OnboardingFlowInner() {
                     )
                 );
                 const compFallback = competition.trim() || detectedLeagueName || "League";
-                const newFixtures = fixturesData.matches
+                const newFixtures = mergedIncomingFixtures
                     .filter((m: any) => {
                         const key = `${m.date}__${String(m.opponent || "").toLowerCase().trim()}`;
                         if (!m.date || !m.opponent || existingKeySet.has(key)) return false;
@@ -2107,62 +2083,6 @@ function OnboardingFlowInner() {
         });
     };
 
-    const handleSquadImageScan = async (file: File) => {
-        if (!file.type.startsWith("image/")) return;
-        setIsScanningImage(true);
-        setSquadFeedback(null);
-        try {
-            let extractedText = "";
-            const fd = new FormData();
-            fd.append("image", file);
-            const res = await fetch("/api/parse-squad-image", {
-                method: "POST",
-                body: fd,
-            }).catch(() => null);
-
-            if (res && res.ok) {
-                const data = await res.json().catch(() => ({}));
-                if (data?.available && data?.text) {
-                    extractedText = String(data.text);
-                }
-            }
-
-            if (!extractedText) {
-                extractedText = await runBrowserOcrFallback(file);
-            }
-
-            const extractedDrafts = parseSquadPasteText(extractedText);
-            if (extractedDrafts.length === 0) {
-                setSquadFeedback({
-                    type: "error",
-                    text: "Could not detect clear player names from that image. Try cropping closer to the player list or paste the names directly.",
-                });
-            } else {
-                const formatted = extractedDrafts
-                    .map(
-                        (p) =>
-                            `${p.squadNumber ? `${p.squadNumber}. ` : ""}${p.firstName}${
-                                p.lastName ? ` ${p.lastName}` : ""
-                            }${p.position && p.position !== "TBC" ? ` (${p.position})` : ""}`
-                    )
-                    .join("\n");
-                setRawSquadPaste((prev) => (prev ? `${prev}\n${formatted}` : formatted));
-                setSquadEntryMode("paste");
-                setSquadFeedback({
-                    type: "success",
-                    text: `Detected ${extractedDrafts.length} players from your screenshot — review below and tap Import.`,
-                });
-            }
-        } catch (err: any) {
-            setSquadFeedback({
-                type: "error",
-                text: err?.message || "Could not scan squad image.",
-            });
-        } finally {
-            setIsScanningImage(false);
-        }
-    };
-
     const handleImportBulkDrafts = async (sourceMethod: "paste" | "csv") => {
         if (combinedBulkDrafts.length === 0 || !clubId) return;
         setIsBulkImporting(true);
@@ -2229,61 +2149,6 @@ function OnboardingFlowInner() {
             setIsBulkImporting(false);
         }
     };
-
-    const handlePasteScreenshotFromClipboard = async () => {
-        if (typeof navigator === "undefined" || !navigator.clipboard?.read) {
-            setSquadFeedback({
-                type: "error",
-                text: "Press Ctrl+V (or Cmd+V on Mac) right on this card to paste your screenshot from the clipboard.",
-            });
-            return;
-        }
-        try {
-            const clipboardItems = await navigator.clipboard.read();
-            for (const item of clipboardItems) {
-                const imgType = item.types.find((t) => t.startsWith("image/"));
-                if (imgType) {
-                    const blob = await item.getType(imgType);
-                    const ext = imgType.split("/")[1] || "png";
-                    const file = new File([blob], `pasted-squad.${ext}`, { type: imgType });
-                    await handleSquadImageScan(file);
-                    return;
-                }
-            }
-            setSquadFeedback({
-                type: "error",
-                text: "No screenshot image found on your clipboard. Copy a screenshot (Win+Shift+S / Cmd+Shift+4) then tap Paste Screenshot or press Ctrl+V.",
-            });
-        } catch {
-            setSquadFeedback({
-                type: "error",
-                text: "Press Ctrl+V (or Cmd+V) directly on this screen to paste your screenshot.",
-            });
-        }
-    };
-
-    // Listen for Ctrl+V / Cmd+V screenshot paste while on Step 4 Screenshot tab
-    useEffect(() => {
-        if (step !== 4 || squadEntryMode !== "scan" || typeof window === "undefined") return;
-        const onWindowPaste = (e: ClipboardEvent) => {
-            const items = e.clipboardData?.items;
-            if (!items) return;
-            for (let i = 0; i < items.length; i++) {
-                const item = items[i];
-                if (item.type.startsWith("image/")) {
-                    const f = item.getAsFile();
-                    if (f) {
-                        e.preventDefault();
-                        handleSquadImageScan(f);
-                        return;
-                    }
-                }
-            }
-        };
-        window.addEventListener("paste", onWindowPaste);
-        return () => window.removeEventListener("paste", onWindowPaste);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [step, squadEntryMode]);
 
     const handleSelectFormation = (fmt: FormationCode) => {
         setPreferredFormation(fmt);
@@ -2627,24 +2492,25 @@ function OnboardingFlowInner() {
     }, [existingPlayers, rosterPositionFilter]);
 
     const recommendedNextActionLabel = useMemo(() => {
+        if (existingPlayers.length === 0) {
+            return "Add players to squad";
+        }
+        const hasUnassignedPositions = existingPlayers.some(
+            (p) => getPositionGroup(p.position) === "TBC"
+        );
+        if (hasUnassignedPositions) {
+            return "Add player positions";
+        }
         for (const p of selectedPriorities) {
-            if (p === "starting_xi") {
-                return existingPlayers.length === 0
-                    ? "Finish setting up your squad"
-                    : "Build your first starting XI";
-            }
+            if (p === "starting_xi") return "Build your first starting XI";
             if (p === "training") return "Create your first training session";
-            if ((p === "availability" || p === "performance") && existingPlayers.length === 0) {
-                return "Finish setting up your squad";
-            }
             if (p === "opposition") return "Add your next fixture";
             if (p === "availability" || p === "performance" || p === "club_management") {
                 return "Add your next fixture";
             }
         }
-        if (existingPlayers.length === 0) return "Finish setting up your squad";
         return "Add your next fixture";
-    }, [selectedPriorities, existingPlayers.length]);
+    }, [selectedPriorities, existingPlayers]);
 
     const workspaceReadinessItems = useMemo(
         () => [
@@ -3854,12 +3720,11 @@ function OnboardingFlowInner() {
                                 </div>
 
                                 {/* Entry Method Switcher (Player Link excluded during onboarding — post-onboarding only) */}
-                                <div className="pt-2 border-t border-zinc-100 grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                                <div className="pt-2 border-t border-zinc-100 grid grid-cols-3 gap-1.5">
                                     {[
                                         { id: "manual" as const, label: "Quick Add", icon: Plus },
                                         { id: "paste" as const, label: "Paste List", icon: ClipboardPaste },
                                         { id: "csv" as const, label: "Upload CSV", icon: FileSpreadsheet },
-                                        { id: "scan" as const, label: "Screenshot", icon: Camera },
                                     ].map((tab) => {
                                         const active = squadEntryMode === tab.id;
                                         const Icon = tab.icon;
@@ -4099,79 +3964,6 @@ function OnboardingFlowInner() {
                                             </Button>
                                         </div>
                                     )}
-                                </div>
-                            )}
-
-                            {/* MODE 4: Screenshot OCR (Paste from Clipboard OR Upload File) */}
-                            {squadEntryMode === "scan" && (
-                                <div
-                                    onPaste={(e) => {
-                                        const items = e.clipboardData?.items;
-                                        if (!items) return;
-                                        for (let i = 0; i < items.length; i++) {
-                                            if (items[i].type.startsWith("image/")) {
-                                                const f = items[i].getAsFile();
-                                                if (f) {
-                                                    e.preventDefault();
-                                                    handleSquadImageScan(f);
-                                                    return;
-                                                }
-                                            }
-                                        }
-                                    }}
-                                    className="bg-white border border-zinc-200 rounded-2xl p-5 shadow-xs space-y-4 text-center"
-                                >
-                                    <input
-                                        ref={scanImageInputRef}
-                                        type="file"
-                                        accept="image/*"
-                                        onChange={(e) => {
-                                            const f = e.target.files?.[0];
-                                            if (f) handleSquadImageScan(f);
-                                            e.target.value = "";
-                                        }}
-                                        className="hidden"
-                                    />
-                                    <div className="mx-auto h-11 w-11 rounded-2xl bg-zinc-100 text-zinc-700 flex items-center justify-center">
-                                        <Camera className="h-5 w-5" />
-                                    </div>
-                                    <div>
-                                        <h2 className="text-sm font-bold text-zinc-900">
-                                            Paste or upload a squad screenshot
-                                        </h2>
-                                        <p className="text-xs text-zinc-500 mt-1 max-w-md mx-auto">
-                                            Press <strong>Ctrl+V</strong> (or tap <strong>Paste Screenshot</strong>) right after snipping FA Full-Time / spreadsheets, or choose an image file.
-                                        </p>
-                                    </div>
-                                    <div className="flex flex-wrap items-center justify-center gap-2.5">
-                                        <Button
-                                            type="button"
-                                            disabled={isScanningImage}
-                                            onClick={handlePasteScreenshotFromClipboard}
-                                            className="h-11 px-5 rounded-xl font-bold text-xs cursor-pointer"
-                                            style={accentFillStyle}
-                                        >
-                                            {isScanningImage ? (
-                                                <>
-                                                    <Loader2 className="h-4 w-4 mr-2 animate-spin" /> Scanning screenshot...
-                                                </>
-                                            ) : (
-                                                <>
-                                                    <ClipboardPaste className="h-4 w-4 mr-2" /> Paste screenshot (Ctrl+V)
-                                                </>
-                                            )}
-                                        </Button>
-
-                                        <Button
-                                            type="button"
-                                            variant="outline"
-                                            disabled={isScanningImage}
-                                            onClick={() => scanImageInputRef.current?.click()}
-                                            className="h-11 px-5 rounded-xl border-zinc-300 bg-white text-zinc-900 hover:bg-zinc-100 font-bold text-xs cursor-pointer"
-                                        >
-                                            <Upload className="h-4 w-4 mr-2" /> Choose image file
-                                        </Button>
-                                    </div>
                                 </div>
                             )}
 
@@ -4544,32 +4336,62 @@ function OnboardingFlowInner() {
                                             />
                                         </div>
 
-                                        {/* Clear Plain-English Weekly Recurring Training Toggle */}
+                                        {/* Pronounced Weekly Recurring Training Pill Switch */}
                                         <button
                                             type="button"
+                                            role="switch"
+                                            aria-checked={autoCreateWeeklyTraining}
                                             onClick={() => setAutoCreateWeeklyTraining((v) => !v)}
-                                            className={`mt-2 w-full rounded-xl border p-3.5 text-left flex items-start justify-between gap-3 transition-all cursor-pointer ${
+                                            className={`mt-3 w-full rounded-2xl border-2 p-4 text-left flex items-center justify-between gap-3.5 transition-all cursor-pointer shadow-xs ${
                                                 autoCreateWeeklyTraining
-                                                    ? "bg-emerald-50/70 border-emerald-500 ring-1 ring-emerald-500/20"
-                                                    : "bg-zinc-50 border-zinc-200 hover:bg-zinc-100"
+                                                    ? "bg-emerald-50/90 border-emerald-500 ring-2 ring-emerald-500/20"
+                                                    : "bg-white border-zinc-300 hover:border-emerald-500 hover:bg-emerald-50/35"
                                             }`}
                                         >
-                                            <div className="space-y-0.5">
-                                                <p className="text-xs font-extrabold text-zinc-900">
-                                                    Automatically add {trainingDaysHumanLabel} training to my calendar each week
-                                                </p>
-                                                <p className="text-[11px] text-zinc-600">
-                                                    Schedules your upcoming {trainingDaysHumanLabel} ({normalTrainingTime}) session{activeTrainingWeekdays.length > 1 ? "s" : ""} automatically ready for attendance — you can edit or cancel any session anytime.
-                                                </p>
+                                            <div className="flex items-start gap-3 min-w-0">
+                                                <div
+                                                    className={`h-10 w-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                                                        autoCreateWeeklyTraining
+                                                            ? "bg-emerald-600 text-white shadow-xs"
+                                                            : "bg-emerald-100 text-emerald-700 border border-emerald-200"
+                                                    }`}
+                                                >
+                                                    <Calendar className="h-5 w-5" />
+                                                </div>
+                                                <div className="space-y-0.5 min-w-0">
+                                                    <p className="text-sm font-extrabold text-zinc-900 leading-snug">
+                                                        Automatically add {trainingDaysHumanLabel} training to my calendar each week
+                                                    </p>
+                                                    <p className="text-xs text-zinc-600 leading-relaxed">
+                                                        Schedules your upcoming {trainingDaysHumanLabel} ({normalTrainingTime}) session{activeTrainingWeekdays.length > 1 ? "s" : ""} automatically ready for attendance — you can edit or cancel any session anytime.
+                                                    </p>
+                                                </div>
                                             </div>
-                                            <div
-                                                className={`h-5 w-5 rounded-md border flex items-center justify-center shrink-0 mt-0.5 ${
-                                                    autoCreateWeeklyTraining
-                                                        ? "bg-emerald-600 border-emerald-600 text-white"
-                                                        : "bg-white border-zinc-300"
-                                                }`}
-                                            >
-                                                {autoCreateWeeklyTraining && <Check className="h-3.5 w-3.5" />}
+                                            <div className="flex items-center gap-2 shrink-0">
+                                                <span
+                                                    className={`text-xs font-extrabold uppercase tracking-wider ${
+                                                        autoCreateWeeklyTraining ? "text-emerald-700" : "text-zinc-500"
+                                                    }`}
+                                                >
+                                                    {autoCreateWeeklyTraining ? "ON" : "OFF"}
+                                                </span>
+                                                <div
+                                                    className="h-7 w-12 rounded-full p-0.5 flex items-center transition-colors shadow-inner"
+                                                    style={{
+                                                        backgroundColor: autoCreateWeeklyTraining ? "#059669" : "#94a3b8",
+                                                    }}
+                                                >
+                                                    <div
+                                                        className={`h-6 w-6 rounded-full shadow-md transition-transform duration-200 flex items-center justify-center ${
+                                                            autoCreateWeeklyTraining ? "translate-x-5" : "translate-x-0"
+                                                        }`}
+                                                        style={{ backgroundColor: "#ffffff" }}
+                                                    >
+                                                        {autoCreateWeeklyTraining && (
+                                                            <Check className="h-3.5 w-3.5 text-emerald-600 stroke-[3]" />
+                                                        )}
+                                                    </div>
+                                                </div>
                                             </div>
                                         </button>
                                     </div>
