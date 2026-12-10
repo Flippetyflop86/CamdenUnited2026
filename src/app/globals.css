@@ -201,3 +201,16 @@
   background-color: hsl(var(--border));
   border-radius: 3px;
 }
+
+/* ── Mobile form fields ─────────────────────────────────────
+   iPhone Safari zooms the page in whenever a field with text
+   smaller than 16px is tapped (e.g. email/password on login).
+   That zoom then carries over to the next page, so the screen
+   looks too wide until a refresh. 16px on phones stops it. */
+@media (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
