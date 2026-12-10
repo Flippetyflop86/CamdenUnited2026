@@ -8,7 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Plus, Minus, Trash2, CalendarDays, Clock, MapPin, Trophy, Target, Upload, Activity, Edit2, Filter, ArrowUpDown, Instagram, MessageCircle, Copy, ExternalLink, CloudRain, Snowflake, Thermometer, CloudLightning, Sun, AlertCircle, BarChart3, Share2, Coins, ClipboardPaste, Search, CheckSquare, Square, RotateCcw, CheckCircle2, AlertTriangle, Users } from "lucide-react";
+import { Plus, Minus, Trash2, CalendarDays, Clock, MapPin, Trophy, Target, Upload, Activity, Edit2, Filter, ArrowUpDown, Instagram, MessageCircle, Copy, ExternalLink, CloudRain, Snowflake, Thermometer, CloudLightning, Sun, AlertCircle, BarChart3, Share2, Coins, ClipboardPaste, Search, CheckSquare, Square, RotateCcw, CheckCircle2, AlertTriangle, Users, MoreHorizontal, ChevronDown } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -52,7 +52,33 @@ export default function MatchesPage() {
     const [isImportModalOpen, setIsImportModalOpen] = useState(false);
     const [lastImportedIds, setLastImportedIds] = useState<string[]>([]);
     const [quickResultMatch, setQuickResultMatch] = useState<Match | null>(null);
-    const [viewSection, setViewSection] = useState<"all" | "upcoming" | "results">("all");
+    const [viewSection, setViewSection] = useState<"all" | "upcoming" | "results">("upcoming");
+    const [isHeaderMenuOpen, setIsHeaderMenuOpen] = useState(false);
+    const [isFilterMenuOpen, setIsFilterMenuOpen] = useState(false);
+    const [openCardMenuId, setOpenCardMenuId] = useState<string | null>(null);
+    const [showMoreDetails, setShowMoreDetails] = useState(false);
+    const headerMenuRef = useRef<HTMLDivElement | null>(null);
+    const filterMenuRef = useRef<HTMLDivElement | null>(null);
+    const hasSetDefaultTabRef = useRef(false);
+
+    // Close header / filter / card menus when clicking outside
+    useEffect(() => {
+        if (!isHeaderMenuOpen && !isFilterMenuOpen && !openCardMenuId) return;
+        const handleOutside = (e: MouseEvent) => {
+            const target = e.target as Node;
+            if (isHeaderMenuOpen && headerMenuRef.current && !headerMenuRef.current.contains(target)) {
+                setIsHeaderMenuOpen(false);
+            }
+            if (isFilterMenuOpen && filterMenuRef.current && !filterMenuRef.current.contains(target)) {
+                setIsFilterMenuOpen(false);
+            }
+            if (openCardMenuId && !(target as HTMLElement).closest?.("[data-card-menu]")) {
+                setOpenCardMenuId(null);
+            }
+        };
+        document.addEventListener("mousedown", handleOutside);
+        return () => document.removeEventListener("mousedown", handleOutside);
+    }, [isHeaderMenuOpen, isFilterMenuOpen, openCardMenuId]);
     const [opponentSearch, setOpponentSearch] = useState("");
     const [isBulkSelectMode, setIsBulkSelectMode] = useState(false);
     const [selectedMatchIds, setSelectedMatchIds] = useState<Set<string>>(new Set());
@@ -1655,6 +1681,19 @@ export default function MatchesPage() {
         return resultSort === "desc" ? dateB - dateA : dateA - dateB;
     });
 
+    // Open on Results if a played match is still waiting for a score, otherwise Upcoming
+    useEffect(() => {
+        if (hasSetDefaultTabRef.current || matches.length === 0) return;
+        hasSetDefaultTabRef.current = true;
+        const awaitingScore = matches.some(m => {
+            const d = new Date(m.date);
+            const hasResult = Boolean((m.scoreline && m.scoreline.trim()) || (m.result && m.result !== "Pending"));
+            return d < today && !hasResult;
+        });
+        setViewSection(awaitingScore ? "results" : "upcoming");
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [matches]);
+
     const MatchCard = ({ match, isPast, isNextUp }: { match: Match; isPast?: boolean; isNextUp?: boolean }) => {
         const [showLineup, setShowLineup] = useState(false);
         const teamInfo = leagueTeams.find(t => isMatchingLeagueTeam(t.name || t.team_name || "", match.opponent || ""));
@@ -1757,675 +1796,210 @@ export default function MatchesPage() {
             month: "short",
         });
 
+        const outcome = hasResultLogged ? computeMatchOutcome(match.scoreline, isHome) : null;
+        const clubScoreStr = parsedScore ? `${parsedScore.clubGoals}–${parsedScore.opponentGoals}` : null;
+        const compType = getCompetitionType(match.competition);
+        const isMenuOpen = openCardMenuId === match.id;
+        const needsResult = Boolean(isPast && !hasResultLogged);
+        const scorersText = goalTokens.map(g => `${g.rawName}${g.count > 1 ? ` (${g.count})` : ""}`).join(", ");
+        const dayLabel = new Date(match.date).toLocaleDateString("en-GB", { weekday: "short" });
+        const dayMonthLabel = new Date(match.date).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+        const meetLabel = !isPast && (match as any).meetTime ? `Meet ${(match as any).meetTime}` : "";
+        const upcomingSubLine = [meetLabel, match.location || ""].filter(Boolean).join(" • ");
+        const menuItemClass = "w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-foreground hover:bg-surface-2 text-left cursor-pointer";
+        const runMenuAction = (fn: () => void) => {
+            setOpenCardMenuId(null);
+            fn();
+        };
+        const scoreTone =
+            outcome === "Win"
+                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30"
+                : outcome === "Draw"
+                  ? "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30"
+                  : outcome === "Loss"
+                    ? "bg-rose-500/15 text-rose-700 dark:text-rose-400 border-rose-500/30"
+                    : "bg-surface-2 text-foreground border-border";
+
         return (
-            <div id={`match-card-${match.id}`}>
-                {/* =============================================================
-                    MOBILE MATCH CARD (< 768px)
-                   ============================================================= */}
-                <div
-                    className={`md:hidden rounded-xl border border-border bg-surface-1 overflow-hidden shadow-xs transition-all ${
-                        isNextUp ? "border-l-4 border-l-brand" : ""
-                    } ${isSelectedForBulk ? "ring-2 ring-brand bg-brand/5" : ""}`}
-                >
-                    {/* Top Metadata Bar */}
-                    <div className="px-3 py-2 bg-surface-2/60 border-b border-border flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-                            {isBulkSelectMode && (
-                                <button
-                                    type="button"
-                                    onClick={() => toggleSelectMatch(match.id)}
-                                    className="text-foreground hover:text-brand transition-colors mr-0.5 shrink-0"
-                                >
-                                    {isSelectedForBulk ? (
-                                        <CheckSquare className="h-4 w-4 text-brand" />
-                                    ) : (
-                                        <Square className="h-4 w-4 text-muted-foreground" />
-                                    )}
-                                </button>
-                            )}
-                            {isNextUp && (
-                                <span className="bg-brand text-brand-foreground text-[9px] uppercase font-extrabold px-1.5 py-0.5 rounded shrink-0">
-                                    Next Up
-                                </span>
-                            )}
-                            <span
-                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold border truncate max-w-[130px] ${
-                                    (match.competition || "").toLowerCase().includes("cup")
-                                        ? "bg-amber-100/90 dark:bg-amber-500/15 border-amber-400/70 dark:border-amber-500/40 text-amber-800 dark:text-amber-300"
-                                        : "bg-surface-2 border-border text-foreground"
-                                }`}
-                            >
-                                {match.competition || "League"}
-                            </span>
-                            <span className="text-[11px] text-muted-foreground font-semibold truncate">
-                                {shortDateStr}
-                                {match.time ? ` • ${match.time.slice(0, 5)}` : ""}
-                                {!isPast && (match as any).meetTime ? ` (Meet ${(match as any).meetTime})` : ""}
-                            </span>
-                        </div>
-
-                        <div className="flex items-center gap-1 shrink-0">
-                            {match.result && match.result !== "Pending" && (
-                                <span className={`px-1.5 py-0.5 rounded text-[9px] uppercase font-extrabold border ${getResultColor(match.result)}`}>
-                                    {match.result === "Win" ? "W" : match.result === "Loss" ? "L" : "D"}
-                                </span>
-                            )}
-                            <button
-                                type="button"
-                                onClick={() => handleEditMatch(match)}
-                                className="h-7 w-7 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-surface-2 transition-colors"
-                                title="Edit Match"
-                            >
-                                <Edit2 className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => handleDeleteMatch(match.id)}
-                                className="h-7 w-7 rounded-md flex items-center justify-center text-muted-foreground hover:text-rose-500 hover:bg-rose-500/10 transition-colors"
-                                title="Delete Match"
-                            >
-                                <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* Center Horizontal Scoreboard Row */}
-                    <div className="p-3 space-y-2.5">
-                        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-                            {/* Home Team */}
-                            <div className="flex items-center justify-end gap-1.5 text-right min-w-0">
-                                <div className="min-w-0">
-                                    <p className={`text-xs font-extrabold leading-tight truncate ${isHome ? "text-foreground" : "text-muted-foreground"}`}>
-                                        {homeTeamName}
-                                    </p>
-                                    <div className="flex items-center justify-end gap-1 mt-0.5">
-                                        {(isHome ? ourPos : oppPos) && (
-                                            <span className="px-1 py-0 rounded bg-brand/15 text-brand border border-brand/30 text-[8px] font-black tabular-nums">
-                                                #{isHome ? ourPos : oppPos}
-                                            </span>
-                                        )}
-                                        <span className="text-[9px] font-bold uppercase text-muted-foreground">Home</span>
-                                    </div>
-                                </div>
-                                {isHome && settings.logo ? (
-                                    <img src={settings.logo} alt="Logo" className="h-6 w-6 object-contain shrink-0 rounded-full" />
-                                ) : !isHome && teamInfo?.badge_url ? (
-                                    <img src={teamInfo.badge_url} alt="Badge" className="h-6 w-6 object-contain shrink-0" />
-                                ) : null}
-                            </div>
-
-                            {/* Tappable Scorebox */}
-                            <button
-                                type="button"
-                                onClick={() => setQuickResultMatch(match)}
-                                className="px-2.5 py-1.5 rounded-lg bg-surface-2/90 border border-border hover:border-brand/50 transition-colors min-w-[66px] text-center shrink-0 shadow-2xs"
-                                title="Tap to log or edit scoreline & scorers"
-                            >
-                                {match.scoreline ? (
-                                    <div className="flex flex-col items-center leading-tight">
-                                        <span className="text-sm font-black text-foreground tracking-tight tabular-nums">
-                                            {parsedScore
-                                                ? `${parsedScore.homeGoals} - ${parsedScore.awayGoals}`
-                                                : match.scoreline.includes("-")
-                                                    ? `${match.scoreline.split("-")[0].trim() || "0"} - ${match.scoreline.split("-")[1].trim() || "0"}`
-                                                    : match.scoreline}
-                                        </span>
-                                        {parsedScore?.homePens !== undefined && parsedScore?.awayPens !== undefined && (
-                                            <span className="text-[9px] font-extrabold text-amber-700 dark:text-amber-400 tracking-tight tabular-nums">
-                                                ({parsedScore.homePens}-{parsedScore.awayPens} pens)
-                                            </span>
-                                        )}
-                                    </div>
-                                ) : (
-                                    <span className="text-xs font-extrabold text-brand uppercase">
-                                        {match.time ? match.time.slice(0, 5) : "VS"}
-                                    </span>
-                                )}
-                            </button>
-
-                            {/* Away Team */}
-                            <div className="flex items-center justify-start gap-1.5 text-left min-w-0">
-                                {!isHome && settings.logo ? (
-                                    <img src={settings.logo} alt="Logo" className="h-6 w-6 object-contain shrink-0 rounded-full" />
-                                ) : isHome && teamInfo?.badge_url ? (
-                                    <img src={teamInfo.badge_url} alt="Badge" className="h-6 w-6 object-contain shrink-0" />
-                                ) : null}
-                                <div className="min-w-0">
-                                    <p className={`text-xs font-extrabold leading-tight truncate ${!isHome ? "text-foreground" : "text-muted-foreground"}`}>
-                                        {awayTeamName}
-                                    </p>
-                                    <div className="flex items-center justify-start gap-1 mt-0.5">
-                                        <span className="text-[9px] font-bold uppercase text-muted-foreground">Away</span>
-                                        {(!isHome ? ourPos : oppPos) && (
-                                            <span className="px-1 py-0 rounded bg-brand/15 text-brand border border-brand/30 text-[8px] font-black tabular-nums">
-                                                #{!isHome ? ourPos : oppPos}
-                                            </span>
-                                        )}
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Location & Weather Row */}
-                        {(match.location || (dayWeather && !isPast)) && (
-                            <div className="flex flex-wrap items-center justify-center gap-1.5 text-[10px] text-muted-foreground">
-                                {match.location && (
-                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-surface-2/80 border border-border truncate max-w-[240px]">
-                                        <MapPin className="h-2.5 w-2.5 shrink-0" />
-                                        <span className="truncate">{match.location}</span>
-                                        <button
-                                            type="button"
-                                            onClick={() => handleToggleMatchSurface(match)}
-                                            title="Click to toggle pitch surface (4G / Grass)"
-                                            className="ml-0.5 px-1.5 py-0 rounded bg-background hover:bg-brand/10 border border-border text-[9px] font-bold text-foreground shrink-0 cursor-pointer"
-                                        >
-                                            {isArtificialPitch ? "4G" : "Grass"}
-                                        </button>
-                                    </span>
-                                )}
-                                {dayWeather && !isPast && (
-                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-surface-2/80 border border-border">
-                                        {weatherIcon}
-                                        <span>{dayWeather.tempMin}°–{dayWeather.tempMax}°C</span>
-                                    </span>
-                                )}
-                            </div>
+            <div
+                id={`match-card-${match.id}`}
+                className={`relative rounded-xl border bg-surface-1 px-3 py-2.5 md:px-4 md:py-3 flex items-center gap-2.5 md:gap-3 transition-colors ${
+                    isSelectedForBulk ? "border-brand ring-2 ring-brand/30 bg-brand/5" : "border-border hover:border-brand/30"
+                }`}
+            >
+                {isBulkSelectMode && (
+                    <button
+                        type="button"
+                        onClick={() => toggleSelectMatch(match.id)}
+                        className="shrink-0"
+                        title="Select fixture"
+                    >
+                        {isSelectedForBulk ? (
+                            <CheckSquare className="h-4 w-4 text-brand" />
+                        ) : (
+                            <Square className="h-4 w-4 text-muted-foreground" />
                         )}
+                    </button>
+                )}
 
-                        {/* Weather Warning */}
-                        {!isMatchFinished && isWarning && warningText && (
-                            <div className="p-2 bg-amber-500/10 border border-amber-500/30 rounded-lg text-[10px] text-amber-500 font-semibold flex items-center gap-1.5">
-                                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                                <span>{warningText}</span>
-                            </div>
-                        )}
-
-                        {/* Scorers, Assists & Lineup Pills */}
-                        {(goalTokens.length > 0 || assistTokens.length > 0 || hasGoalMismatch || match.lineup) && (
-                            <div className="pt-2 border-t border-border/70 flex flex-col items-center space-y-2">
-                                {(goalTokens.length > 0 || assistTokens.length > 0 || hasGoalMismatch) && (
-                                    <div className="flex flex-wrap items-center justify-center gap-1">
-                                        {goalTokens.map((g, idx) => (
-                                            <button
-                                                type="button"
-                                                key={`mg-${idx}`}
-                                                onClick={() => setQuickResultMatch(match)}
-                                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100/90 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border border-emerald-400/70 dark:border-emerald-500/30"
-                                            >
-                                                <span>⚽</span>
-                                                <span>{g.rawName}{g.count > 1 ? ` (${g.count})` : ""}</span>
-                                            </button>
-                                        ))}
-                                        {assistTokens.map((a, idx) => (
-                                            <button
-                                                type="button"
-                                                key={`ma-${idx}`}
-                                                onClick={() => setQuickResultMatch(match)}
-                                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-100/90 dark:bg-sky-500/15 text-sky-800 dark:text-sky-300 border border-sky-400/70 dark:border-sky-500/30"
-                                            >
-                                                <span>👟</span>
-                                                <span>{a.rawName}{a.count > 1 ? ` (${a.count})` : ""}</span>
-                                            </button>
-                                        ))}
-                                        {hasGoalMismatch && (
-                                            <button
-                                                type="button"
-                                                onClick={() => setQuickResultMatch(match)}
-                                                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 dark:bg-amber-500/20 text-amber-900 dark:text-amber-300 border border-amber-400 dark:border-amber-500/40"
-                                            >
-                                                <AlertTriangle className="h-3 w-3 shrink-0" />
-                                                <span>
-                                                    {totalLoggedGoals === 0
-                                                        ? `+ Add Scorers (${clubExpectedGoals} unassigned)`
-                                                        : `${totalLoggedGoals}/${clubExpectedGoals} goals assigned`}
-                                                </span>
-                                            </button>
-                                        )}
-                                    </div>
-                                )}
-
-                                {match.lineup && (
-                                    <div className="w-full flex flex-col items-center">
-                                        <button
-                                            type="button"
-                                            onClick={() => setShowLineup(!showLineup)}
-                                            className="text-[10px] font-bold bg-surface-2 hover:bg-surface-3 text-foreground border border-border px-2.5 py-1 rounded-full flex items-center gap-1"
-                                        >
-                                            <span>📋</span>
-                                            <span>{showLineup ? "Hide Lineup" : `Saved Lineup (${match.lineup.formation})`}</span>
-                                        </button>
-
-                                        {showLineup && (
-                                            <div className="w-full mt-2 p-2.5 rounded-lg bg-surface-2/80 border border-border text-left space-y-2">
-                                                <div>
-                                                    <span className="text-[9px] uppercase font-bold tracking-wider text-muted-foreground">Starting XI</span>
-                                                    <div className="mt-1 flex flex-wrap gap-1">
-                                                        {Object.entries(match.lineup.starters || {})
-                                                            .filter(([, id]) => id)
-                                                            .map(([pos, id]) => {
-                                                                const p = players.find(x => x.id === id);
-                                                                const name = p ? `${p.first_name[0]}.${p.last_name}` : "Unknown";
-                                                                return (
-                                                                    <span key={pos} className="inline-flex items-center bg-surface-1 border border-border px-1.5 py-0.5 rounded text-[10px]">
-                                                                        <span className="text-[8px] uppercase font-extrabold text-muted-foreground mr-1">{pos}:</span>
-                                                                        <span className="font-semibold text-foreground">{name}</span>
-                                                                    </span>
-                                                                );
-                                                            })}
-                                                    </div>
-                                                </div>
-                                                {match.lineup.substitutes && match.lineup.substitutes.filter(id => id).length > 0 && (
-                                                    <div className="border-t border-border pt-1.5">
-                                                        <span className="text-[9px] uppercase font-bold tracking-wider text-muted-foreground">Subs</span>
-                                                        <div className="mt-1 flex flex-wrap gap-1">
-                                                            {match.lineup.substitutes
-                                                                .filter(id => id)
-                                                                .map((id, index) => {
-                                                                    const p = players.find(x => x.id === id);
-                                                                    const name = p ? `${p.first_name[0]}.${p.last_name}` : "Unknown";
-                                                                    return (
-                                                                        <span key={index} className="inline-flex items-center bg-surface-1 border border-border px-1.5 py-0.5 rounded text-[10px] font-semibold text-foreground">
-                                                                            {name}
-                                                                        </span>
-                                                                    );
-                                                                })}
-                                                        </div>
-                                                    </div>
-                                                )}
-                                            </div>
-                                        )}
-                                    </div>
-                                )}
-                            </div>
-                        )}
-                    </div>
-
-                    {/* Bottom Touch Action Strip */}
-                    <div className={`px-2.5 py-2 bg-surface-2/50 border-t border-border grid ${!isPast ? "grid-cols-4" : "grid-cols-3"} gap-1.5`}>
-                        <button
-                            type="button"
-                            onClick={() => setQuickResultMatch(match)}
-                            className="h-8 rounded-lg text-[11px] font-bold bg-emerald-100/90 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border border-emerald-400/70 dark:border-emerald-500/30 flex items-center justify-center gap-1"
-                        >
-                            <span>⚽</span>
-                            <span>{match.scoreline ? "Scorers" : "Result"}</span>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => router.push(`/matchday-xi?match=${match.id}`)}
-                            className="h-8 rounded-lg text-[11px] font-bold bg-surface-1 text-foreground border border-border flex items-center justify-center gap-1"
-                        >
-                            <Users className="h-3 w-3 text-brand shrink-0" />
-                            <span>Match XI</span>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => {
-                                setSelectedExpenseMatch(match);
-                                setIsExpenseOpen(true);
-                            }}
-                            className="h-8 rounded-lg text-[11px] font-bold bg-surface-1 text-foreground border border-border flex items-center justify-center gap-1"
-                        >
-                            <Coins className="h-3 w-3 text-amber-500 shrink-0" />
-                            <span>Expense</span>
-                        </button>
-                        {!isPast && (
-                            <button
-                                type="button"
-                                onClick={() => handleOpenShare(match)}
-                                className="h-8 rounded-lg text-[11px] font-bold bg-surface-1 text-foreground border border-border flex items-center justify-center gap-1"
-                            >
-                                <MessageCircle className="h-3 w-3 text-emerald-500 shrink-0" />
-                                <span>Poll</span>
-                            </button>
-                        )}
-                    </div>
+                {/* Date */}
+                <div className="w-12 md:w-14 shrink-0 text-center leading-tight">
+                    <div className="text-[10px] font-bold uppercase text-muted-foreground">{dayLabel}</div>
+                    <div className="text-sm font-black text-foreground whitespace-nowrap">{dayMonthLabel}</div>
+                    {!isPast && match.time && (
+                        <div className="text-[10px] font-semibold text-muted-foreground">{match.time.slice(0, 5)}</div>
+                    )}
                 </div>
 
-                {/* =============================================================
-                    DESKTOP MATCH CARD (>= 768px) — UNTOUCHED
-                   ============================================================= */}
-            <Card
-                className={`hidden md:block overflow-hidden hover:shadow-md transition-all border-border bg-surface-1 ${
-                    isNextUp ? "border-l-4 border-l-brand" : ""
-                } ${isSelectedForBulk ? "ring-2 ring-brand bg-brand/5" : ""}`}
-            >
-                <CardHeader className="py-3.5 bg-surface-2/50 border-border border-b flex flex-row items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5 flex-wrap">
-                        {isBulkSelectMode && (
-                            <button
-                                type="button"
-                                onClick={() => toggleSelectMatch(match.id)}
-                                className="text-foreground hover:text-brand transition-colors mr-1"
-                                title="Select fixture for bulk action"
-                            >
-                                {isSelectedForBulk ? (
-                                    <CheckSquare className="h-4 w-4 text-brand" />
-                                ) : (
-                                    <Square className="h-4 w-4 text-muted-foreground" />
-                                )}
-                            </button>
-                        )}
-                        {isNextUp && (
-                            <Badge className="bg-brand text-brand-foreground text-[10px] uppercase font-extrabold px-2 py-0.5">
-                                Next Up
-                            </Badge>
-                        )}
-                        <Badge variant="outline" className={`font-semibold ${(match.competition || "").toLowerCase().includes("cup") ? "bg-amber-100/90 dark:bg-amber-500/15 border-amber-400/70 dark:border-amber-500/40 text-amber-800 dark:text-amber-300" : "bg-surface-2 border-border"}`}>
-                            {match.competition || "League"}
-                        </Badge>
-                        <span className="text-xs sm:text-sm text-muted-foreground flex items-center gap-1 font-medium">
-                            <CalendarDays className="h-3.5 w-3.5" />
-                            {new Date(match.date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}
-                            {match.time ? ` · KO ${match.time.slice(0, 5)}` : ""}
-                            {!isPast && (match as any).meetTime ? ` · Meet ${(match as any).meetTime}` : ""}
+                {/* Fixture */}
+                <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                            className={`shrink-0 text-[10px] font-black px-1.5 py-0.5 rounded ${
+                                isHome
+                                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                                    : "bg-sky-500/15 text-sky-700 dark:text-sky-400"
+                            }`}
+                        >
+                            {isHome ? "H" : "A"}
                         </span>
-                        {dayWeather && !isPast && (
-                            <span className="text-xs text-muted-foreground flex items-center gap-1 bg-surface-2/80 border border-border px-2 py-0.5 rounded-full" title={`Temp: ${dayWeather.tempMin}°C to ${dayWeather.tempMax}°C, Rain: ${dayWeather.rain}mm`}>
-                                {weatherIcon} <span>{weatherLabel} ({dayWeather.tempMin}° - {dayWeather.tempMax}°)</span>
+                        <span className="text-sm font-bold text-foreground truncate">{match.opponent}</span>
+                        {oppPos && (
+                            <span className="shrink-0 text-[10px] font-bold text-muted-foreground">#{oppPos}</span>
+                        )}
+                        {compType !== "league" && (
+                            <span
+                                className={`shrink-0 max-w-[140px] truncate text-[10px] font-bold px-1.5 py-0.5 rounded-full border ${
+                                    compType === "cup"
+                                        ? "bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-400"
+                                        : "bg-surface-2 border-border text-muted-foreground"
+                                }`}
+                            >
+                                {compType === "cup" ? match.competition || "Cup" : "Friendly"}
+                            </span>
+                        )}
+                        {!isMatchFinished && isWarning && warningText && (
+                            <span className="shrink-0 inline-flex" title={warningText}>
+                                {weatherIcon}
                             </span>
                         )}
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setQuickResultMatch(match)}
-                            className="h-7 px-2.5 text-[11px] font-bold bg-emerald-100/90 dark:bg-emerald-500/15 hover:bg-emerald-200/80 dark:hover:bg-emerald-500/25 text-emerald-800 dark:text-emerald-300 border-emerald-400/70 dark:border-emerald-500/30 mr-1"
-                            title="Quickly log scoreline, goalscorers & assists"
-                        >
-                            ⚽ {match.scoreline ? "Edit Result / Scorers" : "Log Result"}
-                        </Button>
-                        <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-8 w-8 text-muted-foreground hover:text-brand"
-                            onClick={() => router.push(`/matchday-xi?match=${match.id}`)}
-                            title="Open Matchday Planner for this match"
-                        >
-                            <Users className="h-4 w-4" />
-                        </Button>
-                        <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-8 w-8 text-amber-500 hover:text-amber-400 hover:bg-amber-500/10"
-                            onClick={() => {
-                                setSelectedExpenseMatch(match);
-                                setIsExpenseOpen(true);
-                            }}
-                            title="Log Matchday Expense"
-                        >
-                            <Coins className="h-4 w-4" />
-                        </Button>
-                        {!isPast && (
-                            <Button
-                                variant="ghost"
-                                size="icon"
-                                className="h-8 w-8 text-emerald-500 hover:text-emerald-400 hover:bg-emerald-500/10"
-                                onClick={() => handleOpenShare(match)}
-                                title="Generate WhatsApp Availability Poll"
-                            >
-                                <MessageCircle className="h-4 w-4" />
-                            </Button>
-                        )}
-                        {!isPast && match.isHome && (
-                            <Button
-                                variant="ghost"
-                                size="icon"
-                                className="h-8 w-8 text-sky-400 hover:text-sky-300 hover:bg-sky-500/10"
-                                onClick={() => handleOpenConfirmDetails(match)}
-                                title="Confirm Details with Opponent & Ref"
-                            >
-                                <Share2 className="h-4 w-4" />
-                            </Button>
-                        )}
-                        <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-foreground" onClick={() => handleEditMatch(match)} title="Edit Match Details">
-                            <Edit2 className="h-4 w-4" />
-                        </Button>
-                        <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-rose-500" onClick={() => handleDeleteMatch(match.id)} title="Delete Match">
-                            <Trash2 className="h-4 w-4" />
-                        </Button>
-                    </div>
-                </CardHeader>
-                <CardContent className="py-4">
-                    <div className="flex flex-col md:flex-row items-center justify-between gap-6">
-                        {/* Home Team */}
-                        <div className="flex-1 flex items-center justify-end gap-3 text-right">
-                            {!match.isHome && teamInfo?.instagram_handle && (
-                                <a href={`https://instagram.com/${teamInfo.instagram_handle.replace(/^@/, '')}`} target="_blank" rel="noopener noreferrer" className="text-pink-500 hover:text-pink-400 transition-colors shrink-0">
-                                    <Instagram className="h-4 w-4" />
-                                </a>
-                            )}
-                            {match.isHome && settings.logo && (
-                                <img src={settings.logo} alt="Club Logo" className="h-6 w-6 object-contain shrink-0 rounded-full" />
-                            )}
-                            {!match.isHome && teamInfo?.badge_url && (
-                                <img src={teamInfo.badge_url} alt="Badge" className="h-6 w-6 object-contain shrink-0" />
-                            )}
-                            <span className={`font-bold text-lg flex items-center gap-2 ${match.isHome ? 'text-foreground' : 'text-muted-foreground'}`}>
-                                {match.isHome ? settings.name : match.opponent}
-                                {(match.isHome ? ourPos : oppPos) && (
-                                    <span className="text-xs font-extrabold px-1.5 py-0.5 rounded bg-brand/15 text-brand border border-brand/30 tabular-nums shrink-0">
-                                        #{match.isHome ? ourPos : oppPos}
-                                    </span>
-                                )}
-                            </span>
-                            {match.isHome && <span className="text-xs px-1.5 py-0.5 bg-surface-2 border border-border text-muted-foreground rounded shrink-0">H</span>}
-                        </div>
 
-                        {/* Score / VS */}
-                        <div className="flex flex-col items-center min-w-[110px]">
+                    {isPast ? (
+                        hasGoalMismatch ? (
                             <button
                                 type="button"
                                 onClick={() => setQuickResultMatch(match)}
-                                title="Click to log or edit scoreline & scorers"
-                                className="text-2xl font-black text-foreground tracking-tight flex items-center justify-center min-w-[84px] px-2.5 py-0.5 rounded-lg hover:bg-surface-2 transition-colors"
+                                className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 dark:text-amber-400 hover:underline"
+                                title="Scoreline goals don't match assigned player goals"
                             >
-                                {match.scoreline ? (
-                                    parsedScore ? (
-                                        <div className="flex flex-col items-center leading-tight">
-                                            <div className="flex items-center gap-2">
-                                                <span>{parsedScore.homeGoals}</span>
-                                                <span className="text-muted-foreground">-</span>
-                                                <span>{parsedScore.awayGoals}</span>
-                                            </div>
-                                            {parsedScore.homePens !== undefined && parsedScore.awayPens !== undefined && (
-                                                <span className="text-[11px] font-extrabold text-amber-700 dark:text-amber-400 mt-0.5 tabular-nums">
-                                                    ({parsedScore.homePens}-{parsedScore.awayPens} pens)
-                                                </span>
-                                            )}
-                                        </div>
-                                    ) : match.scoreline.includes('-') ? (
-                                        <div className="flex items-center gap-2">
-                                            <span>{match.scoreline.split('-')[0].trim() || "0"}</span>
-                                            <span className="text-muted-foreground">-</span>
-                                            <span>{match.scoreline.split('-')[1].trim() || "0"}</span>
-                                        </div>
-                                    ) : match.scoreline
-                                ) : "v"}
+                                <AlertTriangle className="h-3 w-3 shrink-0" />
+                                {totalLoggedGoals === 0
+                                    ? `Add scorers (${clubExpectedGoals} ${clubExpectedGoals === 1 ? "goal" : "goals"} unassigned)`
+                                    : `${totalLoggedGoals}/${clubExpectedGoals} goals assigned`}
                             </button>
-                            {match.result && match.result !== "Pending" && (
-                                <Badge variant="outline" className={`mt-1 text-[10px] uppercase px-2 py-0 ${getResultColor(match.result)}`}>
-                                    {parsedScore?.homePens !== undefined && parsedScore?.awayPens !== undefined && (match.result === "Win" || match.result === "Loss")
-                                        ? `${match.result} (Pens)`
-                                        : match.result}
-                                </Badge>
-                            )}
-                            {match.location && (
-                                <span className="text-xs text-muted-foreground mt-1.5 flex items-center justify-center gap-1.5 bg-surface-2/80 px-2.5 py-0.5 rounded-full font-medium">
-                                    <MapPin className="h-3 w-3 text-muted-foreground shrink-0" />
-                                    <span>{match.location}</span>
-                                    <button
-                                        type="button"
-                                        onClick={() => handleToggleMatchSurface(match)}
-                                        title="Click to toggle pitch surface (4G / Grass)"
-                                        className="px-1.5 py-0 rounded-full bg-background hover:bg-brand/10 border border-border text-[10px] font-bold text-foreground shrink-0 cursor-pointer transition-colors"
-                                    >
-                                        {isArtificialPitch ? "4G" : "Grass"}
-                                    </button>
-                                </span>
-                            )}
-                        </div>
+                        ) : scorersText ? (
+                            <p className="text-[11px] text-muted-foreground truncate mt-0.5">⚽ {scorersText}</p>
+                        ) : null
+                    ) : upcomingSubLine ? (
+                        <p className="text-[11px] text-muted-foreground truncate mt-0.5">{upcomingSubLine}</p>
+                    ) : null}
+                </div>
 
-                        {/* Away Team */}
-                        <div className="flex-1 flex items-center justify-start gap-3 text-left">
-                            {!match.isHome && <span className="text-xs px-1.5 py-0.5 bg-surface-2 border border-border text-muted-foreground rounded shrink-0">A</span>}
-                            <span className={`font-bold text-lg flex items-center gap-2 ${!match.isHome ? 'text-foreground' : 'text-muted-foreground'}`}>
-                                {!match.isHome && settings.logo && (
-                                    <img src={settings.logo} alt="Club Logo" className="h-6 w-6 object-contain shrink-0 rounded-full" />
-                                )}
-                                {match.isHome && teamInfo?.badge_url && (
-                                    <img src={teamInfo.badge_url} alt="Badge" className="h-6 w-6 object-contain shrink-0" />
-                                )}
-                                {!match.isHome ? settings.name : match.opponent}
-                                {(!match.isHome ? ourPos : oppPos) && (
-                                    <span className="text-xs font-extrabold px-1.5 py-0.5 rounded bg-brand/15 text-brand border border-brand/30 tabular-nums shrink-0">
-                                        #{!match.isHome ? ourPos : oppPos}
-                                    </span>
-                                )}
-                            </span>
-                            {match.isHome && teamInfo?.instagram_handle && (
-                                <a href={`https://instagram.com/${teamInfo.instagram_handle.replace(/^@/, '')}`} target="_blank" rel="noopener noreferrer" className="text-pink-500 hover:text-pink-400 transition-colors shrink-0">
-                                    <Instagram className="h-4 w-4" />
-                                </a>
-                            )}
-                        </div>
-                    </div>
-
-                    {/* Visual Scorer & Assist Pills + Goal Validation (#19, #20) */}
-                    {(goalTokens.length > 0 || assistTokens.length > 0 || hasGoalMismatch || match.lineup) && (
-                        <div className="mt-4 pt-3.5 border-t border-border flex flex-col items-center text-center space-y-2.5 w-full">
-                            {(goalTokens.length > 0 || assistTokens.length > 0 || hasGoalMismatch) && (
-                                <div className="flex flex-wrap items-center justify-center gap-1.5">
-                                    {goalTokens.map((g, idx) => (
-                                        <button
-                                            type="button"
-                                            key={`g-${idx}`}
-                                            onClick={() => setQuickResultMatch(match)}
-                                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100/90 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border border-emerald-400/70 dark:border-emerald-500/30 hover:bg-emerald-200/80 dark:hover:bg-emerald-500/25 transition-colors"
-                                            title="Click to edit goalscorers"
-                                        >
-                                            <span>⚽</span>
-                                            <span>{g.rawName}{g.count > 1 ? ` (${g.count})` : ""}</span>
-                                        </button>
-                                    ))}
-
-                                    {assistTokens.map((a, idx) => (
-                                        <button
-                                            type="button"
-                                            key={`a-${idx}`}
-                                            onClick={() => setQuickResultMatch(match)}
-                                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-sky-100/90 dark:bg-sky-500/15 text-sky-800 dark:text-sky-300 border border-sky-400/70 dark:border-sky-500/30 hover:bg-sky-200/80 dark:hover:bg-sky-500/25 transition-colors"
-                                            title="Click to edit assists"
-                                        >
-                                            <span>👟</span>
-                                            <span>{a.rawName}{a.count > 1 ? ` (${a.count})` : ""}</span>
-                                        </button>
-                                    ))}
-
-                                    {hasGoalMismatch && (
-                                        <button
-                                            type="button"
-                                            onClick={() => setQuickResultMatch(match)}
-                                            className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold bg-amber-100 dark:bg-amber-500/20 text-amber-900 dark:text-amber-300 border border-amber-400 dark:border-amber-500/40 hover:bg-amber-200/90 dark:hover:bg-amber-500/30 transition-colors shadow-xs"
-                                            title="Scoreline goals don't match assigned player goals — click to assign scorers"
-                                        >
-                                            <AlertTriangle className="h-3.5 w-3.5 text-amber-700 dark:text-amber-400 shrink-0" />
-                                            <span>
-                                                {totalLoggedGoals === 0
-                                                    ? `+ Add Scorers (${clubExpectedGoals} ${clubExpectedGoals === 1 ? "goal" : "goals"} unassigned)`
-                                                    : `${totalLoggedGoals}/${clubExpectedGoals} goals assigned`}
-                                            </span>
-                                        </button>
-                                    )}
-                                </div>
-                            )}
-
-                            {match.lineup && (
-                                <div className="w-full pt-2 flex flex-col items-center">
-                                    <Button
-                                        variant="outline"
-                                        size="sm"
-                                        onClick={() => setShowLineup(!showLineup)}
-                                        className="text-xs font-bold bg-surface-2 hover:bg-surface-3 text-foreground border border-border px-3 py-1 flex items-center gap-1.5 h-7 transition-colors shadow-sm"
-                                    >
-                                        <span>📋</span> {showLineup ? "Hide Saved Lineup" : `Show Saved Lineup (${match.lineup.formation})`}
-                                    </Button>
-
-                                    {showLineup && (
-                                        <div className="w-full mt-2.5 p-3 rounded-xl bg-surface-2/80 border border-border text-left space-y-2.5">
-                                            <div>
-                                                <span className="text-[10px] uppercase font-bold tracking-wider text-muted-foreground">Starting XI</span>
-                                                <div className="mt-1.5 flex flex-wrap gap-1.5">
-                                                    {Object.entries(match.lineup.starters || {})
-                                                        .filter(([pos, id]) => id)
-                                                        .map(([pos, id]) => {
-                                                            const p = players.find(x => x.id === id);
-                                                            const name = p ? `${p.first_name[0]}.${p.last_name}` : "Unknown";
-                                                            return (
-                                                                <span key={pos} className="inline-flex items-center bg-surface-1 border border-border px-2 py-0.5 rounded-full shadow-sm text-[11px]">
-                                                                    <span className="text-[9px] uppercase font-extrabold text-muted-foreground mr-1">{pos}:</span>
-                                                                    <span className="font-semibold text-foreground">{name}</span>
-                                                                </span>
-                                                            );
-                                                        })}
-                                                </div>
-                                            </div>
-
-                                            {match.lineup.substitutes && match.lineup.substitutes.filter(id => id).length > 0 && (
-                                                <div className="border-t border-border pt-2.5">
-                                                    <span className="text-[10px] uppercase font-bold tracking-wider text-muted-foreground">Substitutes</span>
-                                                    <div className="mt-1.5 flex flex-wrap gap-1.5">
-                                                        {match.lineup.substitutes
-                                                            .filter(id => id)
-                                                            .map((id, index) => {
-                                                                const p = players.find(x => x.id === id);
-                                                                const name = p ? `${p.first_name[0]}.${p.last_name}` : "Unknown";
-                                                                return (
-                                                                    <span key={index} className="inline-flex items-center bg-surface-1 border border-border px-2 py-0.5 rounded-full shadow-sm text-[11px]">
-                                                                        <span className="font-semibold text-foreground">{name}</span>
-                                                                    </span>
-                                                                );
-                                                            })}
-                                                    </div>
-                                                </div>
-                                            )}
-                                        </div>
-                                    )}
-                                </div>
-                            )}
-                        </div>
-                    )}
-
-                    {/* Weather Warning Banner */}
-                    {!isMatchFinished && isWarning && warningText && (
-                        <div className="mt-4 p-3 bg-amber-500/10 border border-amber-500/30 rounded-lg text-xs text-amber-400 font-semibold flex items-center gap-2">
-                            <AlertCircle className="h-4 w-4 text-amber-400 shrink-0 animate-pulse" />
-                            <span>{warningText}</span>
-                        </div>
-                    )}
-                </CardContent>
-                {isPast && (
-                    <div className="p-3 bg-surface-2/60 border-t border-border grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <Button
-                            variant="outline"
-                            onClick={() => setQuickResultMatch(match)}
-                            className="w-full text-xs font-bold border-emerald-400/70 dark:border-emerald-500/30 bg-emerald-100/90 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-200/80 dark:hover:bg-emerald-500/25 flex items-center justify-center gap-1.5"
-                        >
-                            <Trophy className="h-3.5 w-3.5" />
-                            Quick Result &amp; Scorers
-                        </Button>
-                        <Button
-                            variant="outline"
-                            onClick={() => router.push(`/matchday-xi?match=${match.id}`)}
-                            className="w-full text-xs font-bold border-border text-foreground hover:bg-surface-2 flex items-center justify-center gap-1.5"
-                        >
-                            <Users className="h-3.5 w-3.5" />
-                            Matchday Planner &amp; Subs
-                        </Button>
-                    </div>
+                {/* Score */}
+                {isPast && clubScoreStr && (
+                    <span className={`shrink-0 text-xs md:text-sm font-black font-mono px-2 py-1 rounded-lg border ${scoreTone}`}>
+                        {clubScoreStr}
+                    </span>
                 )}
-            </Card>
+
+                {/* Main action */}
+                {isPast ? (
+                    <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setQuickResultMatch(match)}
+                        className={`h-8 px-2.5 text-xs font-bold shrink-0 ${
+                            needsResult
+                                ? "border-amber-500/50 text-amber-700 dark:text-amber-400 bg-amber-500/10 hover:bg-amber-500/20"
+                                : ""
+                        }`}
+                        title={needsResult ? "Log Result" : "Edit Result"}
+                    >
+                        <Trophy className="h-3.5 w-3.5 sm:mr-1.5" />
+                        <span className="hidden sm:inline">{needsResult ? "Log Result" : "Edit Result"}</span>
+                    </Button>
+                ) : (
+                    <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => router.push(`/matchday-xi?match=${match.id}`)}
+                        className="h-8 px-2.5 text-xs font-bold shrink-0 bg-brand hover:bg-brand/90 text-brand-foreground"
+                        title="Matchday Planner"
+                    >
+                        <Users className="h-3.5 w-3.5 sm:mr-1.5" />
+                        <span className="hidden sm:inline">Matchday Planner</span>
+                    </Button>
+                )}
+
+                {/* More actions */}
+                <div className="relative shrink-0" data-card-menu>
+                    <button
+                        type="button"
+                        onClick={() => setOpenCardMenuId(isMenuOpen ? null : match.id)}
+                        className="h-8 w-8 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-surface-2 transition-colors"
+                        title="More actions"
+                    >
+                        <MoreHorizontal className="h-4 w-4" />
+                    </button>
+                    {isMenuOpen && (
+                        <div className="absolute right-0 top-full mt-1 w-60 rounded-xl border border-border bg-surface-1 p-1.5 shadow-xl z-40 space-y-0.5">
+                            {!isPast ? (
+                                <>
+                                    <button type="button" className={menuItemClass} onClick={() => runMenuAction(() => handleOpenShare(match))}>
+                                        <MessageCircle className="h-3.5 w-3.5 text-emerald-500" /> WhatsApp availability poll
+                                    </button>
+                                    {isHome && (
+                                        <button type="button" className={menuItemClass} onClick={() => runMenuAction(() => handleOpenConfirmDetails(match))}>
+                                            <Share2 className="h-3.5 w-3.5 text-sky-500" /> Confirm with ref &amp; opponent
+                                        </button>
+                                    )}
+                                    <button type="button" className={menuItemClass} onClick={() => runMenuAction(() => setQuickResultMatch(match))}>
+                                        <Trophy className="h-3.5 w-3.5 text-muted-foreground" /> Log result
+                                    </button>
+                                </>
+                            ) : (
+                                <button type="button" className={menuItemClass} onClick={() => runMenuAction(() => router.push(`/matchday-xi?match=${match.id}`))}>
+                                    <Users className="h-3.5 w-3.5 text-muted-foreground" /> Matchday Planner
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                className={menuItemClass}
+                                onClick={() =>
+                                    runMenuAction(() => {
+                                        setSelectedExpenseMatch(match);
+                                        setIsExpenseOpen(true);
+                                    })
+                                }
+                            >
+                                <Coins className="h-3.5 w-3.5 text-amber-500" /> Log expense
+                            </button>
+                            <button type="button" className={menuItemClass} onClick={() => runMenuAction(() => handleEditMatch(match))}>
+                                <Edit2 className="h-3.5 w-3.5 text-muted-foreground" /> Edit match
+                            </button>
+                            <div className="my-1 border-t border-border" />
+                            <button
+                                type="button"
+                                className={`${menuItemClass} text-rose-600 dark:text-rose-400`}
+                                onClick={() => runMenuAction(() => handleDeleteMatch(match.id))}
+                            >
+                                <Trash2 className="h-3.5 w-3.5" /> Delete match
+                            </button>
+                        </div>
+                    )}
+                </div>
             </div>
         );
     };
@@ -2590,178 +2164,95 @@ export default function MatchesPage() {
             </datalist>
 
             {/* ================================================================= */}
-            {/* MOBILE HEADER & 4-STAT SEASON BENTO STRIP (< 768px)               */}
+            {/* HEADER: TITLE + ADD MATCH + MORE MENU                              */}
             {/* ================================================================= */}
-            <div className="md:hidden space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                    <div>
-                        <h2 className="text-xl font-black tracking-tight text-foreground">Fixtures &amp; Results</h2>
-                        <p className="text-[11px] text-muted-foreground">Matchday schedule, results &amp; squads</p>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setIsImportModalOpen(true)}
-                            className="h-8 px-2.5 text-xs bg-surface-1 border-border font-bold"
-                        >
-                            <ClipboardPaste className="h-3.5 w-3.5 mr-1 text-emerald-500" />
-                            Import
-                        </Button>
-                        <Button
-                            size="sm"
-                            onClick={() => {
-                                resetForm();
-                                setIsAddOpen(true);
-                            }}
-                            className="h-8 px-3 text-xs bg-red-600 hover:bg-red-700 text-white font-bold shadow-sm"
-                        >
-                            <Plus className="h-3.5 w-3.5 mr-1" />
-                            Match
-                        </Button>
-                    </div>
-                </div>
-
-                {/* Undo Import Banner on Mobile if active */}
-                {lastImportedIds.length > 0 && (
-                    <div className="flex items-center justify-between bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-2">
-                        <span className="text-[11px] font-bold text-amber-400">
-                            Imported {lastImportedIds.length} fixtures
-                        </span>
-                        <button
-                            type="button"
-                            onClick={handleUndoLastImport}
-                            className="inline-flex items-center gap-1 text-[11px] font-black text-amber-300 bg-amber-500/20 px-2.5 py-1 rounded-lg border border-amber-500/30"
-                        >
-                            <RotateCcw className="h-3 w-3" />
-                            Undo
-                        </button>
-                    </div>
-                )}
-
-                {/* 4-Stat Season Bento Strip (Overflow-proof on 320px-430px screens) */}
-                <div className="grid grid-cols-4 gap-1.5">
-                    <div className="bg-surface-1 border border-border rounded-xl px-2 py-2 flex flex-col justify-between min-w-0 overflow-hidden">
-                        <span className="text-[9px] font-extrabold uppercase tracking-wider text-muted-foreground truncate">Upcoming</span>
-                        <div className="flex items-baseline gap-1 mt-1 min-w-0">
-                            <span className="text-sm font-black text-foreground tabular-nums">{upcomingMatches.length}</span>
-                            <span className="text-[9px] font-semibold text-muted-foreground truncate">left</span>
-                        </div>
-                    </div>
-                    <div className="bg-surface-1 border border-border rounded-xl px-2 py-2 flex flex-col justify-between min-w-0 overflow-hidden">
-                        <span className="text-[9px] font-extrabold uppercase tracking-wider text-muted-foreground truncate">Played</span>
-                        <div className="flex items-baseline gap-1 mt-1 min-w-0">
-                            <span className="text-sm font-black text-foreground tabular-nums">{mobileSeasonStats.played}</span>
-                            <span className="text-[9px] font-semibold text-muted-foreground truncate">games</span>
-                        </div>
-                    </div>
-                    <div className="bg-surface-1 border border-border rounded-xl px-2 py-2 flex flex-col justify-between min-w-0 overflow-hidden">
-                        <span className="text-[9px] font-extrabold uppercase tracking-wider text-muted-foreground truncate">Record</span>
-                        <div className="flex items-center justify-between gap-0.5 mt-1 text-[11px] font-black tabular-nums whitespace-nowrap">
-                            <span className="text-emerald-500">{mobileSeasonStats.wins}W</span>
-                            <span className="text-amber-500">{mobileSeasonStats.draws}D</span>
-                            <span className="text-rose-500">{mobileSeasonStats.losses}L</span>
-                        </div>
-                    </div>
-                    <div className="bg-surface-1 border border-border rounded-xl px-2 py-2 flex flex-col justify-between min-w-0 overflow-hidden">
-                        <span className="text-[9px] font-extrabold uppercase tracking-wider text-muted-foreground truncate">Goals</span>
-                        <div className="flex items-baseline justify-between gap-0.5 mt-1 min-w-0 whitespace-nowrap">
-                            <span className="text-xs font-black text-foreground tabular-nums">
-                                {mobileSeasonStats.gf}:{mobileSeasonStats.ga}
-                            </span>
-                            <span className={`text-[9px] font-bold tabular-nums ${mobileSeasonStats.gf - mobileSeasonStats.ga >= 0 ? "text-emerald-500" : "text-rose-500"}`}>
-                                {mobileSeasonStats.gf - mobileSeasonStats.ga >= 0 ? `+${mobileSeasonStats.gf - mobileSeasonStats.ga}` : mobileSeasonStats.gf - mobileSeasonStats.ga}
-                            </span>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            {/* ================================================================= */}
-            {/* DESKTOP HEADER & CONTROLS (>= 768px — UNTOUCHED)                  */}
-            {/* ================================================================= */}
-            <div className="hidden md:flex flex-col md:flex-row gap-4 md:items-center justify-between">
-                <div>
-                    <h2 className="text-3xl font-bold tracking-tight text-foreground">Fixtures &amp; Results</h2>
-                    <p className="text-sm text-muted-foreground">Manage your schedule, results, goalscorers, and matchday squads.</p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                    {lastImportedIds.length > 0 && (
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={handleUndoLastImport}
-                            className="border-amber-400/70 dark:border-amber-500/40 bg-amber-100/90 dark:bg-amber-500/15 text-amber-900 dark:text-amber-300 hover:bg-amber-200/80 dark:hover:bg-amber-500/25 font-bold"
-                        >
-                            <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
-                            Undo Last Import ({lastImportedIds.length})
-                        </Button>
-                    )}
-
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                            setIsBulkSelectMode(prev => !prev);
-                            setSelectedMatchIds(new Set());
-                        }}
-                        className={`border-border ${isBulkSelectMode ? "bg-brand/15 text-brand border-brand/40" : "bg-surface-1 text-muted-foreground hover:text-foreground"}`}
-                    >
-                        <CheckSquare className="h-4 w-4 mr-1.5" />
-                        {isBulkSelectMode ? "Cancel Select" : "Select Multiple"}
-                    </Button>
-
-                    {isBulkSelectMode && selectedMatchIds.size > 0 && (
-                        <Button
-                            variant="destructive"
-                            size="sm"
-                            onClick={handleBulkDelete}
-                            className="bg-rose-600 hover:bg-rose-700 text-white font-semibold"
-                        >
-                            <Trash2 className="h-4 w-4 mr-1.5" />
-                            Delete Selected ({selectedMatchIds.size})
-                        </Button>
-                    )}
-
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setIsImportModalOpen(true)}
-                        className="bg-surface-1 border-border hover:bg-surface-2 text-foreground font-semibold"
-                    >
-                        <ClipboardPaste className="h-4 w-4 mr-1.5 text-emerald-500" />
-                        Paste / Import
-                    </Button>
-
+            <div className="flex items-center justify-between gap-3">
+                <h2 className="text-xl md:text-3xl font-black md:font-bold tracking-tight text-foreground">
+                    Fixtures &amp; Results
+                </h2>
+                <div className="flex items-center gap-2 shrink-0">
                     <Button
                         size="sm"
                         onClick={() => {
                             resetForm();
+                            setShowMoreDetails(false);
                             setIsAddOpen(true);
                         }}
-                        className="bg-red-600 hover:bg-red-700 text-white font-semibold"
+                        className="h-9 bg-red-600 hover:bg-red-700 text-white font-semibold"
                     >
                         <Plus className="h-4 w-4 mr-1.5" /> Add Match
                     </Button>
+                    <div className="relative" ref={headerMenuRef}>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setIsHeaderMenuOpen(o => !o)}
+                            className="h-9 w-9 p-0 bg-surface-1 border-border"
+                            title="More options"
+                        >
+                            <MoreHorizontal className="h-4 w-4" />
+                        </Button>
+                        {isHeaderMenuOpen && (
+                            <div className="absolute right-0 top-full mt-1.5 w-60 rounded-xl border border-border bg-surface-1 p-1.5 shadow-xl z-40 space-y-0.5">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setIsHeaderMenuOpen(false);
+                                        setIsImportModalOpen(true);
+                                    }}
+                                    className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-foreground hover:bg-surface-2 text-left cursor-pointer"
+                                >
+                                    <ClipboardPaste className="h-3.5 w-3.5 text-emerald-500" /> Paste / import fixtures
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setIsHeaderMenuOpen(false);
+                                        setIsBulkSelectMode(prev => !prev);
+                                        setSelectedMatchIds(new Set());
+                                    }}
+                                    className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-foreground hover:bg-surface-2 text-left cursor-pointer"
+                                >
+                                    <CheckSquare className="h-3.5 w-3.5 text-muted-foreground" />
+                                    {isBulkSelectMode ? "Cancel select" : "Select multiple"}
+                                </button>
+                                {lastImportedIds.length > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setIsHeaderMenuOpen(false);
+                                            handleUndoLastImport();
+                                        }}
+                                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-amber-700 dark:text-amber-400 hover:bg-surface-2 text-left cursor-pointer"
+                                    >
+                                        <RotateCcw className="h-3.5 w-3.5" /> Undo last import ({lastImportedIds.length})
+                                    </button>
+                                )}
+                            </div>
+                        )}
+                    </div>
                 </div>
             </div>
 
             {/* Shared Add / Edit Match Dialog (Mobile & Desktop) */}
             <Dialog open={isAddOpen} onOpenChange={(open: boolean) => {
                 setIsAddOpen(open);
-                if (!open) resetForm();
+                if (!open) { resetForm(); setShowMoreDetails(false); }
             }}>
                 <DialogContent className="z-[60] w-[95vw] sm:max-w-[600px] max-h-[90dvh] flex flex-col p-0 overflow-hidden rounded-2xl">
                     <DialogHeader className="p-4 sm:p-6 pb-2 shrink-0">
                         <DialogTitle>{editingId ? "Edit Match" : "Add New Match"}</DialogTitle>
-                        <DialogDescription>{editingId ? "Update match details." : "Enter fixture details and scoreline."}</DialogDescription>
+                        <DialogDescription>{editingId ? "Update match details." : "Add the basics now — you can fill in the rest later."}</DialogDescription>
                     </DialogHeader>
 
                     <Tabs defaultValue="fixture" className="flex-1 flex flex-col min-h-0">
+                        {editingId && (
                         <TabsList className="grid grid-cols-2 mx-4 sm:mx-6 my-2 shrink-0">
                             <TabsTrigger value="fixture" className="text-xs font-bold">1. Fixture Info</TabsTrigger>
                             <TabsTrigger value="result" className="text-xs font-bold">2. Match Record</TabsTrigger>
                         </TabsList>
+                        )}
 
                         <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-2 space-y-4">
                             <TabsContent value="fixture" className="space-y-3 mt-0 py-1">
@@ -2775,6 +2266,7 @@ export default function MatchesPage() {
                                             <Label className="text-xs font-bold text-muted-foreground">Time (Kick Off)</Label>
                                             <Input type="time" value={formData.time} onChange={e => handleKickoffChange(e.target.value)} className="h-9 text-xs" />
                                         </div>
+                                        {(editingId || showMoreDetails) && (
                                         <div className="col-span-1 space-y-1">
                                             <Label className="text-xs font-bold text-muted-foreground flex items-center justify-between">
                                                 <span>Meet Time</span>
@@ -2782,6 +2274,7 @@ export default function MatchesPage() {
                                             </Label>
                                             <Input type="time" value={formData.meetTime} onChange={e => setFormData({ ...formData, meetTime: e.target.value })} className="h-9 text-xs" />
                                         </div>
+                                        )}
                                     </div>
                                 </div>
 
@@ -2846,6 +2339,7 @@ export default function MatchesPage() {
                                             </SelectContent>
                                         </Select>
                                     </div>
+                                    {(editingId || showMoreDetails) && (
                                     <div className="space-y-1">
                                         <Label className="text-xs font-bold text-muted-foreground">Surface</Label>
                                         <Select
@@ -2861,8 +2355,10 @@ export default function MatchesPage() {
                                             </SelectContent>
                                         </Select>
                                     </div>
+                                    )}
                                 </div>
 
+                                {(editingId || showMoreDetails) && (
                                 <div className="space-y-1">
                                     <Label className="text-xs font-bold text-muted-foreground">Location / Venue Address</Label>
                                     <Input
@@ -2872,8 +2368,9 @@ export default function MatchesPage() {
                                         className="h-9 text-xs"
                                     />
                                 </div>
+                                )}
 
-                                {formData.opponent && (
+                                {(editingId || showMoreDetails) && formData.opponent && (
                                     <div className="bg-surface-2 p-2.5 rounded-lg border border-border space-y-2 mt-1">
                                         <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Opponent Info</h4>
                                         <div className="grid grid-cols-2 gap-2">
@@ -2924,6 +2421,17 @@ export default function MatchesPage() {
                                             )}
                                         </div>
                                     </div>
+                                )}
+
+                                {!editingId && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowMoreDetails(v => !v)}
+                                        className="inline-flex items-center gap-1 text-xs font-bold text-brand hover:underline pt-1"
+                                    >
+                                        {showMoreDetails ? "Hide extra details" : "More details (meet time, surface, venue, badge)"}
+                                        <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showMoreDetails ? "rotate-180" : ""}`} />
+                                    </button>
                                 )}
                             </TabsContent>
 
@@ -3106,155 +2614,15 @@ export default function MatchesPage() {
                 </DialogContent>
             </Dialog>
 
-            {/* 14-Day Calendar Strip synced directly with matches (#9, #13, #14, #15) */}
-            <WeeklyFootballCalendar
-                matches={matches}
-                title="Next 14 Days"
-                daysToShow={14}
-                onSelectMatch={(matchId) => {
-                    const target = matches.find(m => m.id === matchId);
-                    if (target) {
-                        const el = document.getElementById(`match-card-${matchId}`);
-                        if (el) {
-                            el.scrollIntoView({ behavior: "smooth", block: "center" });
-                        } else {
-                            setQuickResultMatch(target);
-                        }
-                    }
-                }}
-            />
-
-            {/* Next Match Hero with Delete, Quick Result, and folded Match Prep (#6, #8, #12) */}
-            {upcomingMatches.length > 0 && (
-                <NextMatchHero
-                    match={upcomingMatches[0]}
-                    leagueTeams={leagueTeams}
-                    onManageMatch={handleEditMatch}
-                    onShareMatch={handleOpenShare}
-                    onDeleteMatch={handleDeleteMatch}
-                    onQuickLogResult={(m) => setQuickResultMatch(m)}
-                />
-            )}
-
             {/* ================================================================= */}
-            {/* MOBILE COLLAPSIBLE QUICK-ADD FIXTURE DRAWER (< 768px)             */}
+            {/* TABS + SEARCH + FILTER (ONE ROW)                                   */}
             {/* ================================================================= */}
-            <div className="md:hidden">
-                {!isMobileQuickAddOpen ? (
-                    <button
-                        type="button"
-                        onClick={() => setIsMobileQuickAddOpen(true)}
-                        className="w-full py-2.5 px-3.5 rounded-xl bg-surface-1 hover:bg-surface-2 border border-dashed border-border flex items-center justify-between text-xs font-bold text-muted-foreground transition-colors"
-                    >
-                        <span className="flex items-center gap-1.5 text-foreground">
-                            <Plus className="h-3.5 w-3.5 text-brand" />
-                            Schedule / Quick-Add New Fixture
-                        </span>
-                        <span className="text-[10px] font-semibold text-muted-foreground">Tap to open</span>
-                    </button>
-                ) : (
-                    <form
-                        onSubmit={(e) => {
-                            handleQuickAddFixture(e);
-                            setIsMobileQuickAddOpen(false);
-                        }}
-                        className="bg-brand/5 border-2 border-brand/30 rounded-xl p-3 shadow-sm space-y-2.5"
-                    >
-                        <div className="flex items-center justify-between">
-                            <span className="text-[11px] font-extrabold uppercase tracking-wider text-brand flex items-center gap-1.5">
-                                <CalendarDays className="h-3.5 w-3.5" />
-                                Schedule a New Fixture
-                            </span>
-                            <button
-                                type="button"
-                                onClick={() => setIsMobileQuickAddOpen(false)}
-                                className="text-[11px] font-semibold text-muted-foreground hover:text-foreground"
-                            >
-                                Cancel ✕
-                            </button>
-                        </div>
-                        <div className="grid grid-cols-2 gap-2">
-                            <Input
-                                type="date"
-                                value={quickDate}
-                                onChange={(e) => {
-                                    const d = e.target.value;
-                                    setQuickDate(d);
-                                    setQuickTime(getDefaultKickoffTime(d));
-                                }}
-                                className="h-9 text-xs bg-surface-1 border-border"
-                                required
-                            />
-                            <Input
-                                type="time"
-                                value={quickTime}
-                                onChange={(e) => setQuickTime(e.target.value)}
-                                className="h-9 text-xs bg-surface-1 border-border"
-                            />
-                            <button
-                                type="button"
-                                onClick={() => setQuickIsHome(h => !h)}
-                                className={`h-9 px-3 rounded-lg text-xs font-black border transition-colors ${
-                                    quickIsHome
-                                        ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
-                                        : "bg-sky-500/15 text-sky-400 border-sky-500/30"
-                                }`}
-                            >
-                                {quickIsHome ? "HOME (H)" : "AWAY (A)"}
-                            </button>
-                            <select
-                                value={quickCompetition}
-                                onChange={(e) => setQuickCompetition(e.target.value)}
-                                className="h-9 rounded-lg border border-border bg-surface-1 px-2.5 text-xs text-foreground font-semibold outline-none"
-                            >
-                                <option value="League">League</option>
-                                <option value="Middlesex Cup">Cup</option>
-                                <option value="Friendly">Friendly</option>
-                            </select>
-                            <Input
-                                type="text"
-                                list="known-opponents-list"
-                                placeholder="Enter opponent to schedule new match..."
-                                value={quickOpponent}
-                                onChange={(e) => setQuickOpponent(e.target.value)}
-                                className="h-9 text-xs bg-surface-1 border-border col-span-2 font-medium"
-                                required
-                            />
-                        </div>
-                        <Button
-                            type="submit"
-                            size="sm"
-                            disabled={isQuickAdding || !quickOpponent.trim()}
-                            className="w-full h-9 bg-brand hover:bg-brand/90 text-brand-foreground font-bold text-xs"
-                        >
-                            <Plus className="h-3.5 w-3.5 mr-1" />
-                            Create &amp; Add Fixture to Schedule
-                        </Button>
-                    </form>
-                )}
-            </div>
-
-            {/* ================================================================= */}
-            {/* MOBILE SUB-TABS, SEARCH & SCROLLABLE FILTERS (< 768px)            */}
-            {/* ================================================================= */}
-            <div className="md:hidden space-y-2.5 pb-2 border-b border-border">
-                {/* Full-Width 3-Tab Switcher */}
-                <div className="grid grid-cols-3 gap-1 bg-surface-1 p-1 rounded-xl border border-border">
-                    <button
-                        type="button"
-                        onClick={() => setViewSection("all")}
-                        className={`py-2 rounded-lg text-xs font-extrabold transition-colors text-center ${
-                            viewSection === "all"
-                                ? "bg-brand text-brand-foreground shadow-sm"
-                                : "text-muted-foreground hover:text-foreground"
-                        }`}
-                    >
-                        All ({upcomingMatches.length + pastMatches.length})
-                    </button>
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 pb-3 border-b border-border">
+                <div className="grid grid-cols-2 gap-1 bg-surface-1 p-1 rounded-xl border border-border sm:w-[300px] shrink-0">
                     <button
                         type="button"
                         onClick={() => setViewSection("upcoming")}
-                        className={`py-2 rounded-lg text-xs font-extrabold transition-colors text-center ${
+                        className={`py-1.5 rounded-lg text-xs font-bold transition-colors ${
                             viewSection === "upcoming"
                                 ? "bg-brand text-brand-foreground shadow-sm"
                                 : "text-muted-foreground hover:text-foreground"
@@ -3265,7 +2633,7 @@ export default function MatchesPage() {
                     <button
                         type="button"
                         onClick={() => setViewSection("results")}
-                        className={`py-2 rounded-lg text-xs font-extrabold transition-colors text-center ${
+                        className={`py-1.5 rounded-lg text-xs font-bold transition-colors ${
                             viewSection === "results"
                                 ? "bg-brand text-brand-foreground shadow-sm"
                                 : "text-muted-foreground hover:text-foreground"
@@ -3275,341 +2643,126 @@ export default function MatchesPage() {
                     </button>
                 </div>
 
-                {/* 2-Column Search + Season Selector */}
-                <div className="grid grid-cols-[1fr_auto] gap-2">
-                    <div className="relative">
-                        <Search className="absolute left-3 top-2.5 h-4 w-4 text-brand" />
+                <div className="flex items-center gap-2 flex-1 sm:justify-end">
+                    <div className="relative flex-1 sm:max-w-xs">
+                        <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground pointer-events-none" />
                         <Input
-                            placeholder="Search fixtures by opponent..."
+                            placeholder="Search opponent..."
                             value={opponentSearch}
                             onChange={(e) => setOpponentSearch(e.target.value)}
-                            className="pl-9 pr-7 h-9 text-xs bg-surface-1 border-border rounded-xl font-medium"
+                            className="pl-9 pr-8 h-9 text-xs bg-surface-1 border-border"
                         />
                         {opponentSearch && (
                             <button
                                 type="button"
                                 onClick={() => setOpponentSearch("")}
-                                className="absolute right-2.5 top-2.5 text-xs text-muted-foreground hover:text-foreground"
+                                className="absolute right-2.5 top-2.5 text-xs text-muted-foreground hover:text-foreground font-bold"
                                 title="Clear search"
                             >
                                 ✕
                             </button>
                         )}
                     </div>
-                    <Select value={seasonFilter} onValueChange={setSeasonFilter}>
-                        <SelectTrigger className="h-9 w-[125px] text-xs bg-surface-1 border-border rounded-xl font-bold">
-                            <SelectValue placeholder="Season" />
-                        </SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="All">All Seasons</SelectItem>
-                            {availableSeasons.map(season => (
-                                <SelectItem key={season} value={season}>20{season.split('/')[0]}/{season.split('/')[1]}</SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-                </div>
 
-                {/* Horizontal Scrollable Competition Pills + Bulk Select Toggle */}
-                <div className="flex items-center justify-between gap-2 overflow-x-auto no-scrollbar pb-0.5">
-                    <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                            type="button"
-                            onClick={() => setFilterType("all")}
-                            className={`px-3 py-1 rounded-full text-[11px] font-bold transition-colors ${
-                                filterType === "all"
-                                    ? "bg-foreground text-background"
-                                    : "bg-surface-1 text-muted-foreground border border-border"
-                            }`}
-                        >
-                            All
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setFilterType("league")}
-                            className={`px-3 py-1 rounded-full text-[11px] font-bold transition-colors ${
-                                filterType === "league"
-                                    ? "bg-foreground text-background"
-                                    : "bg-surface-1 text-muted-foreground border border-border"
-                            }`}
-                        >
-                            League
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setFilterType("cup")}
-                            className={`px-3 py-1 rounded-full text-[11px] font-bold transition-colors ${
-                                filterType === "cup"
-                                    ? "bg-foreground text-background"
-                                    : "bg-surface-1 text-muted-foreground border border-border"
-                            }`}
-                        >
-                            Cups
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setFilterType("friendly")}
-                            className={`px-3 py-1 rounded-full text-[11px] font-bold transition-colors ${
-                                filterType === "friendly"
-                                    ? "bg-foreground text-background"
-                                    : "bg-surface-1 text-muted-foreground border border-border"
-                            }`}
-                        >
-                            Friendlies
-                        </button>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                        {isBulkSelectMode && selectedMatchIds.size > 0 && (
-                            <button
-                                type="button"
-                                onClick={handleBulkDelete}
-                                className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-600 text-white flex items-center gap-1"
-                            >
-                                <Trash2 className="h-3 w-3" />
-                                Delete ({selectedMatchIds.size})
-                            </button>
-                        )}
-                        <button
-                            type="button"
-                            onClick={() => {
-                                setIsBulkSelectMode(prev => !prev);
-                                setSelectedMatchIds(new Set());
-                            }}
-                            className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors flex items-center gap-1 ${
-                                isBulkSelectMode
-                                    ? "bg-brand/15 text-brand border-brand/40"
-                                    : "bg-surface-1 text-muted-foreground border-border"
-                            }`}
-                        >
-                            <CheckSquare className="h-3 w-3" />
-                            {isBulkSelectMode ? "Done" : "Select"}
-                        </button>
-                    </div>
-                </div>
-            </div>
-
-            {/* ================================================================= */}
-            {/* DESKTOP SUB-TABS, PROMINENT SEARCH & COLLAPSIBLE QUICK-ADD        */}
-            {/* ================================================================= */}
-            <div className="hidden md:flex flex-col gap-3 pb-3 border-b border-border">
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                    {/* View Section Switcher */}
-                    <div className="flex items-center gap-1 bg-surface-1 p-1 rounded-xl border border-border w-fit">
-                        <button
-                            type="button"
-                            onClick={() => setViewSection("all")}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
-                                viewSection === "all"
-                                    ? "bg-brand text-brand-foreground shadow-sm"
-                                    : "text-muted-foreground hover:text-foreground"
-                            }`}
-                        >
-                            All ({upcomingMatches.length + pastMatches.length})
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setViewSection("upcoming")}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
-                                viewSection === "upcoming"
-                                    ? "bg-brand text-brand-foreground shadow-sm"
-                                    : "text-muted-foreground hover:text-foreground"
-                            }`}
-                        >
-                            Upcoming ({upcomingMatches.length})
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setViewSection("results")}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
-                                viewSection === "results"
-                                    ? "bg-brand text-brand-foreground shadow-sm"
-                                    : "text-muted-foreground hover:text-foreground"
-                            }`}
-                        >
-                            Results &amp; Season Log ({pastMatches.length})
-                        </button>
-                    </div>
-
-                    {/* Prominent Opponent Search + Season Selector + Quick-Add Drawer Toggle */}
-                    <div className="flex flex-wrap items-center gap-2.5 flex-1 lg:justify-end">
-                        <div className="relative flex-1 min-w-[240px] max-w-sm">
-                            <Search className="absolute left-3 top-2.5 h-4 w-4 text-brand pointer-events-none" />
-                            <Input
-                                placeholder="Search fixtures &amp; results by opponent..."
-                                value={opponentSearch}
-                                onChange={(e) => setOpponentSearch(e.target.value)}
-                                className="pl-9 pr-8 h-9 text-xs bg-surface-1 border-border shadow-sm font-medium focus-visible:ring-brand"
-                            />
-                            {opponentSearch && (
-                                <button
-                                    type="button"
-                                    onClick={() => setOpponentSearch("")}
-                                    className="absolute right-2.5 top-2.5 text-xs text-muted-foreground hover:text-foreground font-bold"
-                                    title="Clear search"
-                                >
-                                    ✕
-                                </button>
-                            )}
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                            <span className="text-xs font-semibold text-muted-foreground hidden sm:inline-block">Season:</span>
-                            <Select value={seasonFilter} onValueChange={setSeasonFilter}>
-                                <SelectTrigger className="h-9 w-[135px] text-xs bg-surface-1 border-border shadow-sm font-medium">
-                                    <SelectValue placeholder="Select Season" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="All">All Seasons</SelectItem>
-                                    {availableSeasons.map(season => (
-                                        <SelectItem key={season} value={season}>20{season.split('/')[0]}/20{season.split('/')[1]}</SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        </div>
-
+                    <div className="relative shrink-0" ref={filterMenuRef}>
                         <Button
                             type="button"
-                            variant={isMobileQuickAddOpen ? "secondary" : "outline"}
+                            variant="outline"
                             size="sm"
-                            onClick={() => setIsMobileQuickAddOpen(prev => !prev)}
-                            className={`h-9 text-xs font-bold gap-1.5 ${
-                                isMobileQuickAddOpen
-                                    ? "bg-brand/15 text-brand border-brand/40"
-                                    : "border-dashed border-border hover:border-brand/50"
+                            onClick={() => setIsFilterMenuOpen(o => !o)}
+                            className={`h-9 text-xs font-bold gap-1.5 bg-surface-1 ${
+                                filterType !== "all" ? "border-brand/50 text-brand" : "border-border"
                             }`}
                         >
-                            <Plus className="h-3.5 w-3.5 text-brand" />
-                            {isMobileQuickAddOpen ? "Hide Quick-Add" : "Quick-Add Fixture"}
+                            <Filter className="h-3.5 w-3.5" />
+                            Filter
+                            {filterType !== "all" && <span className="h-1.5 w-1.5 rounded-full bg-brand" />}
+                            <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
                         </Button>
+                        {isFilterMenuOpen && (
+                            <div className="absolute right-0 top-full mt-1.5 w-64 rounded-xl border border-border bg-surface-1 p-3 shadow-xl z-40 space-y-3">
+                                <div className="space-y-1.5">
+                                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Competition</p>
+                                    <div className="grid grid-cols-2 gap-1.5">
+                                        {([
+                                            ["all", "All"],
+                                            ["league", "League"],
+                                            ["cup", "Cups"],
+                                            ["friendly", "Friendlies"],
+                                        ] as const).map(([value, label]) => (
+                                            <button
+                                                key={value}
+                                                type="button"
+                                                onClick={() => setFilterType(value)}
+                                                className={`py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                                                    filterType === value
+                                                        ? "bg-brand text-brand-foreground border-brand"
+                                                        : "bg-surface-2 text-foreground border-border hover:border-brand/40"
+                                                }`}
+                                            >
+                                                {label}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+
+                                <div className="space-y-1.5">
+                                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Season</p>
+                                    <select
+                                        value={seasonFilter}
+                                        onChange={(e) => setSeasonFilter(e.target.value)}
+                                        className="w-full h-9 rounded-lg border border-border bg-surface-2 px-2.5 text-xs font-semibold text-foreground outline-none"
+                                    >
+                                        <option value="All">All seasons</option>
+                                        {availableSeasons.map(season => (
+                                            <option key={season} value={season}>
+                                                20{season.split('/')[0]}/20{season.split('/')[1]}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+
+                                {viewSection === "results" && (
+                                    <div className="space-y-1.5">
+                                        <p className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Order</p>
+                                        <div className="grid grid-cols-2 gap-1.5">
+                                            {([
+                                                ["desc", "Newest first"],
+                                                ["asc", "Oldest first"],
+                                            ] as const).map(([value, label]) => (
+                                                <button
+                                                    key={value}
+                                                    type="button"
+                                                    onClick={() => setResultSort(value)}
+                                                    className={`py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                                                        resultSort === value
+                                                            ? "bg-brand text-brand-foreground border-brand"
+                                                            : "bg-surface-2 text-foreground border-border hover:border-brand/40"
+                                                    }`}
+                                                >
+                                                    {label}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        )}
                     </div>
                 </div>
-
-                {/* Collapsible Desktop Quick-Add Fixture Drawer (Only visible when toggled open) */}
-                {isMobileQuickAddOpen && (
-                    <form
-                        onSubmit={(e) => {
-                            handleQuickAddFixture(e);
-                            setIsMobileQuickAddOpen(false);
-                        }}
-                        className="bg-brand/5 border-2 border-dashed border-brand/35 rounded-xl p-3 shadow-sm flex flex-col gap-2.5 animate-in fade-in slide-in-from-top-1 duration-150"
-                    >
-                        <div className="flex items-center justify-between px-0.5">
-                            <div className="flex items-center gap-2">
-                                <span className="text-[11px] font-extrabold uppercase tracking-wider text-brand flex items-center gap-1.5">
-                                    <CalendarDays className="h-3.5 w-3.5" />
-                                    Schedule a New Fixture
-                                </span>
-                                <span className="text-[11px] text-muted-foreground">
-                                    Adds a new match to your fixture list (use the search box above to find existing games)
-                                </span>
-                            </div>
-                            <button
-                                type="button"
-                                onClick={() => setIsMobileQuickAddOpen(false)}
-                                className="text-xs font-semibold text-muted-foreground hover:text-foreground px-1.5 py-0.5 rounded"
-                            >
-                                Cancel ✕
-                            </button>
-                        </div>
-                        <div className="flex flex-col lg:flex-row lg:items-center gap-2">
-                            <div className="grid grid-cols-2 sm:grid-cols-5 lg:flex lg:flex-1 items-center gap-2">
-                                <Input
-                                    type="date"
-                                    value={quickDate}
-                                    onChange={(e) => {
-                                        const d = e.target.value;
-                                        setQuickDate(d);
-                                        setQuickTime(getDefaultKickoffTime(d));
-                                    }}
-                                    className="h-9 text-xs bg-surface-1 border-border lg:w-36"
-                                    required
-                                />
-                                <Input
-                                    type="time"
-                                    value={quickTime}
-                                    onChange={(e) => setQuickTime(e.target.value)}
-                                    className="h-9 text-xs bg-surface-1 border-border lg:w-28"
-                                />
-                                <button
-                                    type="button"
-                                    onClick={() => setQuickIsHome(h => !h)}
-                                    className={`h-9 px-3 rounded-md text-xs font-bold border transition-colors shrink-0 ${
-                                        quickIsHome
-                                            ? "bg-emerald-100/90 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border-emerald-400/70 dark:border-emerald-500/30 hover:bg-emerald-200/80 dark:hover:bg-emerald-500/25"
-                                            : "bg-sky-100/90 dark:bg-sky-500/15 text-sky-800 dark:text-sky-300 border-sky-400/70 dark:border-sky-500/30 hover:bg-sky-200/80 dark:hover:bg-sky-500/25"
-                                    }`}
-                                    title="Click to toggle Home / Away"
-                                >
-                                    {quickIsHome ? "HOME (H)" : "AWAY (A)"}
-                                </button>
-                                <Input
-                                    type="text"
-                                    list="known-opponents-list"
-                                    placeholder="Enter opponent to schedule new fixture against..."
-                                    value={quickOpponent}
-                                    onChange={(e) => setQuickOpponent(e.target.value)}
-                                    className="h-9 text-xs bg-surface-1 border-border col-span-2 sm:col-span-2 lg:flex-1 font-medium"
-                                    required
-                                />
-                                <select
-                                    value={quickCompetition}
-                                    onChange={(e) => setQuickCompetition(e.target.value)}
-                                    className="h-9 rounded-md border border-border bg-surface-1 px-2.5 text-xs text-foreground outline-none lg:w-32"
-                                >
-                                    <option value="League">League</option>
-                                    <option value="Middlesex Cup">Cup</option>
-                                    <option value="Friendly">Friendly</option>
-                                </select>
-                            </div>
-                            <Button
-                                type="submit"
-                                size="sm"
-                                disabled={isQuickAdding || !quickOpponent.trim()}
-                                className="h-9 bg-brand hover:bg-brand/90 text-brand-foreground font-bold text-xs shrink-0 px-4"
-                            >
-                                <Plus className="h-3.5 w-3.5 mr-1" />
-                                Create Fixture
-                            </Button>
-                        </div>
-                    </form>
-                )}
-
-                {/* Competition Pill Filters */}
-                <div className="flex flex-wrap items-center gap-1.5">
-                    <Button
-                        variant={filterType === "all" ? "secondary" : "ghost"}
-                        size="sm"
-                        onClick={() => setFilterType("all")}
-                        className="rounded-full h-7 text-xs px-3"
-                    >
-                        All Competitions
-                    </Button>
-                    <Button
-                        variant={filterType === "league" ? "secondary" : "ghost"}
-                        size="sm"
-                        onClick={() => setFilterType("league")}
-                        className="rounded-full h-7 text-xs px-3"
-                    >
-                        League
-                    </Button>
-                    <Button
-                        variant={filterType === "cup" ? "secondary" : "ghost"}
-                        size="sm"
-                        onClick={() => setFilterType("cup")}
-                        className="rounded-full h-7 text-xs px-3"
-                    >
-                        Cups
-                    </Button>
-                    <Button
-                        variant={filterType === "friendly" ? "secondary" : "ghost"}
-                        size="sm"
-                        onClick={() => setFilterType("friendly")}
-                        className="rounded-full h-7 text-xs px-3"
-                    >
-                        Friendlies
-                    </Button>
-                </div>
             </div>
+
+            {/* Next Match (shown once, Upcoming tab only) */}
+            {viewSection === "upcoming" && upcomingMatches.length > 0 && (
+                <NextMatchHero
+                    match={upcomingMatches[0]}
+                    leagueTeams={leagueTeams}
+                    onManageMatch={handleEditMatch}
+                    onShareMatch={handleOpenShare}
+                    onDeleteMatch={handleDeleteMatch}
+                    onQuickLogResult={(m) => setQuickResultMatch(m)}
+                />
+            )}
 
             {/* Paste / Import Modal (#1, #2, #5) */}
             <FootballDataImportCentre
@@ -3636,27 +2789,42 @@ export default function MatchesPage() {
                 onSaved={fetchMatches}
             />
 
-            {/* Upcoming Fixtures List — keeps Next Match visible with 'NEXT UP' badge (#7) */}
-            {(viewSection === "all" || viewSection === "upcoming") && (
+            {/* Upcoming list (next match already shown above) */}
+            {viewSection === "upcoming" && upcomingMatches.length !== 1 && (
                 <UpcomingFixtures
-                    matches={upcomingMatches}
+                    matches={upcomingMatches.slice(1)}
+                    title={upcomingMatches.length > 1 ? "Later Fixtures" : "Upcoming Fixtures"}
                     renderCard={(match) => (
-                        <MatchCard
-                            key={match.id}
-                            match={match}
-                            isPast={false}
-                            isNextUp={upcomingMatches[0]?.id === match.id}
-                        />
+                        <MatchCard key={match.id} match={match} isPast={false} />
                     )}
                 />
             )}
 
-            {/* Recent Results & Season Log */}
-            {(viewSection === "all" || viewSection === "results") && (
-                <RecentResults
-                    matches={pastMatches}
-                    renderCard={(match) => <MatchCard key={match.id} match={match} isPast={true} />}
-                />
+            {/* Results */}
+            {viewSection === "results" && (
+                <div className="space-y-3">
+                    {mobileSeasonStats.played > 0 && (
+                        <p className="text-xs font-semibold text-muted-foreground">
+                            <span className="text-foreground font-bold">{mobileSeasonStats.played}P</span>
+                            {" • "}
+                            <span className="text-emerald-600 dark:text-emerald-400 font-bold">{mobileSeasonStats.wins}W</span>{" "}
+                            <span className="text-amber-600 dark:text-amber-400 font-bold">{mobileSeasonStats.draws}D</span>{" "}
+                            <span className="text-rose-600 dark:text-rose-400 font-bold">{mobileSeasonStats.losses}L</span>
+                            {" • "}GF <span className="text-foreground font-bold">{mobileSeasonStats.gf}</span>
+                            {" "}GA <span className="text-foreground font-bold">{mobileSeasonStats.ga}</span>
+                        </p>
+                    )}
+                    {pastMatches.length > 0 ? (
+                        <RecentResults
+                            matches={pastMatches}
+                            renderCard={(match) => <MatchCard key={match.id} match={match} isPast={true} />}
+                        />
+                    ) : (
+                        <div className="text-center py-12 text-sm text-muted-foreground border-2 border-dashed border-border rounded-xl bg-surface-1/50">
+                            No results match your filters.
+                        </div>
+                    )}
+                </div>
             )}
 
             {/* Share WhatsApp Poll Modal */}
