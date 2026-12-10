@@ -48,6 +48,7 @@ import {
     Building2,
     Clock,
     Pencil,
+    MoreHorizontal,
 } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -101,6 +102,22 @@ export default function SquadPage() {
     const [positionFilter, setPositionFilter] = useState<"All" | "GK" | "DEF" | "MID" | "FWD" | "TBC">("All");
     const [showAvailableOnly, setShowAvailableOnly] = useState(false);
     const [showLoanOnly, setShowLoanOnly] = useState(false);
+    const [showOutOnly, setShowOutOnly] = useState(false);
+    const [isSquadMenuOpen, setIsSquadMenuOpen] = useState(false);
+    const [isSquadFilterOpen, setIsSquadFilterOpen] = useState(false);
+    const [deleteAllConfirmText, setDeleteAllConfirmText] = useState("");
+
+    // Close the ⋯ menu / filter panel when tapping outside them
+    useEffect(() => {
+        if (!isSquadMenuOpen && !isSquadFilterOpen) return;
+        const handleOutside = (e: MouseEvent) => {
+            const target = e.target as HTMLElement;
+            if (isSquadMenuOpen && !target.closest?.("[data-squad-menu]")) setIsSquadMenuOpen(false);
+            if (isSquadFilterOpen && !target.closest?.("[data-squad-filter]")) setIsSquadFilterOpen(false);
+        };
+        document.addEventListener("mousedown", handleOutside);
+        return () => document.removeEventListener("mousedown", handleOutside);
+    }, [isSquadMenuOpen, isSquadFilterOpen]);
     const [squadViewMode, setSquadViewMode] = useState<"active" | "former">("active");
     const [displayLayout, setDisplayLayout] = useState<"grid" | "table">("table");
     const [tableSortField, setTableSortField] = useState<TableSortField>("position");
@@ -1563,7 +1580,8 @@ export default function SquadPage() {
             (player.secondaryPositions || []).some((secPos) => matchesSinglePos(secPos));
         const matchesAvailability = squadViewMode === "former" || !showAvailableOnly || player.medicalStatus === "Available";
         const matchesLoan = !showLoanOnly || (player.registrationType === "Loan" && !player.isParentClub);
-        return matchesSearch && matchesSquad && matchesPosition && matchesAvailability && matchesLoan;
+        const matchesOut = squadViewMode === "former" || !showOutOnly || (player.medicalStatus || "Available") !== "Available";
+        return matchesSearch && matchesSquad && matchesPosition && matchesAvailability && matchesLoan && matchesOut;
     });
 
     const positionOrder: Record<string, number> = { "GK": 1, "DEF": 2, "LB": 3, "CB": 4, "LCB": 5, "RCB": 6, "RB": 7, "LWB": 8, "RWB": 9, "CDM": 10, "MID": 11, "CM": 12, "LM": 13, "RM": 14, "CAM": 15, "LW": 16, "RW": 17, "FWD": 18, "CF": 19, "ST": 20 };
@@ -1898,6 +1916,295 @@ export default function SquadPage() {
 
     const isSelectionUiActive = isBulkMode || selectedPlayerIds.length > 0;
 
+    // ── Streamlined squad header helpers (status line, ⋯ menu, filter panel) ──
+    const squadAvailableCount = activeSquadPlayers.filter((p) => p.medicalStatus === "Available").length;
+    const squadOutCount = activeSquadPlayers.filter((p) => (p.medicalStatus || "Available") !== "Available").length;
+    const squadSortLabels: Partial<Record<TableSortField, string>> = {
+        position: "By position",
+        apps: "Most apps",
+        goals: "Most goals",
+        assists: "Most assists",
+        name: "A–Z",
+    };
+
+    const openNewPlayerForm = () =>
+        setEditingPlayer({
+            id: "new",
+            firstName: "",
+            lastName: "",
+            position: "GK",
+            squadNumber: 0,
+            age: 0,
+            nationality: "English",
+            squad: currentSquads[0],
+            medicalStatus: "Available",
+            availability: true,
+            contractExpiry: "",
+            appearances: 0,
+            goals: 0,
+            assists: 0,
+            imageUrl: "",
+            isInTrainingSquad: true,
+            isInMatchdayTracker: false,
+            isContracted: false,
+            contractAmount: 0,
+            contractFrequency: "Weekly",
+            contractStartDate: "",
+            contractEndDate: "",
+            subsBillingModel: "Monthly",
+            subsCustomAmount: 0,
+            holidayStart: "",
+            holidayEnd: "",
+        });
+
+    const renderSquadStatusLine = () => {
+        if (squadViewMode === "former") {
+            return (
+                <p className="text-xs md:text-sm text-muted-foreground">
+                    <span className="font-semibold text-amber-600 dark:text-amber-400">
+                        {formerSquadPlayers.length} former player{formerSquadPlayers.length === 1 ? "" : "s"}
+                    </span>
+                    {" • "}
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setSquadViewMode("active");
+                            setSelectedPlayerIds([]);
+                        }}
+                        className="font-semibold text-foreground hover:text-brand underline-offset-2 hover:underline"
+                    >
+                        Back to active squad
+                    </button>
+                </p>
+            );
+        }
+        return (
+            <p className="text-xs md:text-sm text-muted-foreground flex items-center gap-1 flex-wrap">
+                <span>
+                    <span className="font-semibold text-foreground">{activeSquadPlayers.length}</span> players
+                </span>
+                <span>•</span>
+                <span>
+                    <span className="font-semibold text-status-success">{squadAvailableCount}</span> available
+                </span>
+                {squadOutCount > 0 && (
+                    <>
+                        <span>•</span>
+                        <button
+                            type="button"
+                            onClick={() => setShowOutOnly((v) => !v)}
+                            className={`rounded-md px-1.5 py-0.5 transition-colors ${
+                                showOutOnly
+                                    ? "bg-red-500/10 text-red-600 dark:text-red-400 font-semibold"
+                                    : "hover:text-foreground"
+                            }`}
+                            title={showOutOnly ? "Show everyone" : "Show only injured, suspended and away players"}
+                        >
+                            <span className="font-semibold text-status-error">{squadOutCount}</span> out
+                            {showOutOnly && <X className="inline w-3 h-3 ml-1 -mt-0.5" />}
+                        </button>
+                    </>
+                )}
+                {(activeOnLoanCount > 0 || showLoanOnly) && (
+                    <>
+                        <span>•</span>
+                        <button
+                            type="button"
+                            onClick={() => setShowLoanOnly((prev) => !prev)}
+                            className={`rounded-md px-1.5 py-0.5 transition-colors ${
+                                showLoanOnly
+                                    ? "bg-purple-500/10 text-purple-700 dark:text-purple-300 font-semibold"
+                                    : "hover:text-foreground"
+                            }`}
+                        >
+                            <span className="font-semibold">{activeOnLoanCount}</span> on loan
+                            {showLoanOnly && <X className="inline w-3 h-3 ml-1 -mt-0.5" />}
+                        </button>
+                    </>
+                )}
+            </p>
+        );
+    };
+
+    const squadMenuItemClass =
+        "w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-foreground hover:bg-surface-2 text-left cursor-pointer";
+
+    const renderSquadMoreMenu = () => (
+        <div className="absolute right-0 top-full mt-1.5 w-64 rounded-xl border border-border bg-surface-1 p-1.5 shadow-xl z-50 space-y-0.5">
+            <button
+                type="button"
+                className={squadMenuItemClass}
+                onClick={() => {
+                    setIsSquadMenuOpen(false);
+                    handleCopySquadSelfFillLink();
+                }}
+            >
+                {copiedSelfFillLink ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-500" />
+                ) : (
+                    <Share2 className="w-3.5 h-3.5 text-emerald-600" />
+                )}
+                {copiedSelfFillLink ? "Link copied ✓" : "Copy new player link"}
+            </button>
+            <button
+                type="button"
+                className={squadMenuItemClass}
+                onClick={() => {
+                    setIsSquadMenuOpen(false);
+                    fileInputRef.current?.click();
+                }}
+            >
+                <UploadCloud className="w-3.5 h-3.5 text-muted-foreground" /> Import CSV
+            </button>
+            <button
+                type="button"
+                className={squadMenuItemClass}
+                onClick={() => {
+                    setIsSquadMenuOpen(false);
+                    if (isSelectionUiActive) {
+                        setIsBulkMode(false);
+                        setSelectedPlayerIds([]);
+                    } else {
+                        setIsBulkMode(true);
+                    }
+                }}
+            >
+                <CheckSquare className="w-3.5 h-3.5 text-muted-foreground" />
+                {isSelectionUiActive ? "Done selecting" : "Select players"}
+            </button>
+            <button
+                type="button"
+                className={squadMenuItemClass}
+                onClick={() => {
+                    setIsSquadMenuOpen(false);
+                    setIsManageSquadsOpen(true);
+                }}
+            >
+                <Settings className="w-3.5 h-3.5 text-muted-foreground" /> Manage squads
+            </button>
+            {filteredPlayers.length > 0 && (
+                <>
+                    <div className="my-1 border-t border-border" />
+                    <button
+                        type="button"
+                        className={`${squadMenuItemClass} text-red-600 dark:text-red-400`}
+                        onClick={() => {
+                            setIsSquadMenuOpen(false);
+                            setDeleteAllConfirmText("");
+                            setBulkDeleteDialogMode("all");
+                        }}
+                    >
+                        <Trash2 className="w-3.5 h-3.5" /> Delete all listed players ({filteredPlayers.length})…
+                    </button>
+                </>
+            )}
+        </div>
+    );
+
+    const squadFilterActiveCount =
+        (squadViewMode === "former" ? 1 : 0) +
+        (includeFriendlies ? 1 : 0) +
+        (tableSortField !== "position" ? 1 : 0);
+
+    const squadFilterChipClass = (active: boolean) =>
+        `py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+            active
+                ? "bg-brand text-brand-foreground border-brand"
+                : "bg-surface-2 text-foreground border-border hover:border-brand/40"
+        }`;
+
+    const renderSquadFilterPanel = (isMobile: boolean) => (
+        <div className="absolute right-0 top-full mt-1.5 w-72 rounded-xl border border-border bg-surface-1 p-3 shadow-xl z-50 space-y-3">
+            <div className="space-y-1.5">
+                <p className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Players</p>
+                <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setSquadViewMode("active");
+                            setSelectedPlayerIds([]);
+                        }}
+                        className={squadFilterChipClass(squadViewMode === "active")}
+                    >
+                        Active ({activeSquadPlayers.length})
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setSquadViewMode("former");
+                            setSelectedPlayerIds([]);
+                            setShowOutOnly(false);
+                        }}
+                        className={squadFilterChipClass(squadViewMode === "former")}
+                    >
+                        Former ({formerSquadPlayers.length})
+                    </button>
+                </div>
+            </div>
+
+            {!isMobile && (
+                <div className="space-y-1.5">
+                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Position</p>
+                    <div className="grid grid-cols-3 gap-1.5">
+                        {positionFilterOptions.map((pos) => (
+                            <button
+                                key={pos}
+                                type="button"
+                                onClick={() => setPositionFilter(pos)}
+                                className={squadFilterChipClass(positionFilter === pos)}
+                            >
+                                {pos}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            )}
+
+            <div className="space-y-1.5">
+                <p className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Stats count</p>
+                <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                        type="button"
+                        onClick={() => {
+                            if (includeFriendlies) toggleIncludeFriendlies();
+                        }}
+                        className={squadFilterChipClass(!includeFriendlies)}
+                    >
+                        Competitive only
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            if (!includeFriendlies) toggleIncludeFriendlies();
+                        }}
+                        className={squadFilterChipClass(includeFriendlies)}
+                    >
+                        Incl. friendlies
+                    </button>
+                </div>
+            </div>
+
+            <div className="space-y-1.5">
+                <p className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Sort</p>
+                <div className="grid grid-cols-2 gap-1.5">
+                    {(["position", "apps", "goals", "assists", "name"] as TableSortField[]).map((field) => (
+                        <button
+                            key={field}
+                            type="button"
+                            onClick={() => {
+                                setTableSortField(field);
+                                setTableSortAsc(field === "position" || field === "name");
+                            }}
+                            className={squadFilterChipClass(tableSortField === field)}
+                        >
+                            {squadSortLabels[field]}
+                        </button>
+                    ))}
+                </div>
+            </div>
+        </div>
+    );
+
     const renderBulkActionToolbar = (isMobile = false) => {
         if (!isSelectionUiActive) return null;
         return (
@@ -1982,7 +2289,10 @@ export default function SquadPage() {
                             variant="outline"
                             size="sm"
                             disabled={isBulkDeleting}
-                            onClick={() => setBulkDeleteDialogMode("all")}
+                            onClick={() => {
+                                setDeleteAllConfirmText("");
+                                setBulkDeleteDialogMode("all");
+                            }}
                             className="h-8 text-xs font-bold text-red-600 border-red-500/35 hover:bg-red-500/10 gap-1.5"
                         >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -2395,251 +2705,75 @@ export default function SquadPage() {
                     </button>
                 </div>
             )}
+            <input type="file" ref={fileInputRef} onChange={handleCSVImport} accept=".csv" className="hidden" />
             {/* =====================================================================
                 MOBILE SQUAD VIEW (< 768px) — Fantasy Football Hub / FotMob Style
                ===================================================================== */}
             <div className="md:hidden flex flex-col">
-                {/* 1. Compact Mobile Top Header */}
+                {/* 1. Compact Mobile Header: title, status line and ⋯ menu */}
                 <div className="px-4 pt-4 pb-3 bg-surface-1 border-b border-border space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                        <h1 className="text-xl font-black text-foreground tracking-tight leading-none">
-                            Squad
-                        </h1>
-
-                        <div className="flex items-center gap-1.5">
-                            <Button
-                                variant={includeFriendlies ? "secondary" : "outline"}
-                                size="sm"
-                                onClick={toggleIncludeFriendlies}
-                                className="h-8 px-2.5 text-[11px] font-semibold"
-                                title={includeFriendlies ? "Including Friendlies" : "Competitive Only"}
-                            >
-                                {includeFriendlies ? "⚽ All" : "🏆 Comp"}
-                            </Button>
+                    <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 space-y-1">
+                            <h1 className="text-xl font-black text-foreground tracking-tight leading-none">
+                                Squad
+                            </h1>
+                            {renderSquadStatusLine()}
+                        </div>
+                        <div className="relative shrink-0" data-squad-menu>
                             <Button
                                 type="button"
-                                variant={isSelectionUiActive ? "secondary" : "outline"}
-                                size="sm"
-                                onClick={() => {
-                                    if (isSelectionUiActive) {
-                                        setIsBulkMode(false);
-                                        setSelectedPlayerIds([]);
-                                    } else {
-                                        setIsBulkMode(true);
-                                    }
-                                }}
-                                className="h-8 px-2.5 text-[11px] font-semibold gap-1"
-                                title="Select multiple players"
-                            >
-                                <CheckSquare className="w-3.5 h-3.5" />
-                                {isSelectionUiActive ? `Done${selectedPlayerIds.length > 0 ? ` (${selectedPlayerIds.length})` : ""}` : "Select"}
-                            </Button>
-                            {filteredPlayers.length > 0 && !isSelectionUiActive && (
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="icon"
-                                    onClick={() => setBulkDeleteDialogMode("all")}
-                                    className="h-8 w-8 border-red-500/30 text-red-600 hover:bg-red-500/10"
-                                    title={`Delete all ${filteredPlayers.length} listed players`}
-                                >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                </Button>
-                            )}
-                            <Button
-                                onClick={() => setIsManageSquadsOpen(true)}
                                 variant="outline"
                                 size="icon"
-                                className="h-8 w-8"
-                                title="Manage Squads"
+                                onClick={() => {
+                                    setIsSquadFilterOpen(false);
+                                    setIsSquadMenuOpen((o) => !o);
+                                }}
+                                className="h-9 w-9"
+                                title="More options"
                             >
-                                <Settings className="w-3.5 h-3.5" />
+                                <MoreHorizontal className="w-4 h-4" />
                             </Button>
-                            <Button
-                                size="sm"
-                                className="bg-brand text-brand-foreground hover:bg-brand/90 h-8 px-3 text-xs font-bold shadow-xs"
-                                onClick={() =>
-                                    setEditingPlayer({
-                                        id: "new",
-                                        firstName: "",
-                                        lastName: "",
-                                        position: "GK",
-                                        squadNumber: 0,
-                                        age: 0,
-                                        nationality: "English",
-                                        squad: currentSquads[0],
-                                        medicalStatus: "Available",
-                                        availability: true,
-                                        contractExpiry: "",
-                                        appearances: 0,
-                                        goals: 0,
-                                        assists: 0,
-                                        imageUrl: "",
-                                        isInTrainingSquad: true,
-                                        isInMatchdayTracker: false,
-                                        isContracted: false,
-                                        contractAmount: 0,
-                                        contractFrequency: "Weekly",
-                                        contractStartDate: "",
-                                        contractEndDate: "",
-                                        subsBillingModel: "Monthly",
-                                        subsCustomAmount: 0,
-                                        holidayStart: "",
-                                        holidayEnd: "",
-                                    })
-                                }
-                            >
-                                <Plus className="h-3.5 w-3.5 mr-1" /> Add
-                            </Button>
+                            {isSquadMenuOpen && renderSquadMoreMenu()}
                         </div>
                     </div>
 
-                    {/* Structured 4-Column Squad Status Strip */}
-                    <div className="grid grid-cols-4 divide-x divide-border rounded-xl border border-border bg-background shadow-2xs overflow-hidden text-center">
-                        <div className="py-2 px-1">
-                            <p className="text-sm font-black text-foreground leading-none">
-                                {activeSquadPlayers.length}
-                            </p>
-                            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mt-1">
-                                Active
-                            </p>
-                        </div>
-                        <div className="py-2 px-1">
-                            <p className="text-sm font-black text-status-success leading-none">
-                                {activeSquadPlayers.filter((p) => p.medicalStatus === "Available").length}
-                            </p>
-                            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mt-1">
-                                Fit
-                            </p>
-                        </div>
-                        <div className="py-2 px-1">
-                            <p className="text-sm font-black text-status-error leading-none">
-                                {activeInjuredCount + activeSuspendedCount}
-                            </p>
-                            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mt-1">
-                                {activeSuspendedCount > 0 ? "Inj / Susp" : "Injured"}
-                            </p>
-                        </div>
-                        <div className="py-2 px-1">
-                            <p className="text-sm font-black text-blue-500 leading-none">
-                                {activeHolidayCount + activeParentClubCount}
-                            </p>
-                            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mt-1">
-                                Away
-                            </p>
-                        </div>
-                    </div>
-
-                    {/* Quick WhatsApp Player Self-Fill Link Banner */}
-                    <button
-                        type="button"
-                        onClick={handleCopySquadSelfFillLink}
-                        className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-xs font-bold active:scale-[0.99] transition-all"
-                    >
-                        <span className="inline-flex items-center gap-1.5 truncate">
-                            {copiedSelfFillLink ? (
-                                <Check className="w-3.5 h-3.5 shrink-0" />
-                            ) : (
-                                <Share2 className="w-3.5 h-3.5 shrink-0" />
-                            )}
-                            <span className="truncate">
-                                {copiedSelfFillLink
-                                    ? "Copied! Send to New Players on WhatsApp ✓"
-                                    : `New Player Registration Link${activeTab && activeTab !== "All" ? ` (${activeTab})` : ""}`}
-                            </span>
-                        </span>
-                        <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-emerald-500/15 shrink-0">
-                            {copiedSelfFillLink ? "Copied" : "Copy"}
-                        </span>
-                    </button>
-
-                    {/* 2. Squad Tabs Strip */}
-                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar -mx-4 px-4 pt-0.5">
-                        <button
-                            type="button"
-                            onClick={() => setActiveTab("All")}
-                            className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-colors ${
-                                activeTab === "All"
-                                    ? "bg-foreground text-background shadow-xs"
-                                    : "bg-surface-2 text-muted-foreground"
-                            }`}
-                        >
-                            All Players
-                        </button>
-                        {currentSquads.map((squad) => (
+                    {/* 2. Team tabs (only when the club has more than one squad) */}
+                    {currentSquads.length > 1 && (
+                        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar -mx-4 px-4">
                             <button
-                                key={squad}
                                 type="button"
-                                onClick={() => setActiveTab(squad)}
+                                onClick={() => setActiveTab("All")}
                                 className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-colors ${
-                                    activeTab === squad
+                                    activeTab === "All"
                                         ? "bg-foreground text-background shadow-xs"
                                         : "bg-surface-2 text-muted-foreground"
                                 }`}
                             >
-                                {squad}
+                                All Players
                             </button>
-                        ))}
-                    </div>
+                            {currentSquads.map((squad) => (
+                                <button
+                                    key={squad}
+                                    type="button"
+                                    onClick={() => setActiveTab(squad)}
+                                    className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-colors ${
+                                        activeTab === squad
+                                            ? "bg-foreground text-background shadow-xs"
+                                            : "bg-surface-2 text-muted-foreground"
+                                    }`}
+                                >
+                                    {squad}
+                                </button>
+                            ))}
+                        </div>
+                    )}
 
-                    {/* 3. Full-Width Active vs Former Players Toggle (Never Cut Off on Mobile) */}
-                    <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-background border border-border">
-                        <button
-                            type="button"
-                            onClick={() => {
-                                setSquadViewMode("active");
-                                setSelectedPlayerIds([]);
-                            }}
-                            className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-bold transition-all ${
-                                squadViewMode === "active"
-                                    ? "bg-foreground text-background shadow-xs"
-                                    : "text-muted-foreground hover:text-foreground"
-                            }`}
-                        >
-                            <Users className="w-3.5 h-3.5 shrink-0" />
-                            <span>Active Squad</span>
-                            <span
-                                className={`text-[10px] px-1.5 py-0.5 rounded-full leading-none ${
-                                    squadViewMode === "active"
-                                        ? "bg-background/20 text-background"
-                                        : "bg-surface-2 text-muted-foreground"
-                                }`}
-                            >
-                                {activeSquadPlayers.length}
-                            </span>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => {
-                                setSquadViewMode("former");
-                                setSelectedPlayerIds([]);
-                            }}
-                            className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-bold transition-all ${
-                                squadViewMode === "former"
-                                    ? "bg-amber-500 text-white shadow-xs"
-                                    : "text-muted-foreground hover:text-foreground"
-                            }`}
-                        >
-                            <Archive className="w-3.5 h-3.5 shrink-0" />
-                            <span>Former Players</span>
-                            <span
-                                className={`text-[10px] px-1.5 py-0.5 rounded-full leading-none ${
-                                    squadViewMode === "former"
-                                        ? "bg-white/25 text-white"
-                                        : "bg-surface-2 text-muted-foreground"
-                                }`}
-                            >
-                                {formerSquadPlayers.length}
-                            </span>
-                        </button>
-                    </div>
-
-                    {/* 4. Search + Position & Sort Pills */}
-                    <div className="space-y-2">
-                        <div className="relative">
+                    {/* 3. Search + Filter */}
+                    <div className="flex items-center gap-2">
+                        <div className="relative flex-1">
                             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
                             <Input
-                                placeholder="Search player name or #..."
+                                placeholder="Search players..."
                                 className="pl-8 pr-8 h-9 text-xs bg-background border-border rounded-lg"
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
@@ -2654,50 +2788,43 @@ export default function SquadPage() {
                                 </button>
                             )}
                         </div>
-
-                        <div className="flex items-center justify-between gap-1.5">
-                            {/* Position Filter Pills */}
-                            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
-                                {positionFilterOptions.map((pos) => (
-                                    <button
-                                        key={pos}
-                                        type="button"
-                                        onClick={() => setPositionFilter(pos)}
-                                        className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors shrink-0 ${
-                                            positionFilter === pos
-                                                ? "bg-brand text-brand-foreground shadow-xs"
-                                                : "bg-background border border-border text-muted-foreground"
-                                        }`}
-                                    >
-                                        {pos}
-                                    </button>
-                                ))}
-                            </div>
-
-                            {/* Sort Pill */}
-                            <button
+                        <div className="relative shrink-0" data-squad-filter>
+                            <Button
                                 type="button"
+                                variant="outline"
+                                size="sm"
                                 onClick={() => {
-                                    const order: TableSortField[] = ["position", "apps", "goals", "assists", "name"];
-                                    const nextIdx = (order.indexOf(tableSortField) + 1) % order.length;
-                                    const nextField = order[nextIdx];
-                                    setTableSortField(nextField);
-                                    setTableSortAsc(nextField === "position" || nextField === "name");
+                                    setIsSquadMenuOpen(false);
+                                    setIsSquadFilterOpen((o) => !o);
                                 }}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-background border border-border text-foreground whitespace-nowrap shrink-0"
+                                className={`h-9 px-3 text-xs font-bold gap-1.5 ${
+                                    squadFilterActiveCount > 0 ? "border-brand/50 text-brand" : ""
+                                }`}
                             >
-                                <ArrowUpDown className="w-3 h-3 text-muted-foreground" />
-                                {tableSortField === "position"
-                                    ? "By Pos"
-                                    : tableSortField === "apps"
-                                    ? "Top Apps"
-                                    : tableSortField === "goals"
-                                    ? "Top Goals"
-                                    : tableSortField === "assists"
-                                    ? "Top Asts"
-                                    : "A–Z"}
-                            </button>
+                                <Filter className="w-3.5 h-3.5" />
+                                Filter
+                                {squadFilterActiveCount > 0 && <span className="h-1.5 w-1.5 rounded-full bg-brand" />}
+                            </Button>
+                            {isSquadFilterOpen && renderSquadFilterPanel(true)}
                         </div>
+                    </div>
+
+                    {/* 4. Position pills */}
+                    <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                        {positionFilterOptions.map((pos) => (
+                            <button
+                                key={pos}
+                                type="button"
+                                onClick={() => setPositionFilter(pos)}
+                                className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors shrink-0 ${
+                                    positionFilter === pos
+                                        ? "bg-brand text-brand-foreground shadow-xs"
+                                        : "bg-background border border-border text-muted-foreground"
+                                }`}
+                            >
+                                {pos}
+                            </button>
+                        ))}
                     </div>
                 </div>
 
@@ -2803,202 +2930,78 @@ export default function SquadPage() {
                 DESKTOP SQUAD VIEW (>= 768px) — Untouched
                ===================================================================== */}
             <div className="hidden md:block">
-            <PageHeader 
-                title="Squad" 
-                description="Manage player profiles, availability, and stats."
-            >
-                <Button 
-                    variant={includeFriendlies ? "secondary" : "outline"} 
-                    onClick={toggleIncludeFriendlies}
-                    className="text-xs h-9 shadow-sm"
-                >
-                    {includeFriendlies ? "⚽ Including Friendlies" : "🏆 Competitive Only"}
-                </Button>
-                <Button 
-                    variant="outline" 
-                    onClick={() => fileInputRef.current?.click()}
-                    className="text-xs h-9 shadow-sm"
-                >
-                    Import CSV
-                </Button>
-                <Button
-                    variant="outline"
-                    onClick={handleCopySquadSelfFillLink}
-                    className="text-xs h-9 shadow-sm gap-1.5"
-                    title="Copy a registration link to send to new players or trialists joining the squad"
-                >
-                    {copiedSelfFillLink ? (
-                        <>
-                            <Check className="w-3.5 h-3.5 text-emerald-500" />
-                            <span>Copied Link ✓</span>
-                        </>
-                    ) : (
-                        <>
-                            <Share2 className="w-3.5 h-3.5 text-emerald-600" />
-                            <span>New Player Link</span>
-                        </>
-                    )}
-                </Button>
-                <input type="file" ref={fileInputRef} onChange={handleCSVImport} accept=".csv" className="hidden" />
-                <Button
-                    type="button"
-                    variant={isSelectionUiActive ? "secondary" : "outline"}
-                    onClick={() => {
-                        if (isSelectionUiActive) {
-                            setIsBulkMode(false);
-                            setSelectedPlayerIds([]);
-                        } else {
-                            setIsBulkMode(true);
-                        }
-                    }}
-                    className="text-xs h-9 shadow-sm gap-1.5"
-                    title="Select multiple players to update or delete in bulk"
-                >
-                    <CheckSquare className="w-3.5 h-3.5" />
-                    <span>
-                        {isSelectionUiActive
-                            ? `Done Selecting${selectedPlayerIds.length > 0 ? ` (${selectedPlayerIds.length})` : ""}`
-                            : "Select Players"}
-                    </span>
-                </Button>
-                {filteredPlayers.length > 0 && (
+            {/* Header: title + status line on the left, Add Player + ⋯ on the right */}
+            <div className="flex items-start justify-between gap-4 mb-5">
+                <div className="min-w-0 space-y-1.5">
+                    <h1 className="cf-page-title">Squad</h1>
+                    {renderSquadStatusLine()}
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
                     <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() => setBulkDeleteDialogMode("all")}
-                        className="text-xs h-9 shadow-sm gap-1.5 border-red-500/30 text-red-600 hover:bg-red-500/10 hover:text-red-700"
-                        title={`Permanently delete all ${filteredPlayers.length} currently listed players`}
+                        className="bg-brand text-brand-foreground hover:bg-brand/90 text-xs h-9 shadow-sm"
+                        onClick={openNewPlayerForm}
                     >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Delete All ({filteredPlayers.length})</span>
+                        <Plus className="h-4 w-4 mr-2" /> Add Player
                     </Button>
-                )}
-                <Button onClick={() => setIsManageSquadsOpen(true)} variant="outline" size="icon" className="h-9 w-9 shadow-sm">
-                    <Settings className="w-4 h-4" />
-                </Button>
-                <Button className="bg-brand text-brand-foreground hover:bg-brand/90 text-xs h-9 shadow-sm" onClick={() => setEditingPlayer({ id: "new", firstName: "", lastName: "", position: "GK", squadNumber: 0, age: 0, nationality: "English", squad: currentSquads[0], medicalStatus: "Available", availability: true, contractExpiry: "", appearances: 0, goals: 0, assists: 0, imageUrl: "", isInTrainingSquad: true, isInMatchdayTracker: false, isContracted: false, contractAmount: 0, contractFrequency: "Weekly", contractStartDate: "", contractEndDate: "", subsBillingModel: "Monthly", subsCustomAmount: 0, holidayStart: "", holidayEnd: "" })}>
-                    <Plus className="h-4 w-4 mr-2" /> Add Player
-                </Button>
-            </PageHeader>
+                    <div className="relative" data-squad-menu>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="icon"
+                            onClick={() => {
+                                setIsSquadFilterOpen(false);
+                                setIsSquadMenuOpen((o) => !o);
+                            }}
+                            className="h-9 w-9 shadow-sm"
+                            title="More options"
+                        >
+                            <MoreHorizontal className="w-4 h-4" />
+                        </Button>
+                        {isSquadMenuOpen && renderSquadMoreMenu()}
+                    </div>
+                </div>
+            </div>
 
             <PageSection>
-                {/* Squad Summary & Controls */}
-                <div className="flex flex-col xl:flex-row gap-3 justify-between items-stretch xl:items-center mb-6">
-                    {/* Compact Squad Summary (Active Squad Counts - Single Line) */}
-                    <div className="flex items-center gap-3 text-xs sm:text-sm bg-surface-1 border border-border px-3.5 py-2 rounded-lg shadow-sm overflow-x-auto no-scrollbar whitespace-nowrap shrink-0">
-                        <div className="flex items-center gap-1.5">
-                            <span className="font-semibold text-foreground">{activeSquadPlayers.length}</span>
-                            <span className="text-muted-foreground">Active</span>
-                        </div>
-                        <div className="w-px h-3.5 bg-border shrink-0" />
-                        <div className="flex items-center gap-1.5">
-                            <span className="font-semibold text-status-success">{activeSquadPlayers.filter(p => p.medicalStatus === "Available").length}</span>
-                            <span className="text-muted-foreground">Available</span>
-                        </div>
-                        {activeInjuredCount > 0 && (
+                {/* One row: team tabs on the left; search, Filter and layout toggle on the right */}
+                <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3 border-b border-border mb-6">
+                    <div className="flex space-x-2 overflow-x-auto no-scrollbar -mb-px">
+                        {currentSquads.length > 1 && (
                             <>
-                                <div className="w-px h-3.5 bg-border shrink-0" />
-                                <div className="flex items-center gap-1.5">
-                                    <span className="font-semibold text-status-error">{activeInjuredCount}</span>
-                                    <span className="text-muted-foreground">Injured</span>
-                                </div>
-                            </>
-                        )}
-                        {activeSuspendedCount > 0 && (
-                            <>
-                                <div className="w-px h-3.5 bg-border shrink-0" />
-                                <div className="flex items-center gap-1.5">
-                                    <span className="font-semibold text-status-warning">{activeSuspendedCount}</span>
-                                    <span className="text-muted-foreground">Suspended</span>
-                                </div>
-                            </>
-                        )}
-                        {activeHolidayCount > 0 && (
-                            <>
-                                <div className="w-px h-3.5 bg-border shrink-0" />
-                                <div className="flex items-center gap-1.5">
-                                    <span className="font-semibold text-blue-500">{activeHolidayCount}</span>
-                                    <span className="text-muted-foreground">On Holiday</span>
-                                </div>
-                            </>
-                        )}
-                        {activeParentClubCount > 0 && (
-                            <>
-                                <div className="w-px h-3.5 bg-border shrink-0" />
-                                <div className="flex items-center gap-1.5">
-                                    <span className="font-semibold text-purple-600 dark:text-purple-400">{activeParentClubCount}</span>
-                                    <span className="text-muted-foreground">At Parent Club</span>
-                                </div>
-                            </>
-                        )}
-                        {(activeOnLoanCount > 0 || showLoanOnly) && (
-                            <>
-                                <div className="w-px h-3.5 bg-border shrink-0" />
-                                <button
-                                    onClick={() => setShowLoanOnly(prev => !prev)}
-                                    className={`flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs font-semibold transition-colors ${showLoanOnly ? "bg-purple-100 text-purple-700 border border-purple-300" : "text-muted-foreground hover:text-foreground"}`}
-                                >
-                                    <span>{activeOnLoanCount}</span>
-                                    <span>On Loan</span>
-                                </button>
+                                <button onClick={() => setActiveTab("All")} className={`px-4 py-2.5 text-sm font-semibold whitespace-nowrap transition-colors border-b-2 ${activeTab === "All" ? "border-brand text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}>All Players</button>
+                                {currentSquads.map(squad => (
+                                    <button key={squad} onClick={() => setActiveTab(squad)} className={`px-4 py-2.5 text-sm font-semibold whitespace-nowrap transition-colors border-b-2 ${activeTab === squad ? "border-brand text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}>{squad}</button>
+                                ))}
                             </>
                         )}
                     </div>
 
-                    {/* Single-Row Filter Bar */}
-                    <div className="flex flex-wrap items-center gap-2 w-full xl:w-auto xl:justify-end">
-                        <div className="relative w-full sm:w-40 shrink-0">
+                    <div className="flex items-center gap-2 pb-2.5 lg:justify-end">
+                        <div className="relative w-full sm:w-56">
                             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
                             <Input placeholder="Search players..." className="pl-8 h-9 text-xs bg-background border-border" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} />
                         </div>
 
-                        <div className="flex gap-1 bg-surface-1 p-1 rounded-lg border border-border shrink-0">
-                            <button
+                        <div className="relative shrink-0" data-squad-filter>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
                                 onClick={() => {
-                                    setSquadViewMode("active");
-                                    setSelectedPlayerIds([]);
+                                    setIsSquadMenuOpen(false);
+                                    setIsSquadFilterOpen((o) => !o);
                                 }}
-                                className={`flex items-center justify-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-                                    squadViewMode === "active"
-                                        ? "bg-background shadow-sm text-foreground"
-                                        : "text-muted-foreground hover:text-foreground"
+                                className={`h-9 px-3 text-xs font-bold gap-1.5 ${
+                                    squadFilterActiveCount > 0 || positionFilter !== "All" ? "border-brand/50 text-brand" : ""
                                 }`}
                             >
-                                <Users className="w-3.5 h-3.5" />
-                                Active
-                                <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-surface-2 text-muted-foreground">
-                                    {activeSquadPlayers.length}
-                                </span>
-                            </button>
-                            <button
-                                onClick={() => {
-                                    setSquadViewMode("former");
-                                    setSelectedPlayerIds([]);
-                                }}
-                                className={`flex items-center justify-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-                                    squadViewMode === "former"
-                                        ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 shadow-sm"
-                                        : "text-muted-foreground hover:text-foreground"
-                                }`}
-                            >
-                                <Archive className="w-3.5 h-3.5" />
-                                Former
-                                <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-surface-2 text-muted-foreground">
-                                    {formerSquadPlayers.length}
-                                </span>
-                            </button>
-                        </div>
-
-                        <div className="flex gap-0.5 shrink-0 bg-surface-1 p-1 rounded-lg border border-border">
-                            {positionFilterOptions.map((pos) => (
-                                <button 
-                                    key={pos} 
-                                    onClick={() => setPositionFilter(pos)}
-                                    className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${positionFilter === pos ? "bg-background shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"}`}
-                                >
-                                    {pos}
-                                </button>
-                            ))}
+                                <Filter className="w-3.5 h-3.5" />
+                                Filter
+                                {(squadFilterActiveCount > 0 || positionFilter !== "All") && (
+                                    <span className="h-1.5 w-1.5 rounded-full bg-brand" />
+                                )}
+                            </Button>
+                            {isSquadFilterOpen && renderSquadFilterPanel(false)}
                         </div>
 
                         {/* View Layout Toggle (Cards vs Compact) */}
@@ -3065,14 +3068,6 @@ export default function SquadPage() {
                         </div>
                     </div>
                 )}
-
-                {/* Squad Filter Tabs */}
-                <div className="flex space-x-2 border-b border-border pb-px mb-6 overflow-x-auto no-scrollbar">
-                    <button onClick={() => setActiveTab("All")} className={`px-4 py-2.5 text-sm font-semibold whitespace-nowrap transition-colors border-b-2 ${activeTab === "All" ? "border-brand text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}>All Players</button>
-                    {currentSquads.map(squad => (
-                        <button key={squad} onClick={() => setActiveTab(squad)} className={`px-4 py-2.5 text-sm font-semibold whitespace-nowrap transition-colors border-b-2 ${activeTab === squad ? "border-brand text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}>{squad}</button>
-                    ))}
-                </div>
 
                 {squadViewMode === "former" && (
                     <div className="mb-6 p-4 rounded-xl border border-amber-500/30 bg-amber-500/5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -4539,6 +4534,7 @@ export default function SquadPage() {
                 onOpenChange={(open) => {
                     if (!open && !isBulkDeleting) {
                         setBulkDeleteDialogMode(null);
+                        setDeleteAllConfirmText("");
                     }
                 }}
             >
@@ -4586,6 +4582,22 @@ export default function SquadPage() {
                                     </div>
                                 )}
 
+                                {bulkDeleteDialogMode === "all" && targetCount > 0 && (
+                                    <div className="space-y-1.5">
+                                        <label htmlFor="delete-all-confirm" className="text-xs font-semibold text-foreground">
+                                            Type <span className="font-black text-red-600 dark:text-red-400">DELETE</span> to confirm
+                                        </label>
+                                        <Input
+                                            id="delete-all-confirm"
+                                            value={deleteAllConfirmText}
+                                            onChange={(e) => setDeleteAllConfirmText(e.target.value)}
+                                            placeholder="DELETE"
+                                            autoComplete="off"
+                                            className="h-9 text-sm font-semibold"
+                                        />
+                                    </div>
+                                )}
+
                                 <DialogFooter className="gap-2 sm:justify-between">
                                     {squadViewMode === "active" && targetCount > 0 ? (
                                         <Button
@@ -4617,7 +4629,11 @@ export default function SquadPage() {
                                         </Button>
                                         <Button
                                             type="button"
-                                            disabled={isBulkDeleting || targetCount === 0}
+                                            disabled={
+                                                isBulkDeleting ||
+                                                targetCount === 0 ||
+                                                (bulkDeleteDialogMode === "all" && deleteAllConfirmText.trim().toUpperCase() !== "DELETE")
+                                            }
                                             onClick={() =>
                                                 executeBulkDeletePlayers(
                                                     targetPlayersList.map((p) => p.id),
