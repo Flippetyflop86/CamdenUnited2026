@@ -623,7 +623,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
             null;
         const lastUpdatedMs = lastUpdatedIso ? new Date(lastUpdatedIso).getTime() : 0;
         const now = new Date();
-        const isOver12HoursOld = !lastUpdatedMs || now.getTime() - lastUpdatedMs > 12 * 60 * 60 * 1000;
+        const isStaleSync = !lastUpdatedMs || now.getTime() - lastUpdatedMs > 3 * 60 * 60 * 1000;
 
         // Saturday >= 17:30 local time check (results typically published by 5:30 PM Saturday)
         const isSaturdayAfter530 =
@@ -634,7 +634,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         const needsSaturday530Sync =
             isSaturdayAfter530 && lastUpdatedMs < saturday530Cutoff.getTime();
 
-        if (!isOver12HoursOld && !needsSaturday530Sync) {
+        if (!isStaleSync && !needsSaturday530Sync) {
             return;
         }
 

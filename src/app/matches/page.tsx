@@ -13,7 +13,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { supabase } from "@/lib/supabase";
+import { supabase, unproxiedSupabase } from "@/lib/supabase";
 import { useClub } from "@/context/club-context";
 import { useAuth } from "@/context/auth-context";
 import { RefreshCw } from "lucide-react";
@@ -60,6 +60,69 @@ export default function MatchesPage() {
     const headerMenuRef = useRef<HTMLDivElement | null>(null);
     const filterMenuRef = useRef<HTMLDivElement | null>(null);
     const hasSetDefaultTabRef = useRef(false);
+    const [fixtureChangeNotes, setFixtureChangeNotes] = useState<string[]>([]);
+    const [isSyncingFixtures, setIsSyncingFixtures] = useState(false);
+
+    const loadFixtureChangeNotes = async () => {
+        if (!clubId) return;
+        try {
+            const { data } = await supabase
+                .from("documents")
+                .select("url")
+                .eq("club_id", clubId)
+                .eq("category", "FIXTURE_SYNC_LOG")
+                .order("created_at", { ascending: false })
+                .limit(1);
+            const raw = data?.[0]?.url;
+            if (!raw) return;
+            const parsed = JSON.parse(raw);
+            const seenAt = Number(localStorage.getItem(`clubflow_fixture_log_seen_${clubId}`) || 0);
+            const fresh = (Array.isArray(parsed?.entries) ? parsed.entries : [])
+                .filter((e: any) => new Date(e.at).getTime() > seenAt)
+                .map((e: any) => String(e.message));
+            setFixtureChangeNotes(fresh.slice(0, 8));
+        } catch {}
+    };
+
+    const dismissFixtureChangeNotes = () => {
+        if (clubId) {
+            try {
+                localStorage.setItem(`clubflow_fixture_log_seen_${clubId}`, String(Date.now()));
+            } catch {}
+        }
+        setFixtureChangeNotes([]);
+    };
+
+    // Ask the server to compare our fixtures with the league's fixtures page (adds / moves / removes to match it)
+    const syncFixturesFromLeague = async (force: boolean) => {
+        if (!clubId || !settings.leagueUrl) return;
+        const throttleKey = `clubflow_fixture_sync_${clubId}`;
+        const last = Number(sessionStorage.getItem(throttleKey) || 0);
+        if (!force && Date.now() - last < 30 * 60 * 1000) return;
+        sessionStorage.setItem(throttleKey, String(Date.now()));
+        try {
+            const {
+                data: { session },
+            } = await unproxiedSupabase.auth.getSession();
+            const token = session?.access_token;
+            if (!token) return;
+            const res = await fetch("/api/cron/league-sync", {
+                method: "POST",
+                headers: { Authorization: `Bearer ${token}` },
+            });
+            if (res.ok) {
+                await fetchMatches();
+                await loadFixtureChangeNotes();
+            }
+        } catch {}
+    };
+
+    useEffect(() => {
+        if (!clubId || !settings.leagueUrl) return;
+        loadFixtureChangeNotes();
+        syncFixturesFromLeague(false);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [clubId, settings.leagueUrl]);
 
     // Close header / filter / card menus when clicking outside
     useEffect(() => {
@@ -2205,6 +2268,22 @@ export default function MatchesPage() {
                                 >
                                     <ClipboardPaste className="h-3.5 w-3.5 text-emerald-500" /> Paste / import fixtures
                                 </button>
+                                {settings.leagueUrl && (
+                                    <button
+                                        type="button"
+                                        disabled={isSyncingFixtures}
+                                        onClick={async () => {
+                                            setIsHeaderMenuOpen(false);
+                                            setIsSyncingFixtures(true);
+                                            await syncFixturesFromLeague(true);
+                                            setIsSyncingFixtures(false);
+                                            showMatchFeedback("Fixtures checked against your league page");
+                                        }}
+                                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-foreground hover:bg-surface-2 text-left cursor-pointer disabled:opacity-60"
+                                    >
+                                        <RefreshCw className={`h-3.5 w-3.5 text-sky-500 ${isSyncingFixtures ? "animate-spin" : ""}`} /> Sync fixtures from league now
+                                    </button>
+                                )}
                                 <button
                                     type="button"
                                     onClick={() => {
@@ -2613,6 +2692,28 @@ export default function MatchesPage() {
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
+
+            {fixtureChangeNotes.length > 0 && (
+                <div className="rounded-xl border border-sky-500/30 bg-sky-500/10 px-4 py-3 flex items-start justify-between gap-3">
+                    <div className="space-y-1 min-w-0">
+                        <p className="text-xs font-extrabold uppercase tracking-wider text-sky-700 dark:text-sky-300 flex items-center gap-1.5">
+                            <RefreshCw className="h-3.5 w-3.5" /> Updated from your league page
+                        </p>
+                        <ul className="text-xs text-foreground space-y-0.5">
+                            {fixtureChangeNotes.map((note, i) => (
+                                <li key={i}>• {note}</li>
+                            ))}
+                        </ul>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={dismissFixtureChangeNotes}
+                        className="text-xs font-bold text-muted-foreground hover:text-foreground shrink-0"
+                    >
+                        Got it ✕
+                    </button>
+                </div>
+            )}
 
             {/* ================================================================= */}
             {/* TABS + SEARCH + FILTER (ONE ROW)                                   */}

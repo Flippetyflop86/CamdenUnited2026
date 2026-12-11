@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getServerSupabase } from "@/lib/supabase";
+import { reconcileClubFixtures, appendFixtureSyncLog, type FixtureChange } from "@/lib/fixture-reconcile";
 
 export const preferredRegion = ["lhr1"];
 
@@ -122,12 +123,14 @@ async function handleScheduledLeagueAndSquadSync(request: Request) {
         const { data: clubs } = await clubsQuery;
         let syncedClubsCount = 0;
         let syncedFixturesCount = 0;
+        const allFixtureChanges: FixtureChange[] = [];
 
         for (const club of clubs || []) {
             const leagueUrl = (club.league_url || "").trim();
             if (!leagueUrl || !/^https?:\/\//i.test(leagueUrl)) continue;
 
             try {
+                let leagueTeamNames: string[] = [];
                 // A. Sync League Standings
                 const syncRes = await fetch(`${origin}/api/sync-league`, {
                     method: "POST",
@@ -183,6 +186,7 @@ async function handleScheduledLeagueAndSquadSync(request: Request) {
                     });
 
                     const ourRow = normalizedRows.find((r) => r.is_our_club);
+                    leagueTeamNames = normalizedRows.filter((r) => !r.is_our_club).map((r) => r.team_name);
                     const resolvedLeagueUrl = syncData?.resolvedUrl || leagueUrl;
                     const nextHistory = {
                         ...(club.last_import_history || {}),
@@ -246,55 +250,18 @@ async function handleScheduledLeagueAndSquadSync(request: Request) {
                     ...(Array.isArray(syncData?.matches) ? syncData.matches : []),
                 ];
 
-                if (incomingFixtures.length > 0) {
-                    const { data: existingMatches } = await supabase
-                        .from("matches")
-                        .select("id, date, opponent, scoreline, result")
-                        .eq("club_id", club.id);
-
-                    const existingList = existingMatches || [];
-                    for (const inc of incomingFixtures) {
-                        if (!inc.date || !inc.opponent) continue;
-                        const matchExisting = existingList.find(
-                            (e: any) =>
-                                e.date === inc.date &&
-                                String(e.opponent || "").toLowerCase().trim() ===
-                                    String(inc.opponent).toLowerCase().trim()
-                        );
-
-                        if (!matchExisting) {
-                            await supabase.from("matches").insert([
-                                {
-                                    club_id: club.id,
-                                    date: inc.date,
-                                    time: inc.time || "15:00",
-                                    opponent: inc.opponent,
-                                    is_home: Boolean(inc.is_home),
-                                    competition: inc.competition || "League",
-                                    scoreline: inc.scoreline || "",
-                                    result: inc.result || "Pending",
-                                    notes: inc.notes || "",
-                                    event_token:
-                                        Math.random().toString(36).substring(2, 15) +
-                                        Math.random().toString(36).substring(2, 15),
-                                },
-                            ]);
-                            syncedFixturesCount++;
-                        } else if (
-                            inc.scoreline &&
-                            inc.result &&
-                            inc.result !== "Pending" &&
-                            (!matchExisting.scoreline || matchExisting.result === "Pending")
-                        ) {
-                            await supabase
-                                .from("matches")
-                                .update({
-                                    scoreline: inc.scoreline,
-                                    result: inc.result,
-                                })
-                                .eq("id", matchExisting.id);
-                            syncedFixturesCount++;
-                        }
+                if (incomingFixtures.length > 0 && fixData?.success !== false) {
+                    // The league's fixtures page is the source of truth: add, move and remove fixtures to match it
+                    const { changes } = await reconcileClubFixtures(supabase, {
+                        clubId: club.id,
+                        incoming: incomingFixtures,
+                        leagueTeamNames,
+                        todayIso,
+                    });
+                    syncedFixturesCount += changes.filter((c) => c.type !== "needs_attention").length;
+                    if (changes.length > 0) {
+                        allFixtureChanges.push(...changes);
+                        await appendFixtureSyncLog(supabase, club.id, changes, nowIso);
                     }
                 }
             } catch (clubSyncErr) {
@@ -306,6 +273,7 @@ async function handleScheduledLeagueAndSquadSync(request: Request) {
             success: true,
             syncedClubsCount,
             syncedFixturesCount,
+            ...(scopedClubId ? { fixtureChanges: allFixtureChanges } : {}),
             clearedInjuriesCount,
             syncedAt: nowIso,
         });

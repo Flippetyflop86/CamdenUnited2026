@@ -30,6 +30,7 @@ export default function DocumentsPage() {
             .select("*")
             .eq("club_id", clubId)
             .neq("category", "LEAGUE_TABLE_CACHE")
+            .neq("category", "FIXTURE_SYNC_LOG")
             .order("created_at", { ascending: false });
         if (data) {
             setDocuments(
