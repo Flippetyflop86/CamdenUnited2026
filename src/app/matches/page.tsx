@@ -95,7 +95,7 @@ export default function MatchesPage() {
 
     // Ask the server to compare our fixtures with the league's fixtures page (adds / moves / removes to match it)
     const syncFixturesFromLeague = async (force: boolean) => {
-        if (!clubId || !settings.leagueUrl) return;
+        if (!clubId) return;
         const throttleKey = `clubflow_fixture_sync_${clubId}`;
         const last = Number(sessionStorage.getItem(throttleKey) || 0);
         if (!force && Date.now() - last < 30 * 60 * 1000) return;
@@ -118,11 +118,11 @@ export default function MatchesPage() {
     };
 
     useEffect(() => {
-        if (!clubId || !settings.leagueUrl) return;
+        if (!clubId) return;
         loadFixtureChangeNotes();
         syncFixturesFromLeague(false);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [clubId, settings.leagueUrl]);
+    }, [clubId]);
 
     // Close header / filter / card menus when clicking outside
     useEffect(() => {
@@ -2268,7 +2268,7 @@ export default function MatchesPage() {
                                 >
                                     <ClipboardPaste className="h-3.5 w-3.5 text-emerald-500" /> Paste / import fixtures
                                 </button>
-                                {settings.leagueUrl && (
+                                {clubId && (
                                     <button
                                         type="button"
                                         disabled={isSyncingFixtures}

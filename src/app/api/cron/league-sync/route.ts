@@ -126,7 +126,25 @@ async function handleScheduledLeagueAndSquadSync(request: Request) {
         const allFixtureChanges: FixtureChange[] = [];
 
         for (const club of clubs || []) {
-            const leagueUrl = (club.league_url || "").trim();
+            let leagueUrl = (club.league_url || "").trim();
+            if (!leagueUrl && scopedClubId) {
+                // No league URL saved on the club row — recover it from the league table the club already connected
+                try {
+                    const { data: cacheRows } = await supabase
+                        .from("documents")
+                        .select("url")
+                        .eq("club_id", club.id)
+                        .eq("category", "LEAGUE_TABLE_CACHE")
+                        .order("created_at", { ascending: false })
+                        .limit(1);
+                    const cached = cacheRows?.[0]?.url ? JSON.parse(cacheRows[0].url) : null;
+                    const recovered = String(cached?.connectedUrl || "").trim();
+                    if (/^https?:\/\//i.test(recovered)) {
+                        leagueUrl = recovered;
+                        await supabase.from("clubs").update({ league_url: recovered }).eq("id", club.id);
+                    }
+                } catch {}
+            }
             if (!leagueUrl || !/^https?:\/\//i.test(leagueUrl)) continue;
 
             try {
