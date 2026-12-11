@@ -27,6 +27,7 @@ import { supabase } from "@/lib/supabase";
 import { Textarea } from "@/components/ui/textarea";
 import { parseMatchScoreline } from "@/lib/match-stats-sync";
 import { parseUniversalStandings } from "@/lib/universal-league-parser";
+import { deriveZonesFromDividers, dividersFromZones, describeZone } from "@/lib/league-zones";
 
 type FormResult = 'W' | 'D' | 'L';
 
@@ -59,11 +60,11 @@ type LeagueZoneConfig = {
     relegationSpots: number;
 };
 
-function getDefaultLeagueZones(totalTeams: number): LeagueZoneConfig {
-    if (totalTeams >= 22) return { promotionSpots: 1, playoffSpots: 4, relegationSpots: 3 };
-    if (totalTeams >= 12) return { promotionSpots: 1, playoffSpots: 4, relegationSpots: 2 };
-    if (totalTeams >= 8) return { promotionSpots: 1, playoffSpots: 2, relegationSpots: 2 };
-    if (totalTeams >= 4) return { promotionSpots: 1, playoffSpots: 0, relegationSpots: 1 };
+/**
+ * Promotion / play-off / relegation spots differ for every league, so ClubFlow never guesses them.
+ * Zones only appear when they have been set for this league.
+ */
+function getDefaultLeagueZones(_totalTeams: number): LeagueZoneConfig {
     return { promotionSpots: 0, playoffSpots: 0, relegationSpots: 0 };
 }
 
@@ -117,6 +118,8 @@ export default function LeagueTablePage() {
     const [expandedMobileTeam, setExpandedMobileTeam] = useState<string | null>(null);
     const [customZones, setCustomZones] = useState<LeagueZoneConfig | null>(null);
     const [showZoneEditor, setShowZoneEditor] = useState(false);
+    // Lines the user has marked on the table (position of the row directly above each line); null = derive from saved zones
+    const [dividerPicks, setDividerPicks] = useState<number[] | null>(null);
     const shareCanvasRef = useRef<HTMLCanvasElement>(null);
 
     const storageKey = clubId ? `clubflow_league_table_${clubId}` : "clubflow_league_table";
@@ -1720,22 +1723,106 @@ export default function LeagueTablePage() {
                             </span>
                         )}
                         {promoSpots === 0 && playoffSpots === 0 && relegationSpots === 0 && (
-                            <span className="text-muted-foreground">No promotion or relegation zones configured</span>
+                            <span className="text-muted-foreground">Promotion / relegation zones aren&apos;t shown — set them only if your league table shows them</span>
                         )}
                     </div>
 
                     <button
                         type="button"
-                        onClick={() => setShowZoneEditor(prev => !prev)}
+                        onClick={() => {
+                            setShowZoneEditor(prev => !prev);
+                            setDividerPicks(null);
+                        }}
                         className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-lg border border-border bg-surface-2/80 text-muted-foreground hover:text-foreground transition-colors"
                     >
                         <SlidersHorizontal className="h-3 w-3" />
-                        <span>{showZoneEditor ? "Done" : compactMobile ? "Zones" : "Customise zones"}</span>
+                        <span>{showZoneEditor ? "Done" : compactMobile ? "Zones" : "Set league zones"}</span>
                     </button>
                 </div>
 
                 {showZoneEditor && (
-                    <div className="pt-2 border-t border-border flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="pt-2 border-t border-border space-y-3">
+                        {(() => {
+                            const picks = dividerPicks ?? dividersFromZones(activeZones, totalTeams);
+                            const derived = deriveZonesFromDividers(picks, totalTeams);
+                            const toggleLine = (pos: number) => {
+                                const next = picks.includes(pos) ? picks.filter(p => p !== pos) : [...picks, pos];
+                                setDividerPicks(next);
+                                const result = deriveZonesFromDividers(next, totalTeams);
+                                const hasAny =
+                                    result.zones.promotionSpots + result.zones.playoffSpots + result.zones.relegationSpots > 0;
+                                saveLeagueZones(hasAny ? result.zones : null);
+                            };
+                            return (
+                                <div className="space-y-2">
+                                    <div>
+                                        <p className="text-xs font-bold text-foreground">
+                                            Tap the gaps where your league&apos;s own table draws a line
+                                        </p>
+                                        <p className="text-[11px] text-muted-foreground mt-0.5">
+                                            Open your league table and look for the darker lines. ClubFlow works out which is which:
+                                            the first line under the top club(s) is promotion, the next ends the play-offs, and a line
+                                            near the bottom starts relegation. No lines on your league&apos;s table? Leave them all off.
+                                        </p>
+                                    </div>
+                                    <div className="rounded-lg border border-border bg-background max-h-72 overflow-y-auto">
+                                        {currentTable.map((row, i) => {
+                                            const pos = i + 1;
+                                            const isOn = picks.includes(pos);
+                                            const meaning = derived.meanings[pos];
+                                            return (
+                                                <div key={`${pos}-${row.team_name}`}>
+                                                    <div className="flex items-center gap-2 px-2.5 py-1 text-[11px]">
+                                                        <span className="w-5 text-muted-foreground tabular-nums">{pos}</span>
+                                                        <span className={`truncate ${row.is_our_club ? "font-bold text-foreground" : "text-foreground/90"}`}>
+                                                            {row.team_name}
+                                                        </span>
+                                                    </div>
+                                                    {pos < totalTeams && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => toggleLine(pos)}
+                                                            title={isOn ? "Remove this line" : `Line between ${pos} and ${pos + 1}`}
+                                                            className="group w-full flex items-center gap-2 px-2.5 h-3 hover:bg-surface-2 cursor-pointer"
+                                                        >
+                                                            <span
+                                                                className={`flex-1 rounded ${
+                                                                    isOn
+                                                                        ? "h-0.5 bg-foreground"
+                                                                        : "h-px bg-border group-hover:bg-muted-foreground"
+                                                                }`}
+                                                            />
+                                                            {isOn && meaning && (
+                                                                <span
+                                                                    className={`text-[10px] font-extrabold uppercase tracking-wider ${
+                                                                        meaning === "promotion"
+                                                                            ? "text-emerald-600"
+                                                                            : meaning === "playoffs"
+                                                                              ? "text-sky-600"
+                                                                              : "text-rose-600"
+                                                                    }`}
+                                                                >
+                                                                    {meaning === "relegation" ? "▼" : "▲"} {describeZone(meaning)} {meaning === "relegation" ? "below" : "above"}
+                                                                </span>
+                                                            )}
+                                                            {!isOn && (
+                                                                <span className="hidden group-hover:inline text-[10px] font-semibold text-muted-foreground">
+                                                                    + line here
+                                                                </span>
+                                                            )}
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                    {derived.note && (
+                                        <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-400">{derived.note}</p>
+                                    )}
+                                </div>
+                            );
+                        })()}
+                        <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
                         <div className="flex flex-wrap items-center gap-3">
                             {([
                                 { key: 'promotionSpots' as const, label: 'Promotion', dot: 'bg-emerald-500', val: promoSpots },
@@ -1780,9 +1867,10 @@ export default function LeagueTablePage() {
                                 onClick={() => saveLeagueZones(null)}
                                 className="text-[11px] font-semibold text-muted-foreground hover:text-foreground underline"
                             >
-                                Reset default
+                                Clear zones
                             </button>
                         )}
+                        </div>
                     </div>
                 )}
             </div>

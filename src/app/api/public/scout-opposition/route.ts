@@ -394,24 +394,32 @@ function extractFaDivisionCandidatesFromRawHtml(
 }
 
 const CCL_OFFICIAL_TABLES: Array<{
+    slug: string;
+    label: string;
     leagueName: string;
     tableUrl: string;
     last6Url: string;
     clubUrl: string;
 }> = [
     {
+        slug: 'premier-north',
+        label: 'Premier Division North',
         leagueName: 'Cherry Red Records Combined Counties Football League — Premier Division North',
         tableUrl: 'http://www.ccleague.co.uk/pnorthtable.htm',
         last6Url: 'http://www.ccleague.co.uk/pnorthlst6.htm',
         clubUrl: 'http://www.ccleague.co.uk/pnorthclub.htm',
     },
     {
+        slug: 'premier-south',
+        label: 'Premier Division South',
         leagueName: 'Cherry Red Records Combined Counties Football League — Premier Division South',
         tableUrl: 'http://www.ccleague.co.uk/psouthtable.htm',
         last6Url: 'http://www.ccleague.co.uk/psouthlst6.htm',
         clubUrl: 'http://www.ccleague.co.uk/psouthclub.htm',
     },
     {
+        slug: 'division-one',
+        label: 'Division One',
         leagueName: 'Cherry Red Records Combined Counties Football League — Division One',
         tableUrl: 'http://www.ccleague.co.uk/ftable.htm',
         last6Url: 'http://www.ccleague.co.uk/1stlst6.htm',
@@ -649,8 +657,18 @@ async function fetchOfficialCclStandingsForClub(targetTeamName: string): Promise
     return null;
 }
 
-async function fetchAllOfficialCclTeamsForPicker(): Promise<ScoutDivisionTeamItem[]> {
-    const out: ScoutDivisionTeamItem[] = [];
+interface LeagueDivisionOption {
+    slug: string;
+    label: string;
+    leagueName: string;
+    sourceUrl: string;
+    teams: ScoutDivisionTeamItem[];
+}
+
+/** Official Combined Counties tables, kept as three SEPARATE divisions (never merged) */
+async function fetchOfficialCclDivisionOptions(rootUrl: string): Promise<LeagueDivisionOption[]> {
+    const base = rootUrl.replace(/#.*$/, '');
+    const options: LeagueDivisionOption[] = [];
     for (const div of CCL_OFFICIAL_TABLES) {
         try {
             const [res, l6Res] = await Promise.all([
@@ -687,12 +705,13 @@ async function fetchAllOfficialCclTeamsForPicker(): Promise<ScoutDivisionTeamIte
             const $ = cheerio.load(html);
             const firstPre = $('pre').first().text() || html.replace(/<[^>]+>/g, '\n');
             const parsed = parseUniversalStandings(firstPre, '');
+            if (parsed.length < 4) continue;
             const ppgRanks = buildPpgRankLookup(parsed);
-            parsed.forEach((r, idx) => {
+            const teams: ScoutDivisionTeamItem[] = parsed.map((r, idx) => {
                 const fullMatch = fullTitleNames.find(fn => isUniversalClubMatch(fn, r.team_name));
                 const cleanName = fullMatch || formatCclClubTitleCase(r.team_name);
                 const normKey = normalizeUniversalClubKey(r.team_name) || r.team_name.toLowerCase();
-                out.push({
+                return {
                     position: r.position || idx + 1,
                     teamName: cleanName,
                     played: r.played,
@@ -706,11 +725,103 @@ async function fetchAllOfficialCclTeamsForPicker(): Promise<ScoutDivisionTeamIte
                     ppg: r.played > 0 ? Math.round((r.points / r.played) * 100) / 100 : 0,
                     ppgRank: r.played > 0 ? ppgRanks.get(normKey) ?? null : null,
                     teamUrl: null,
-                });
+                };
+            });
+            options.push({
+                slug: div.slug,
+                label: div.label,
+                leagueName: div.leagueName,
+                sourceUrl: `${base}#division=${div.slug}`,
+                teams,
             });
         } catch {}
     }
-    return out;
+    return options;
+}
+
+function slugifyDivisionLabel(label: string): string {
+    return (
+        decodeClean(label)
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, '')
+            .slice(0, 48) || 'division'
+    );
+}
+
+/** Picks the division to show: the one in the link, else the one containing the user's own club */
+function pickLeagueDivision(
+    options: LeagueDivisionOption[],
+    wantedSlug: string,
+    clubHint: string
+): LeagueDivisionOption | null {
+    if (options.length === 1) return options[0];
+    if (wantedSlug) {
+        const hit = options.find(o => o.slug === wantedSlug);
+        if (hit) return hit;
+    }
+    if (clubHint) {
+        const key = normalizeUniversalClubKey(clubHint);
+        if (key) {
+            const hits = options.filter(o =>
+                o.teams.some(t => normalizeUniversalClubKey(t.teamName) === key)
+            );
+            if (hits.length === 1) return hits[0];
+        }
+    }
+    return null;
+}
+
+/** One division -> its own roster. Several and none identified as the user's -> ask which one. */
+function divisionOptionsResponse(
+    options: LeagueDivisionOption[],
+    baseLeagueName: string,
+    cleanUrl: string,
+    wantedSlug: string,
+    clubHint: string
+) {
+    const chosen = pickLeagueDivision(options, wantedSlug, clubHint);
+    if (chosen) {
+        return NextResponse.json({
+            success: true,
+            mode: 'pick_team',
+            leagueName: chosen.leagueName,
+            sourceUrl: chosen.sourceUrl,
+            teams: chosen.teams,
+        });
+    }
+    return NextResponse.json({
+        success: true,
+        mode: 'pick_division',
+        leagueName: baseLeagueName,
+        sourceUrl: cleanUrl,
+        divisions: options.map(o => ({
+            slug: o.slug,
+            label: o.label,
+            leagueName: o.leagueName,
+            sourceUrl: o.sourceUrl,
+            teamCount: o.teams.length,
+            teams: o.teams,
+        })),
+    });
+}
+
+/** Several tables glued together (positions start again at 1) -> one segment per table */
+function splitStandingsByPositionReset<T extends { position?: number }>(rows: T[]): T[][] {
+    const segments: T[][] = [];
+    let current: T[] = [];
+    let prev = 0;
+    for (const r of rows) {
+        const pos = Number(r.position) || 0;
+        if (current.length > 0 && pos > 0 && pos <= prev) {
+            segments.push(current);
+            current = [];
+        }
+        current.push(r);
+        if (pos > 0) prev = pos;
+    }
+    if (current.length > 0) segments.push(current);
+    return segments;
 }
 
 function expandFullLeagueAndDivisionName(raw: string): string {
@@ -757,6 +868,76 @@ function expandFullLeagueAndDivisionName(raw: string): string {
     }
     out = uniqueParts.join(' — ');
     return out;
+}
+
+async function buildFaLeagueDivisionOptions(
+    inputUrl: string,
+    indexContent: string
+): Promise<LeagueDivisionOption[]> {
+    const base = inputUrl.replace(/#.*$/, '');
+    const isDivisionUrl = (u: string) => /(?:selectedDivision|divisionseason)=\d+/i.test(u);
+    const divKey = (u: string) =>
+        u.match(/selectedDivision=(\d+)/i)?.[1] || u.match(/divisionseason=(\d+)/i)?.[1] || u;
+    const found: FaDivisionCandidate[] = [];
+    const seen = new Set<string>();
+    const add = (list: FaDivisionCandidate[]) => {
+        for (const c of list) {
+            if (!isDivisionUrl(c.url)) continue;
+            if (/\b(cup|trophy|vase|shield|plate|charity|play[\-\s]?off)\b/i.test(c.label)) continue;
+            const k = divKey(c.url);
+            if (seen.has(k)) continue;
+            seen.add(k);
+            found.push(c);
+        }
+    };
+
+    if (indexContent) add(extractFaDivisionTableCandidates(indexContent, base));
+    if (found.length < 2) {
+        const raw = await fetchJinaHtml(base, 6000);
+        if (raw) add(extractFaDivisionCandidatesFromRawHtml(raw, base));
+    }
+    if (found.length < 2) return [];
+
+    const picked = found.slice(0, 6);
+    const built = await Promise.all(
+        picked.map(async (cand, idx): Promise<LeagueDivisionOption | null> => {
+            const md = await fetchJinaMarkdown(cand.url, 6000);
+            if (!md) return null;
+            const rows = parseUniversalStandings(md, '');
+            if (rows.length < 4) return null;
+            const links = extractFaDisplayTeamLinks(md);
+            const badges = extractTeamBadgeUrlsFromContent(md, cand.url);
+            const teams = buildDivisionTeamRoster(rows, links, badges);
+            const meta = extractTeamAndLeagueTitleFromPage(md);
+            const generic = /^(current url|team division|table|standings|home|league table home|current url division)$/i;
+            const labelFromCand = !generic.test(cand.label) ? cand.label : '';
+            let leagueName = meta.leagueName || '';
+            if (labelFromCand && !leagueName.toLowerCase().includes(labelFromCand.toLowerCase())) {
+                leagueName = leagueName ? `${leagueName} — ${labelFromCand}` : labelFromCand;
+            }
+            leagueName = expandFullLeagueAndDivisionName(leagueName || `Division ${idx + 1}`);
+            const label = leagueName.split(' — ').pop() || labelFromCand || `Division ${idx + 1}`;
+            return {
+                slug: slugifyDivisionLabel(label),
+                label,
+                leagueName,
+                sourceUrl: '',
+                teams,
+            };
+        })
+    );
+
+    const options: LeagueDivisionOption[] = [];
+    const usedSlugs = new Set<string>();
+    for (const o of built) {
+        if (!o) continue;
+        let slug = o.slug;
+        let n = 2;
+        while (usedSlugs.has(slug)) slug = `${o.slug}-${n++}`;
+        usedSlugs.add(slug);
+        options.push({ ...o, slug, sourceUrl: `${base}#division=${slug}` });
+    }
+    return options;
 }
 
 function isLikelyClubBadgeUrl(rawUrl: string): boolean {
@@ -2196,7 +2377,12 @@ function parseMitooTeamHistHtml(
 export async function POST(request: Request) {
     try {
         const body = await request.json();
-        const rawUrl = String(body?.url || '').trim();
+        const rawUrlWithFragment = String(body?.url || '').trim();
+        const wantedDivisionSlug = (
+            /#division=([a-z0-9\-]+)\s*$/i.exec(rawUrlWithFragment)?.[1] || ''
+        ).toLowerCase();
+        const rawUrl = rawUrlWithFragment.replace(/#.*$/, '');
+        const clubNameHint = decodeClean(String(body?.clubNameHint || ''));
         const requestedTeamName = decodeClean(String(body?.targetTeamName || body?.teamName || ''));
 
         const clientId = getClientIdentifier(request, 'public-scout');
@@ -2446,6 +2632,29 @@ export async function POST(request: Request) {
                 );
             }
 
+            // A league-wide link (no division chosen) must never mix every division into one list
+            if (!resolvedTeamName && isFaDomain && !hasDivisionParam && /[?&]league=\d+/i.test(inputUrl)) {
+                const baseLeagueName = expandFullLeagueAndDivisionName(
+                    (tablePageContent ? extractTeamAndLeagueTitleFromPage(tablePageContent).leagueName : '') ||
+                        (isDirectOrFaCcl ? 'Cherry Red Records Combined Counties Football League' : 'League')
+                ).split(' — ')[0];
+                try {
+                    let divOptions = await buildFaLeagueDivisionOptions(inputUrl, tablePageContent);
+                    if (divOptions.length < 2 && isDirectOrFaCcl) {
+                        divOptions = await fetchOfficialCclDivisionOptions(inputUrl);
+                    }
+                    if (divOptions.length >= 2) {
+                        return divisionOptionsResponse(
+                            divOptions,
+                            baseLeagueName,
+                            inputUrl,
+                            wantedDivisionSlug,
+                            clubNameHint
+                        );
+                    }
+                } catch {}
+            }
+
             if (tablePageContent) {
                 const meta = extractTeamAndLeagueTitleFromPage(tablePageContent);
                 if (meta.leagueName) resolvedLeagueName = meta.leagueName;
@@ -2479,6 +2688,32 @@ export async function POST(request: Request) {
                                 }
                             }
                         } catch {}
+                    }
+
+                    const stackedTables = splitStandingsByPositionReset(parsedDivisionRows).filter(
+                        seg => seg.length >= 4
+                    );
+                    if (stackedTables.length >= 2) {
+                        const stackedBadges = extractTeamBadgeUrlsFromContent(
+                            tablePageContent,
+                            resolvedTableUrl || inputUrl
+                        );
+                        const stackedOptions: LeagueDivisionOption[] = stackedTables.map((seg, i) => ({
+                            slug: `table-${i + 1}`,
+                            label: `Division ${i + 1} (${seg[0].team_name}, ${seg[1]?.team_name || ''}…)`,
+                            leagueName: expandFullLeagueAndDivisionName(
+                                `${resolvedLeagueName || 'League'} — Division ${i + 1}`
+                            ),
+                            sourceUrl: `${(resolvedTableUrl || inputUrl).replace(/#.*$/, '')}#division=table-${i + 1}`,
+                            teams: buildDivisionTeamRoster(seg, teamLinks, stackedBadges),
+                        }));
+                        return divisionOptionsResponse(
+                            stackedOptions,
+                            expandFullLeagueAndDivisionName(resolvedLeagueName || 'League'),
+                            inputUrl,
+                            wantedDivisionSlug,
+                            clubNameHint
+                        );
                     }
 
                     const pageBadges = extractTeamBadgeUrlsFromContent(
@@ -2516,15 +2751,15 @@ export async function POST(request: Request) {
                     }
                 }
             } else if (isDirectOrFaCcl && !resolvedTeamName) {
-                const cclPickerTeams = await fetchAllOfficialCclTeamsForPicker();
-                if (cclPickerTeams.length > 1) {
-                    return NextResponse.json({
-                        success: true,
-                        mode: 'pick_team',
-                        leagueName: 'Cherry Red Records Combined Counties Football League',
-                        sourceUrl: inputUrl,
-                        teams: cclPickerTeams,
-                    });
+                const cclOptions = await fetchOfficialCclDivisionOptions(inputUrl);
+                if (cclOptions.length > 0) {
+                    return divisionOptionsResponse(
+                        cclOptions,
+                        'Cherry Red Records Combined Counties Football League',
+                        inputUrl,
+                        wantedDivisionSlug,
+                        clubNameHint
+                    );
                 }
             }
         }
@@ -3323,10 +3558,6 @@ export async function POST(request: Request) {
             }
             if (position === 1) {
                 return 'TOP OF THE TABLE';
-            }
-            const relegationCount = totalTeams >= 22 ? 3 : totalTeams >= 10 ? 2 : 1;
-            if (position > totalTeams - relegationCount) {
-                return 'IN RELEGATION ZONE';
             }
             if (totalTeams >= 8 && position <= 3) {
                 return 'TOP 3';

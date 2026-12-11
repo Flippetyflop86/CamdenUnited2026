@@ -45,6 +45,95 @@ function makeLeagueId(sourceUrl: string, leagueName: string): string {
     return `${cleanName || "league"}__${cleanUrl.slice(0, 120)}`;
 }
 
+function normalizeLeagueUrl(url: string): string {
+    return String(url || "")
+        .trim()
+        .toLowerCase()
+        .replace(/^https?:\/\/(www\.)?/, "")
+        .replace(/\/+$/, "");
+}
+
+/** Mitoo links carry a stable DivisionID + LeagueCode, however the page was reached */
+function leagueCodeKey(url: string): string | null {
+    const div = /[?&]divisionid=(\d+)/i.exec(url || "")?.[1];
+    const code = /[?&]leaguecode=([a-z0-9]+)/i.exec(url || "")?.[1];
+    return div && code ? `mitoo:${code.toLowerCase()}:${div}` : null;
+}
+
+function teamKeySet(teams: Array<{ teamName: string }>): Set<string> {
+    return new Set((teams || []).map((t) => normalizeClubBadgeKey(t.teamName)).filter(Boolean));
+}
+
+/**
+ * Two saved searches are the same league if they share a Mitoo division code, the same link,
+ * or (most reliably) are essentially the same list of clubs — even when the link or league
+ * name was written differently the second time.
+ */
+function isSameLeague(
+    a: { sourceUrl: string; leagueName: string; teams: Array<{ teamName: string }> },
+    b: { sourceUrl: string; leagueName: string; teams: Array<{ teamName: string }> }
+): boolean {
+    const codeA = leagueCodeKey(a.sourceUrl);
+    const codeB = leagueCodeKey(b.sourceUrl);
+    if (codeA && codeB) return codeA === codeB;
+    if (normalizeLeagueUrl(a.sourceUrl) && normalizeLeagueUrl(a.sourceUrl) === normalizeLeagueUrl(b.sourceUrl)) {
+        return true;
+    }
+    const setA = teamKeySet(a.teams);
+    const setB = teamKeySet(b.teams);
+    const smaller = Math.min(setA.size, setB.size);
+    const larger = Math.max(setA.size, setB.size);
+    if (smaller >= 4 && smaller / larger >= 0.6) {
+        let shared = 0;
+        setA.forEach((k) => {
+            if (setB.has(k)) shared++;
+        });
+        return shared / smaller >= 0.75;
+    }
+    // Tiny / unknown rosters: fall back to identical league name
+    const nameA = normalizeClubBadgeKey(a.leagueName);
+    return Boolean(nameA) && nameA === normalizeClubBadgeKey(b.leagueName);
+}
+
+/** True when a saved club list is really several divisions stuck together (positions restart) */
+function isMixedDivisionList(teams: Array<{ position: number }>): boolean {
+    let prev = 0;
+    let segments = 1;
+    let currentLen = 0;
+    const lens: number[] = [];
+    for (const t of teams) {
+        const pos = Number(t.position) || 0;
+        if (currentLen > 0 && pos > 0 && pos <= prev) {
+            lens.push(currentLen);
+            segments++;
+            currentLen = 0;
+        }
+        currentLen++;
+        if (pos > 0) prev = pos;
+    }
+    lens.push(currentLen);
+    return segments >= 2 && lens.filter((n) => n >= 4).length >= 2;
+}
+
+/** Keeps the first (most recent) entry of each league and folds any duplicates into it */
+function dedupeLeagues(list: SavedLeagueEntry[]): SavedLeagueEntry[] {
+    const kept: SavedLeagueEntry[] = [];
+    for (const entry of list) {
+        const idx = kept.findIndex((k) => isSameLeague(k, entry));
+        if (idx === -1) {
+            kept.push(entry);
+            continue;
+        }
+        const k = kept[idx];
+        kept[idx] = {
+            ...k,
+            leagueName: entry.leagueName.length > k.leagueName.length ? entry.leagueName : k.leagueName,
+            teams: k.teams.length >= entry.teams.length ? k.teams : entry.teams,
+        };
+    }
+    return kept;
+}
+
 function isSameClubName(a: string, b: string): boolean {
     const ka = normalizeClubBadgeKey(a);
     const kb = normalizeClubBadgeKey(b);
@@ -94,17 +183,35 @@ export default function OppositionScoutPage() {
     const [badgeMap, setBadgeMap] = useState<Record<string, string>>({});
     const [isSavingToReports, setIsSavingToReports] = useState(false);
     const [savedToReportsSuccess, setSavedToReportsSuccess] = useState(false);
+    const [divisionChoices, setDivisionChoices] = useState<{
+        leagueName: string;
+        divisions: Array<{
+            slug: string;
+            label: string;
+            leagueName: string;
+            sourceUrl: string;
+            teamCount: number;
+            teams: ScoutDivisionTeamItem[];
+        }>;
+    } | null>(null);
+    const [cleanupNote, setCleanupNote] = useState<string | null>(null);
 
     const cardAnchorRef = useRef<HTMLDivElement | null>(null);
     const dropdownRef = useRef<HTMLDivElement | null>(null);
     const autoSyncedRef = useRef(false);
     const hydratedCrestsSetRef = useRef<Set<string>>(new Set());
+    const savedLeaguesRef = useRef<SavedLeagueEntry[]>([]);
 
     const storageScope = clubId || "public";
     const leaguesStorageKey = `clubflow_scout_leagues_v2_${storageScope}`;
     const activeLeagueStorageKey = `clubflow_scout_active_league_v2_${storageScope}`;
     const legacyDivisionStorageKey = `clubflow_scout_division_v1_${storageScope}`;
     const badgesStorageKey = `clubflow_club_badges_v2_${storageScope}`;
+    const autoSeedOffKey = `clubflow_scout_autoseed_off_${storageScope}`;
+
+    useEffect(() => {
+        savedLeaguesRef.current = savedLeagues;
+    }, [savedLeagues]);
 
     const activeDivision = useMemo(() => {
         if (savedLeagues.length === 0) return null;
@@ -180,67 +287,32 @@ export default function OppositionScoutPage() {
 
     const upsertSavedLeague = useCallback(
         (entry: Omit<SavedLeagueEntry, "id">) => {
-            const newId = makeLeagueId(entry.sourceUrl, entry.leagueName);
-            const normName = normalizeClubBadgeKey(entry.leagueName);
+            const prev = savedLeaguesRef.current;
+            const matchIdx = prev.findIndex((l) => isSameLeague(l, entry));
+            const existingEntry = matchIdx >= 0 ? prev[matchIdx] : null;
 
-            setSavedLeagues((prev) => {
-                const existingIdx = prev.findIndex(
-                    (l) =>
-                        l.id === newId ||
-                        l.sourceUrl.trim().toLowerCase() ===
-                            entry.sourceUrl.trim().toLowerCase() ||
-                        (normName && normalizeClubBadgeKey(l.leagueName) === normName)
-                );
+            const fullEntry: SavedLeagueEntry = {
+                ...entry,
+                id: existingEntry ? existingEntry.id : makeLeagueId(entry.sourceUrl, entry.leagueName),
+                // keep the fuller league name (e.g. "... — Premier Division") if the new one is shorter
+                leagueName:
+                    existingEntry && existingEntry.leagueName.length > entry.leagueName.length
+                        ? existingEntry.leagueName
+                        : entry.leagueName,
+            };
 
-                const fullEntry: SavedLeagueEntry = {
-                    ...entry,
-                    id: existingIdx >= 0 ? prev[existingIdx].id : newId,
-                };
+            const nextList = dedupeLeagues([
+                fullEntry,
+                ...prev.filter((_, idx) => idx !== matchIdx),
+            ]).slice(0, 12);
 
-                let nextList: SavedLeagueEntry[];
-                if (existingIdx >= 0) {
-                    nextList = [
-                        fullEntry,
-                        ...prev.filter((_, idx) => idx !== existingIdx),
-                    ].slice(0, 12);
-                } else {
-                    nextList = [fullEntry, ...prev].slice(0, 12);
-                }
-
-                // Persist to localStorage & ClubSettings
-                if (typeof window !== "undefined") {
-                    try {
-                        localStorage.setItem(leaguesStorageKey, JSON.stringify(nextList));
-                        localStorage.setItem(activeLeagueStorageKey, fullEntry.id);
-                        localStorage.setItem(legacyDivisionStorageKey, JSON.stringify(fullEntry));
-                    } catch {}
-                }
-                if (user && clubId) {
-                    updateSettings({
-                        savedScoutLeagues: nextList,
-                        activeScoutLeagueId: fullEntry.id,
-                        savedScoutDivision: {
-                            leagueName: fullEntry.leagueName,
-                            sourceUrl: fullEntry.sourceUrl,
-                            updatedAt: fullEntry.updatedAt,
-                            teams: fullEntry.teams,
-                        },
-                    }).catch(() => {});
-                }
-
-                setActiveLeagueId(fullEntry.id);
-                setShowUrlBar(false);
-                return nextList;
-            });
+            savedLeaguesRef.current = nextList;
+            try {
+                localStorage.removeItem(autoSeedOffKey);
+            } catch {}
+            persistLeaguesList(nextList, fullEntry.id);
         },
-        [
-            activeLeagueStorageKey,
-            clubId,
-            leaguesStorageKey,
-            legacyDivisionStorageKey,
-            updateSettings,
-            user,
-        ]
+        [autoSeedOffKey, persistLeaguesList]
     );
 
     const handleSelectSavedLeague = (league: SavedLeagueEntry) => {
@@ -265,7 +337,11 @@ export default function OppositionScoutPage() {
         if (remaining.length === 0) {
             setLeagueMenuOpen(false);
             setUrlInput("");
+            try {
+                localStorage.setItem(autoSeedOffKey, "1");
+            } catch {}
         }
+        savedLeaguesRef.current = remaining;
         persistLeaguesList(remaining, nextActive);
     };
 
@@ -388,6 +464,17 @@ export default function OppositionScoutPage() {
             }
         }
 
+        const mixedLeagues = loadedList.filter((l) => isMixedDivisionList(l.teams));
+        if (mixedLeagues.length > 0) {
+            loadedList = loadedList.filter((l) => !isMixedDivisionList(l.teams));
+            setCleanupNote(
+                `We removed a saved league that had several divisions mixed together (${mixedLeagues
+                    .map((l) => l.leagueName)
+                    .join(", ")}). Paste the league link again and pick your division.`
+            );
+        }
+        loadedList = dedupeLeagues(loadedList);
+
         if (loadedList.length > 0) {
             let storedActiveId = settings.activeScoutLeagueId || null;
             if (!storedActiveId) {
@@ -414,6 +501,18 @@ export default function OppositionScoutPage() {
         settings.savedScoutDivision,
         settings.savedScoutLeagues,
     ]);
+
+    // Clean up leagues that were already saved more than once
+    useEffect(() => {
+        if (savedLeagues.length < 2) return;
+        const cleaned = dedupeLeagues(savedLeagues);
+        if (cleaned.length === savedLeagues.length) return;
+        const currentActive = savedLeagues.find((l) => l.id === activeLeagueId) || null;
+        const nextActive =
+            (currentActive && cleaned.find((l) => isSameLeague(l, currentActive))?.id) || cleaned[0]?.id || null;
+        savedLeaguesRef.current = cleaned;
+        persistLeaguesList(cleaned, nextActive);
+    }, [activeLeagueId, persistLeaguesList, savedLeagues]);
 
     // 2. Background crest fetch intentionally disabled (badges omitted for clean IP & club privacy)
 
@@ -464,6 +563,10 @@ export default function OppositionScoutPage() {
                             body: JSON.stringify({
                                 url: cleanUrl,
                                 targetTeamName: targetTeamName.trim() || undefined,
+                                clubNameHint:
+                                    user && settings.name && settings.name !== "My Club"
+                                        ? settings.name
+                                        : undefined,
                             }),
                         });
                         data = await res.json();
@@ -486,7 +589,17 @@ export default function OppositionScoutPage() {
                     return;
                 }
 
+                if (data.mode === "pick_division" && Array.isArray(data.divisions)) {
+                    setReport(null);
+                    setDivisionChoices({
+                        leagueName: data.leagueName || "League",
+                        divisions: data.divisions,
+                    });
+                    return;
+                }
+
                 if (data.mode === "pick_team" && Array.isArray(data.teams)) {
+                    setDivisionChoices(null);
                     setReport(null);
                     setUrlInput("");
                     upsertSavedLeague({
@@ -577,19 +690,22 @@ export default function OppositionScoutPage() {
                 setActiveLoadingTeam(null);
             }
         },
-        [activeDivision, upsertSavedLeague]
+        [activeDivision, settings.name, upsertSavedLeague, user]
     );
 
     // 3. Auto-populate division on first visit if logged-in club already connected settings.leagueUrl during onboarding
     useEffect(() => {
         if (!clubLoaded || autoSyncedRef.current) return;
         if (savedLeagues.length > 0) return;
+        try {
+            if (localStorage.getItem(autoSeedOffKey) === "1") return;
+        } catch {}
         if (user && settings.leagueUrl) {
             autoSyncedRef.current = true;
             setUrlInput(settings.leagueUrl);
             runScout(settings.leagueUrl);
         }
-    }, [clubLoaded, runScout, savedLeagues.length, settings.leagueUrl, user]);
+    }, [autoSeedOffKey, clubLoaded, runScout, savedLeagues.length, settings.leagueUrl, user]);
 
     // Compute PPG ranks client-side too if an older cached division lacked ppgRank
     const displayTeams = useMemo(() => {
@@ -1107,6 +1223,67 @@ export default function OppositionScoutPage() {
                 )}
             </div>
 
+            {cleanupNote && (
+                <div className="rounded-xl bg-amber-500/10 border border-amber-500/35 px-3.5 py-2.5 text-xs font-semibold text-amber-800 dark:text-amber-300 flex items-start justify-between gap-3">
+                    <span>{cleanupNote}</span>
+                    <button
+                        type="button"
+                        onClick={() => setCleanupNote(null)}
+                        className="font-bold shrink-0"
+                    >
+                        Got it ✕
+                    </button>
+                </div>
+            )}
+
+            {divisionChoices && (
+                <div className="rounded-2xl bg-surface-1 border border-brand/40 p-5 sm:p-6 space-y-3 shadow-xs">
+                    <div className="space-y-1">
+                        <p className="text-[11px] font-black uppercase tracking-widest text-brand">
+                            {divisionChoices.leagueName}
+                        </p>
+                        <h3 className="text-base sm:text-lg font-black text-foreground">
+                            This league has {divisionChoices.divisions.length} divisions — which one is yours?
+                        </h3>
+                        <p className="text-xs text-muted-foreground">
+                            We&apos;ll only save and show the clubs from the division you pick.
+                        </p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                        {divisionChoices.divisions.map((d) => (
+                            <button
+                                key={d.slug}
+                                type="button"
+                                onClick={() => {
+                                    upsertSavedLeague({
+                                        leagueName: d.leagueName,
+                                        sourceUrl: d.sourceUrl,
+                                        updatedAt: new Date().toISOString(),
+                                        teams: d.teams,
+                                    });
+                                    setDivisionChoices(null);
+                                    setUrlInput("");
+                                    setReport(null);
+                                }}
+                                className="text-left p-3.5 rounded-xl border border-border bg-surface-2/60 hover:border-brand/50 hover:bg-surface-2 transition-colors"
+                            >
+                                <div className="text-sm font-extrabold text-foreground">{d.label}</div>
+                                <div className="text-[11px] text-muted-foreground mt-0.5">
+                                    {d.teamCount} clubs
+                                </div>
+                            </button>
+                        ))}
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => setDivisionChoices(null)}
+                        className="text-xs font-semibold text-muted-foreground hover:text-foreground underline"
+                    >
+                        Cancel
+                    </button>
+                </div>
+            )}
+
             {/* Remembered Season Division Roster + Saved Leagues Clickable Dropdown */}
             {activeDivision && displayTeams.length > 0 && (
                 <div className="rounded-2xl bg-surface-1 border border-border p-5 sm:p-6 space-y-4 shadow-xs">
@@ -1147,7 +1324,7 @@ export default function OppositionScoutPage() {
                                                 Your Saved Leagues ({savedLeagues.length})
                                             </span>
                                             <span className="text-[11px] text-muted-foreground font-medium">
-                                                Click to switch • Trash to remove
+                                                Tap a league to switch • Remove to delete it
                                             </span>
                                         </div>
 
@@ -1192,9 +1369,10 @@ export default function OppositionScoutPage() {
                                                                 handleDeleteSavedLeague(lg.id, e)
                                                             }
                                                             title={`Remove ${lg.leagueName} from saved searches`}
-                                                            className="p-2 rounded-xl text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition-colors shrink-0"
+                                                            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-xl text-[11px] font-bold text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 transition-colors shrink-0"
                                                         >
                                                             <Trash2 className="h-3.5 w-3.5" />
+                                                            <span className="hidden sm:inline">Remove</span>
                                                         </button>
                                                     </div>
                                                 );
