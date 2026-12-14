@@ -26,7 +26,7 @@ import { UpcomingFixtures } from "./components/UpcomingFixtures";
 import { RecentResults } from "./components/RecentResults";
 import { QuickResultScorersModal } from "./components/QuickResultScorersModal";
 import { WeeklyFootballCalendar } from "@/components/calendar/WeeklyFootballCalendar";
-import { parseMatchScoreline, buildMatchScoreline, computeMatchOutcome, isCupCompetition, parseStatTextString, extractLineupFromRawNotes } from "@/lib/match-stats-sync";
+import { parseMatchScoreline, buildMatchScoreline, computeMatchOutcome, isCupCompetition, parseStatTextString, extractLineupFromRawNotes, reconcileStatsFromMatchText } from "@/lib/match-stats-sync";
 
 export default function MatchesPage() {
     const router = useRouter();
@@ -835,6 +835,20 @@ export default function MatchesPage() {
             }
         }
 
+        const parsedFinalScore = cleanScoreline ? parseMatchScoreline(cleanScoreline, Boolean(formData.isHome)) : null;
+        if (parsedFinalScore && formData.goalscorers && formData.goalscorers.trim()) {
+            const totalFormGoals = parseStatTextString(formData.goalscorers, players).reduce(
+                (acc, t) => acc + (t.count || 0),
+                0
+            );
+            if (totalFormGoals > parsedFinalScore.clubGoals) {
+                alert(
+                    `You have ${totalFormGoals} goals listed in Goalscorers, which is more than ${settings.name || "your club"}'s ${parsedFinalScore.clubGoals} goals in the scoreline. Remove ${totalFormGoals - parsedFinalScore.clubGoals} goal(s) or update the scoreline first.`
+                );
+                return;
+            }
+        }
+
         const result = determineResult(cleanScoreline, formData.isHome);
         const isNew = !editingId;
 
@@ -917,6 +931,7 @@ export default function MatchesPage() {
         };
 
         try {
+            const prevMatchForSync = editingId ? matches.find(m => m.id === editingId) : null;
             let matchId = editingId;
             if (isNew) {
                 if (clubId) payload.club_id = clubId;
@@ -927,6 +942,14 @@ export default function MatchesPage() {
             } else {
                 const { error } = await supabase.from("matches").update(payload).eq("id", editingId);
                 if (error) throw error;
+            }
+
+            const scorersEdited = isNew
+                ? Boolean((formData.goalscorers && formData.goalscorers.trim()) || (formData.assists && formData.assists.trim()))
+                : (formData.goalscorers || "") !== (prevMatchForSync?.goalscorers || "") ||
+                  (formData.assists || "") !== (prevMatchForSync?.assists || "");
+            if (matchId && scorersEdited) {
+                await reconcileStatsFromMatchText(matchId, formData.goalscorers, formData.assists, players);
             }
 
             // Sync details to league_teams inline

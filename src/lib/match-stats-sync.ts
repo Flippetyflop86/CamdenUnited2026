@@ -318,24 +318,50 @@ export async function syncMatchGoalsAndAssistsEverywhere(
     }
 ): Promise<{ goalscorers: string | null; assists: string | null }> {
     const [{ data: matchRow }, { data: statRows }, { data: allPlayers }] = await Promise.all([
-        supabase.from("matches").select("id, is_home, scoreline, result, goalscorers, assists, notes").eq("id", matchId).single(),
+        supabase.from("matches").select("id, club_id, is_home, scoreline, result, goalscorers, assists, notes").eq("id", matchId).single(),
         supabase.from("match_player_stats").select("*").eq("match_id", matchId),
-        supabase.from("players").select("id, first_name, last_name, nickname, use_nickname")
+        supabase.from("players").select("id, club_id, first_name, last_name, nickname, use_nickname")
     ]);
 
-    const playersList: SimplePlayerRef[] = allPlayers || [];
-    const currentStats = statRows || [];
+    const playersList: SimplePlayerRef[] = (allPlayers || []).filter(
+        (p: any) => !matchRow?.club_id || !p.club_id || p.club_id === matchRow.club_id
+    );
+
+    // Deduplicate any accidental duplicate (match_id, player_id) rows in match_player_stats
+    const rawStats = statRows || [];
+    const statsByPlayer = new Map<string, any>();
+    const duplicateRowIds: string[] = [];
+    for (const row of rawStats) {
+        if (!row.player_id) continue;
+        const prev = statsByPlayer.get(row.player_id);
+        if (!prev) {
+            statsByPlayer.set(row.player_id, row);
+        } else {
+            const prevWeight = (Number(prev.goals) || 0) + (Number(prev.assists) || 0) + (Number(prev.yellow_cards) || 0) + (Number(prev.red_cards) || 0);
+            const rowWeight = (Number(row.goals) || 0) + (Number(row.assists) || 0) + (Number(row.yellow_cards) || 0) + (Number(row.red_cards) || 0);
+            if (rowWeight > prevWeight) {
+                if (prev.id) duplicateRowIds.push(prev.id);
+                statsByPlayer.set(row.player_id, row);
+            } else {
+                if (row.id) duplicateRowIds.push(row.id);
+            }
+        }
+    }
+    if (duplicateRowIds.length > 0) {
+        await supabase.from("match_player_stats").delete().in("id", duplicateRowIds);
+    }
+    const currentStats = Array.from(statsByPlayer.values());
 
     // Preserve any existing manual tokens (like "Own Goal") from matches.goalscorers / matches.assists if not overridden
     const existingGoalTokens = parseStatTextString(matchRow?.goalscorers, playersList);
     const existingAssistTokens = parseStatTextString(matchRow?.assists, playersList);
 
-    const preservedManualGoals = options?.manualGoalTokens !== undefined
-        ? options.manualGoalTokens
+    let preservedManualGoals = options?.manualGoalTokens !== undefined
+        ? [...options.manualGoalTokens]
         : existingGoalTokens.filter(t => !t.playerId);
 
-    const preservedManualAssists = options?.manualAssistTokens !== undefined
-        ? options.manualAssistTokens
+    let preservedManualAssists = options?.manualAssistTokens !== undefined
+        ? [...options.manualAssistTokens]
         : existingAssistTokens.filter(t => !t.playerId);
 
     const goalCounts: Record<string, number> = {};
@@ -432,18 +458,38 @@ export async function syncMatchGoalsAndAssistsEverywhere(
                     };
                 });
 
-                // Clear zeroed out real players that were removed from stats
+                // Clear zeroed out real players that were removed from stats & keep trialist counts strictly in sync
                 Object.keys(nextMatchEvents).forEach(pid => {
                     if (pid.startsWith("trialist-")) {
-                        // Include trialist goals/assists in manual tokens if not already there
-                        const tName = parsedLineup.customNames?.[pid] || "Trialist";
-                        const tGoals = Number(nextMatchEvents[pid]?.goals) || 0;
-                        const tAssists = Number(nextMatchEvents[pid]?.assists) || 0;
-                        if (tGoals > 0 && !preservedManualGoals.some(m => m.rawName.toLowerCase() === tName.toLowerCase())) {
-                            preservedManualGoals.push({ rawName: tName, count: tGoals });
+                        const tName = (parsedLineup.customNames?.[pid] || "Trialist").trim();
+                        const tLower = tName.toLowerCase();
+                        if (options?.manualGoalTokens !== undefined) {
+                            // Caller explicitly supplied manual tokens (e.g. QuickResultScorersModal): sync lineup event back to match
+                            const matchingGoalTok = preservedManualGoals.find(m => m.rawName.trim().toLowerCase() === tLower);
+                            nextMatchEvents[pid] = {
+                                ...(nextMatchEvents[pid] || {}),
+                                goals: matchingGoalTok ? matchingGoalTok.count : 0,
+                            };
+                        } else {
+                            // Lineup is authoritative for this trialist: strip stale token first, then set exact live count
+                            preservedManualGoals = preservedManualGoals.filter(m => m.rawName.trim().toLowerCase() !== tLower);
+                            const tGoals = Number(nextMatchEvents[pid]?.goals) || 0;
+                            if (tGoals > 0) {
+                                preservedManualGoals.push({ rawName: tName, count: tGoals });
+                            }
                         }
-                        if (tAssists > 0 && !preservedManualAssists.some(m => m.rawName.toLowerCase() === tName.toLowerCase())) {
-                            preservedManualAssists.push({ rawName: tName, count: tAssists });
+                        if (options?.manualAssistTokens !== undefined) {
+                            const matchingAssistTok = preservedManualAssists.find(m => m.rawName.trim().toLowerCase() === tLower);
+                            nextMatchEvents[pid] = {
+                                ...(nextMatchEvents[pid] || {}),
+                                assists: matchingAssistTok ? matchingAssistTok.count : 0,
+                            };
+                        } else {
+                            preservedManualAssists = preservedManualAssists.filter(m => m.rawName.trim().toLowerCase() !== tLower);
+                            const tAssists = Number(nextMatchEvents[pid]?.assists) || 0;
+                            if (tAssists > 0) {
+                                preservedManualAssists.push({ rawName: tName, count: tAssists });
+                            }
                         }
                     } else {
                         const statRow = currentStats.find((r: any) => r.player_id === pid);
@@ -627,6 +673,72 @@ export async function ensureStatsHydratedFromMatchText(
     }
 
     return changed;
+}
+
+/**
+ * Reconciles `match_player_stats` directly from explicitly saved `goalscorers` & `assists` text
+ * (e.g. from the Match Editor form or Dashboard Full-Time Whistle card), keeping `match_player_stats`,
+ * `matches.goalscorers` / `matches.assists`, and `[Lineup: ...]` `matchEvents` completely aligned.
+ */
+export async function reconcileStatsFromMatchText(
+    matchId: string,
+    goalscorersText: string | null | undefined,
+    assistsText: string | null | undefined,
+    players: SimplePlayerRef[]
+): Promise<void> {
+    const goalTokens = parseStatTextString(goalscorersText, players);
+    const assistTokens = parseStatTextString(assistsText, players);
+
+    const goalMap: Record<string, number> = {};
+    const assistMap: Record<string, number> = {};
+    goalTokens.forEach(t => {
+        if (t.playerId && t.count > 0) goalMap[t.playerId] = (goalMap[t.playerId] || 0) + t.count;
+    });
+    assistTokens.forEach(t => {
+        if (t.playerId && t.count > 0) assistMap[t.playerId] = (assistMap[t.playerId] || 0) + t.count;
+    });
+
+    const { data: existingStats } = await supabase
+        .from("match_player_stats")
+        .select("*")
+        .eq("match_id", matchId);
+    const rows = existingStats || [];
+
+    const allPids = new Set<string>([
+        ...rows.map((r: any) => r.player_id).filter(Boolean),
+        ...Object.keys(goalMap),
+        ...Object.keys(assistMap),
+    ]);
+
+    for (const pid of allPids) {
+        const g = goalMap[pid] || 0;
+        const a = assistMap[pid] || 0;
+        const existingRow = rows.find((r: any) => r.player_id === pid);
+        if (existingRow) {
+            if ((Number(existingRow.goals) || 0) !== g || (Number(existingRow.assists) || 0) !== a) {
+                await supabase
+                    .from("match_player_stats")
+                    .update({ goals: g, assists: a })
+                    .eq("id", existingRow.id);
+            }
+        } else if (g > 0 || a > 0) {
+            await supabase.from("match_player_stats").insert([{
+                match_id: matchId,
+                player_id: pid,
+                goals: g,
+                assists: a,
+                yellow_cards: 0,
+                red_cards: 0,
+                minutes_played: 90,
+                participation_type: "STARTER"
+            }]);
+        }
+    }
+
+    await syncMatchGoalsAndAssistsEverywhere(matchId, {
+        manualGoalTokens: goalTokens.filter(t => !t.playerId).map(t => ({ rawName: t.rawName, count: t.count })),
+        manualAssistTokens: assistTokens.filter(t => !t.playerId).map(t => ({ rawName: t.rawName, count: t.count })),
+    });
 }
 
 export interface LineupPlayerParticipation {

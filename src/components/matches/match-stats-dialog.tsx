@@ -9,7 +9,7 @@ import { BarChart3, Plus, Minus, Search, Trash2, Filter, RefreshCw, Link as Link
 import { supabase } from "@/lib/supabase";
 import { useClub } from "@/context/club-context";
 import { isFormerPlayer, parsePlayerDeparture } from "@/lib/utils";
-import { syncMatchGoalsAndAssistsEverywhere, ensureStatsHydratedFromMatchText, extractLineupFromRawNotes, computeLineupParticipation } from "@/lib/match-stats-sync";
+import { syncMatchGoalsAndAssistsEverywhere, ensureStatsHydratedFromMatchText, extractLineupFromRawNotes, computeLineupParticipation, parseMatchScoreline } from "@/lib/match-stats-sync";
 
 interface MatchPlayerStat {
     id: string;
@@ -27,6 +27,7 @@ export function MatchStatsDialog({ matchId, matchDate, opponent, variant = 'icon
     const [isOpen, setIsOpen] = useState(false);
     const [players, setPlayers] = useState<any[]>([]);
     const [stats, setStats] = useState<MatchPlayerStat[]>([]);
+    const [clubExpectedGoals, setClubExpectedGoals] = useState<number | null>(null);
     const [search, setSearch] = useState("");
     const [squadFilter, setSquadFilter] = useState("All");
     const [isLoading, setIsLoading] = useState(false);
@@ -180,7 +181,11 @@ export function MatchStatsDialog({ matchId, matchDate, opponent, variant = 'icon
         if (pData) setPlayers(pData);
 
         // Fetch raw notes & existing text scorers of the match
-        const { data: matchData } = await supabase.from('matches').select('notes, goalscorers, assists').eq('id', matchId).single();
+        const { data: matchData } = await supabase.from('matches').select('notes, goalscorers, assists, scoreline, is_home').eq('id', matchId).single();
+        const parsedScore = matchData?.scoreline
+            ? parseMatchScoreline(matchData.scoreline, Boolean(matchData.is_home))
+            : null;
+        setClubExpectedGoals(parsedScore ? parsedScore.clubGoals : null);
         if (matchData && (matchData.goalscorers || matchData.assists) && pData) {
             await ensureStatsHydratedFromMatchText(matchId, matchData.goalscorers, matchData.assists, pData);
         }
@@ -372,6 +377,13 @@ export function MatchStatsDialog({ matchId, matchDate, opponent, variant = 'icon
     const updateStat = async (statId: string, field: string, increment: number) => {
         const stat = stats.find(s => s.id === statId);
         if (!stat) return;
+        if (field === 'goals' && increment > 0 && clubExpectedGoals !== null) {
+            const totalGoals = stats.reduce((acc, s) => acc + (Number(s.goals) || 0), 0);
+            if (totalGoals >= clubExpectedGoals) {
+                alert(`All ${clubExpectedGoals} goals from your scoreline are already assigned. Remove a goal from another player or update the scoreline first.`);
+                return;
+            }
+        }
         
         const newValue = Math.max(0, (stat as any)[field] + increment);
         

@@ -288,13 +288,32 @@ export function QuickResultScorersModal({
         return fromPlayers + ownGoals + fromManual;
     }, [playerGoals, ownGoals, extraManualGoals]);
 
+    const isGoalCapReached = clubExpectedGoals !== null && totalAssignedGoals >= clubExpectedGoals;
+    const isOverGoalCap = clubExpectedGoals !== null && totalAssignedGoals > clubExpectedGoals;
+
     const totalAssignedAssists = useMemo(() => {
         const fromPlayers = Object.values(playerAssists).reduce((acc, v) => acc + (v || 0), 0);
         const fromManual = extraManualAssists.reduce((acc, m) => acc + (m.count || 0), 0);
         return fromPlayers + fromManual;
     }, [playerAssists, extraManualAssists]);
 
+    const adjustManualGoal = (rawName: string, delta: number) => {
+        if (delta > 0 && isGoalCapReached) return;
+        setExtraManualGoals(prev =>
+            prev
+                .map(item =>
+                    item.rawName === rawName
+                        ? { ...item, count: Math.max(0, (item.count || 0) + delta) }
+                        : item
+                )
+                .filter(item => item.count > 0)
+        );
+    };
+
     const adjustPlayerStat = (playerId: string, type: "goals" | "assists", delta: number) => {
+        if (type === "goals" && delta > 0 && isGoalCapReached) {
+            return;
+        }
         if (delta > 0 && lineupIds.subs.has(playerId) && !lineupIds.starters.has(playerId)) {
             setUsedSubs(prev => {
                 const next = new Set(prev);
@@ -368,6 +387,12 @@ export function QuickResultScorersModal({
 
     const handleSaveAll = async () => {
         if (!match) return;
+        if (clubExpectedGoals !== null && totalAssignedGoals > clubExpectedGoals) {
+            alert(
+                `You have ${totalAssignedGoals} goals assigned, which is more than ${clubName}'s ${clubExpectedGoals} goals in the scoreline. Remove ${totalAssignedGoals - clubExpectedGoals} assigned goal(s) or update the scoreline first.`
+            );
+            return;
+        }
         setIsSaving(true);
         try {
             const hTrim = homeGoals.trim();
@@ -659,9 +684,11 @@ export function QuickResultScorersModal({
                         {/* Scoreline vs Logged Goals Validation (#20) */}
                         {clubExpectedGoals !== null && (
                             <div className={`flex flex-wrap items-center justify-between gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold border ${
-                                totalAssignedGoals === clubExpectedGoals
-                                    ? "bg-emerald-100/90 dark:bg-emerald-500/15 border-emerald-400/70 dark:border-emerald-500/30 text-emerald-900 dark:text-emerald-300"
-                                    : "bg-amber-100 dark:bg-amber-500/15 border-amber-400 dark:border-amber-500/30 text-amber-900 dark:text-amber-300"
+                                isOverGoalCap
+                                    ? "bg-rose-100 dark:bg-rose-500/15 border-rose-400 dark:border-rose-500/35 text-rose-900 dark:text-rose-300"
+                                    : totalAssignedGoals === clubExpectedGoals
+                                      ? "bg-emerald-100/90 dark:bg-emerald-500/15 border-emerald-400/70 dark:border-emerald-500/30 text-emerald-900 dark:text-emerald-300"
+                                      : "bg-amber-100 dark:bg-amber-500/15 border-amber-400 dark:border-amber-500/30 text-amber-900 dark:text-amber-300"
                             }`}>
                                 <span className="flex items-center gap-1.5">
                                     {totalAssignedGoals === clubExpectedGoals ? (
@@ -671,6 +698,11 @@ export function QuickResultScorersModal({
                                     )}
                                     <span>
                                         Goals Assigned: <strong>{totalAssignedGoals} / {clubExpectedGoals}</strong>
+                                        {isOverGoalCap && (
+                                            <span className="ml-1.5 font-bold">
+                                                — remove {totalAssignedGoals - clubExpectedGoals} excess goal{totalAssignedGoals - clubExpectedGoals === 1 ? "" : "s"} to save
+                                            </span>
+                                        )}
                                     </span>
                                 </span>
                                 <span className="text-[10px] sm:text-[11px] opacity-85">
@@ -804,8 +836,10 @@ export function QuickResultScorersModal({
                                                         </span>
                                                         <button
                                                             type="button"
+                                                            disabled={isGoalCapReached}
+                                                            title={isGoalCapReached ? `All ${clubExpectedGoals} goals from the scoreline are already assigned` : "Add goal"}
                                                             onClick={() => adjustPlayerStat(p.id, "goals", 1)}
-                                                            className="px-1.5 sm:px-2 py-1 hover:bg-surface-2 text-muted-foreground hover:text-foreground"
+                                                            className="px-1.5 sm:px-2 py-1 hover:bg-surface-2 text-muted-foreground hover:text-foreground disabled:opacity-30 disabled:pointer-events-none"
                                                         >
                                                             <Plus className="h-3 w-3" />
                                                         </button>
@@ -840,6 +874,44 @@ export function QuickResultScorersModal({
                                     );
                                 })}
 
+                                {/* Any unmatched / trialist goal entries so they are never hidden */}
+                                {extraManualGoals.map((mg) => (
+                                    <div
+                                        key={`manual-goal-${mg.rawName}`}
+                                        className="flex items-center justify-between px-2.5 sm:px-3.5 py-2.5 text-xs sm:text-sm bg-amber-500/10"
+                                    >
+                                        <div className="flex items-center gap-2 min-w-0 pr-2">
+                                            <span className="font-semibold text-foreground truncate">{mg.rawName}</span>
+                                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30 shrink-0">
+                                                UNLINKED / TRIALIST
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center gap-1 shrink-0">
+                                            <span className="text-[10px] sm:text-[11px] text-muted-foreground">⚽</span>
+                                            <div className="flex items-center bg-surface-1 border border-border rounded-full overflow-hidden">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => adjustManualGoal(mg.rawName, -1)}
+                                                    className="px-1.5 sm:px-2 py-1 hover:bg-surface-2 text-muted-foreground hover:text-foreground"
+                                                >
+                                                    <Minus className="h-3 w-3" />
+                                                </button>
+                                                <span className="w-5 sm:w-6 text-center text-xs font-bold tabular-nums text-amber-700 dark:text-amber-400">
+                                                    {mg.count}
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    disabled={isGoalCapReached}
+                                                    onClick={() => adjustManualGoal(mg.rawName, 1)}
+                                                    className="px-1.5 sm:px-2 py-1 hover:bg-surface-2 text-muted-foreground hover:text-foreground disabled:opacity-30 disabled:pointer-events-none"
+                                                >
+                                                    <Plus className="h-3 w-3" />
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                ))}
+
                                 {/* Own Goal row */}
                                 <div className="flex items-center justify-between px-2.5 sm:px-3.5 py-2.5 text-xs sm:text-sm bg-surface-2/40">
                                     <div className="flex items-center gap-2">
@@ -860,8 +932,10 @@ export function QuickResultScorersModal({
                                             </span>
                                             <button
                                                 type="button"
-                                                onClick={() => setOwnGoals(v => v + 1)}
-                                                className="px-1.5 sm:px-2 py-1 hover:bg-surface-2 text-muted-foreground hover:text-foreground"
+                                                disabled={isGoalCapReached}
+                                                title={isGoalCapReached ? `All ${clubExpectedGoals} goals from the scoreline are already assigned` : "Add own goal"}
+                                                onClick={() => { if (!isGoalCapReached) setOwnGoals(v => v + 1); }}
+                                                className="px-1.5 sm:px-2 py-1 hover:bg-surface-2 text-muted-foreground hover:text-foreground disabled:opacity-30 disabled:pointer-events-none"
                                             >
                                                 <Plus className="h-3 w-3" />
                                             </button>
@@ -878,8 +952,8 @@ export function QuickResultScorersModal({
                     <Button
                         size="sm"
                         onClick={handleSaveAll}
-                        disabled={isSaving}
-                        className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                        disabled={isSaving || isOverGoalCap}
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold disabled:opacity-50"
                     >
                         {isSaving ? <RefreshCw className="h-3.5 w-3.5 animate-spin mr-1.5" /> : null}
                         Save Result & Sync Stats

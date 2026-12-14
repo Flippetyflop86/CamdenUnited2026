@@ -59,7 +59,7 @@ import { formatPlayerName, isFormerPlayer, parsePlayerDeparture, evaluatePlayerA
 import { encodePaymentDescription } from "@/lib/clubflow-pay";
 import { calculateMeetTime, resolveFixtureKickoffTime, resolveFullMatchAddress } from "@/lib/whatsapp-utils";
 import { assessMatchdayKitClash } from "@/lib/kit-clash";
-import { syncMatchGoalsAndAssistsEverywhere, ensureStatsHydratedFromMatchText, parseMatchScoreline, buildMatchScoreline, computeMatchOutcome, formatClubScoreline, extractLineupFromRawNotes, computeLineupParticipation } from "@/lib/match-stats-sync";
+import { syncMatchGoalsAndAssistsEverywhere, ensureStatsHydratedFromMatchText, parseMatchScoreline, buildMatchScoreline, computeMatchOutcome, formatClubScoreline, extractLineupFromRawNotes, computeLineupParticipation, parseStatTextString } from "@/lib/match-stats-sync";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { WeeklyFootballCalendar } from "@/components/calendar/WeeklyFootballCalendar";
 import { getSubscription } from "@/lib/subscription-utils";
@@ -1460,6 +1460,35 @@ export default function MatchdayXIPage() {
         delta: number
     ) => {
         if (!lineup || !playerId) return;
+        if (field === "goals" && delta > 0 && selectedMatchId) {
+            const currentMatchForCap = matches.find(m => m.id === selectedMatchId);
+            const parsedScoreCap = currentMatchForCap?.scoreline
+                ? parseMatchScoreline(currentMatchForCap.scoreline, Boolean(currentMatchForCap.isHome))
+                : null;
+            if (parsedScoreCap) {
+                const trackedPlayerIds = new Set<string>([
+                    ...Object.keys(lineup.matchEvents || {}),
+                    ...Object.keys(currentMatchStatsMap),
+                ]);
+                let totalAssigned = 0;
+                trackedPlayerIds.forEach(pid => {
+                    totalAssigned += getPlayerMatchEventStats(pid).goals || 0;
+                });
+                if (currentMatchForCap?.goalscorers) {
+                    const ogGoals = parseStatTextString(currentMatchForCap.goalscorers, players)
+                        .filter(t => !t.playerId && /^(og|own goal)$/i.test(t.rawName.trim()))
+                        .reduce((acc, t) => acc + (t.count || 0), 0);
+                    totalAssigned += ogGoals;
+                }
+                if (totalAssigned >= parsedScoreCap.clubGoals) {
+                    showToast(
+                        `All ${parsedScoreCap.clubGoals} goals from the ${parsedScoreCap.clubGoals}–${parsedScoreCap.opponentGoals} scoreline are already assigned.`,
+                        "info"
+                    );
+                    return;
+                }
+            }
+        }
         const current = getPlayerMatchEventStats(playerId);
         const maxVal = field === "redCards" ? 1 : field === "yellowCards" ? 2 : 20;
         const nextVal = Math.min(maxVal, Math.max(0, (current[field] || 0) + delta));

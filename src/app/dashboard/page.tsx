@@ -46,7 +46,8 @@ import {
     buildMatchScoreline,
     formatClubScoreline,
     parseMatchScoreline,
-    extractLineupFromRawNotes
+    extractLineupFromRawNotes,
+    reconcileStatsFromMatchText
 } from "@/lib/match-stats-sync";
 import { calculateMeetTime, resolveFixtureKickoffTime, resolveFullMatchAddress } from "@/lib/whatsapp-utils";
 import { trackAnalyticsEvent } from "@/lib/analytics";
@@ -1550,8 +1551,19 @@ export default function DashboardPage() {
         return updated.join(", ");
     };
 
+    const ftAssignedGoals = useMemo(
+        () => parseStatTextString(ftGoalscorers, players).reduce((acc, t) => acc + (t.count || 0), 0),
+        [ftGoalscorers, players]
+    );
+
     const handleSaveFullTimeResult = async () => {
         if (!fullTimeWhistleMatch || isSavingFtResult) return;
+        if (ftAssignedGoals > ftOurGoals) {
+            alert(
+                `You have ${ftAssignedGoals} goals assigned in Goalscorers, which is more than your ${ftOurGoals} goals in the scoreline. Remove ${ftAssignedGoals - ftOurGoals} goal(s) or adjust your score first.`
+            );
+            return;
+        }
         setIsSavingFtResult(true);
         try {
             const isHome = Boolean(fullTimeWhistleMatch.isHome);
@@ -1581,6 +1593,13 @@ export default function DashboardPage() {
                 .eq("id", fullTimeWhistleMatch.id);
 
             if (error) throw error;
+
+            await reconcileStatsFromMatchText(
+                fullTimeWhistleMatch.id,
+                ftGoalscorers.trim() || null,
+                ftAssists.trim() || null,
+                players
+            );
 
             setJustLoggedMatchId(fullTimeWhistleMatch.id);
             trackAnalyticsEvent("full_time_whistle_logged", {
@@ -3128,10 +3147,13 @@ export default function DashboardPage() {
                                                 <button
                                                     key={p.id}
                                                     type="button"
-                                                    onClick={() =>
-                                                        setFtGoalscorers((cur) => appendPlayerToStatList(cur, name))
-                                                    }
-                                                    className="px-2 py-0.5 rounded-md bg-surface-2 hover:bg-brand/15 hover:text-brand border border-border text-[11px] font-semibold text-foreground transition-colors"
+                                                    disabled={ftAssignedGoals >= ftOurGoals}
+                                                    title={ftAssignedGoals >= ftOurGoals ? `All ${ftOurGoals} goals from the scoreline are already assigned` : `Add goal for ${name}`}
+                                                    onClick={() => {
+                                                        if (ftAssignedGoals >= ftOurGoals) return;
+                                                        setFtGoalscorers((cur) => appendPlayerToStatList(cur, name));
+                                                    }}
+                                                    className="px-2 py-0.5 rounded-md bg-surface-2 hover:bg-brand/15 hover:text-brand border border-border text-[11px] font-semibold text-foreground transition-colors disabled:opacity-40 disabled:pointer-events-none"
                                                 >
                                                     + {name}
                                                 </button>
