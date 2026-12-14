@@ -79,6 +79,7 @@ export function WaitlistAdminPanel() {
     // Inline reply composer state
     const [activeReplyEmail, setActiveReplyEmail] = useState<string | null>(null);
     const [replyDraft, setReplyDraft] = useState("");
+    const [quickMailboxPass, setQuickMailboxPass] = useState("");
     const [sendingReply, setSendingReply] = useState(false);
 
     // Optional email forwarding / outbound SMTP setup state (pre-filled for info@clubflow.org.uk)
@@ -217,6 +218,48 @@ export function WaitlistAdminPanel() {
             const token = await getAuthToken();
             if (!token) return;
 
+            // If info@clubflow.org.uk isn't connected yet and founder typed the mailbox password inline, connect it first in 1 step!
+            if (!emailStatus?.configured) {
+                if (!quickMailboxPass.trim()) {
+                    setFeedbackMsg({
+                        type: "err",
+                        text: "Enter your info@clubflow.org.uk mailbox password once in the yellow box below so ClubFlow has permission to send from info@clubflow.org.uk (or click Email Sync to use Resend/Gmail).",
+                    });
+                    return;
+                }
+                const cfgRes = await fetch("/api/public/waitlist", {
+                    method: "PUT",
+                    headers: {
+                        Authorization: `Bearer ${token}`,
+                        "Content-Type": "application/json",
+                    },
+                    body: JSON.stringify({
+                        action: "save_email_config",
+                        provider: "smtp",
+                        smtpHost: smtpHost.trim() || "smtp.hosts.co.uk",
+                        smtpPort: Number(smtpPort) || 465,
+                        smtpUser: smtpUser.trim() || "info@clubflow.org.uk",
+                        smtpPass: quickMailboxPass.trim(),
+                        smtpFrom: smtpFrom.trim() || "ClubFlow <info@clubflow.org.uk>",
+                    }),
+                });
+                const cfgData = await cfgRes.json().catch(() => ({}));
+                if (!cfgRes.ok) {
+                    setShowConfigForm(true);
+                    setFeedbackMsg({
+                        type: "err",
+                        text:
+                            cfgData?.error ||
+                            "Names.co.uk rejected that password (note: Names.co.uk requires Authenticated SMTP enabled on the mailbox, or you can connect Resend/Gmail under Email Sync).",
+                    });
+                    return;
+                }
+                if (cfgData?.emailStatus) {
+                    setEmailStatus(cfgData.emailStatus);
+                }
+                setQuickMailboxPass("");
+            }
+
             const res = await fetch("/api/public/waitlist", {
                 method: "PUT",
                 headers: {
@@ -231,10 +274,12 @@ export function WaitlistAdminPanel() {
                 }),
             });
             const data = await res.json().catch(() => ({}));
-            if (!res.ok) {
+            if (!res.ok || !data?.emailDelivered) {
                 setFeedbackMsg({
                     type: "err",
-                    text: data?.error || "Could not save reply.",
+                    text:
+                        data?.error ||
+                        "Could not send email from info@clubflow.org.uk. Check Email Sync settings.",
                 });
                 return;
             }
@@ -253,31 +298,12 @@ export function WaitlistAdminPanel() {
                 )
             );
             notifySidebarBadgeRefresh();
-
-            if (data?.emailDelivered) {
-                setFeedbackMsg({
-                    type: "ok",
-                    text: `Reply sent to ${entry.email} from info@clubflow.org.uk and logged in thread!`,
-                });
-                setActiveReplyEmail(null);
-                setReplyDraft("");
-            } else {
-                // Outbound SMTP not connected yet — open pre-filled email draft in 1 click while keeping reply saved in ClubFlow Inbox
-                const mailtoUrl = `mailto:${encodeURIComponent(
-                    entry.email
-                )}?subject=${encodeURIComponent(
-                    `Re: ClubFlow January Early Access — ${entry.clubName}`
-                )}&body=${encodeURIComponent(replyDraft.trim())}`;
-                if (typeof window !== "undefined") {
-                    window.location.href = mailtoUrl;
-                }
-                setFeedbackMsg({
-                    type: "ok",
-                    text: `Reply saved to ${entry.clubName}'s ClubFlow Inbox thread and opened in your email client (connect Email Settings anytime for 1-click direct sending).`,
-                });
-                setActiveReplyEmail(null);
-                setReplyDraft("");
-            }
+            setFeedbackMsg({
+                type: "ok",
+                text: `Reply sent directly from info@clubflow.org.uk to ${entry.email}!`,
+            });
+            setActiveReplyEmail(null);
+            setReplyDraft("");
         } catch (err: any) {
             setFeedbackMsg({ type: "err", text: err?.message || "Reply failed." });
         } finally {
@@ -1093,11 +1119,16 @@ export function WaitlistAdminPanel() {
 
                                         {/* Inline Reply Composer */}
                                         {isReplyingHere && (
-                                            <div className="mt-3 pt-3 border-t border-slate-200 space-y-2">
-                                                <div className="flex items-center justify-between text-xs">
-                                                    <span className="font-bold text-slate-700">
-                                                        Replying to {entry.name || entry.clubName} ({entry.email})
-                                                    </span>
+                                            <div className="mt-3 pt-3 border-t border-slate-200 space-y-2.5">
+                                                <div className="flex items-center justify-between text-xs flex-wrap gap-1">
+                                                    <div className="space-x-1.5">
+                                                        <span className="font-bold text-slate-700">
+                                                            To: {entry.name || entry.clubName} ({entry.email})
+                                                        </span>
+                                                        <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold text-[11px]">
+                                                            From: info@clubflow.org.uk
+                                                        </span>
+                                                    </div>
                                                     <button
                                                         type="button"
                                                         onClick={() =>
@@ -1113,6 +1144,7 @@ export function WaitlistAdminPanel() {
                                                         + Insert Private Invite Link
                                                     </button>
                                                 </div>
+
                                                 <textarea
                                                     rows={4}
                                                     value={replyDraft}
@@ -1120,6 +1152,36 @@ export function WaitlistAdminPanel() {
                                                     placeholder="Write your reply..."
                                                     className="w-full p-3 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-red-500"
                                                 />
+
+                                                {!emailStatus?.configured && (
+                                                    <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 space-y-2">
+                                                        <div className="text-xs font-bold text-amber-900">
+                                                            One-time setup to send from{" "}
+                                                            <span className="underline">info@clubflow.org.uk</span>:
+                                                        </div>
+                                                        <p className="text-[11px] text-amber-800 leading-relaxed">
+                                                            ClubFlow needs your Names.co.uk{" "}
+                                                            <strong>info@clubflow.org.uk</strong> mailbox password once so our server is authorised to send replies directly (no Outlook popup).
+                                                        </p>
+                                                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                                                            <Input
+                                                                type="password"
+                                                                value={quickMailboxPass}
+                                                                onChange={(e) => setQuickMailboxPass(e.target.value)}
+                                                                placeholder="Enter info@clubflow.org.uk mailbox password..."
+                                                                className="bg-white text-xs h-9 flex-1"
+                                                            />
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setShowConfigForm(true)}
+                                                                className="text-[11px] font-bold text-amber-900 underline shrink-0 cursor-pointer"
+                                                            >
+                                                                Advanced SMTP / Resend settings
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                )}
+
                                                 <div className="flex items-center justify-end gap-2">
                                                     <Button
                                                         type="button"
@@ -1139,12 +1201,14 @@ export function WaitlistAdminPanel() {
                                                         {sendingReply ? (
                                                             <>
                                                                 <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
-                                                                Sending...
+                                                                Sending from info@clubflow.org.uk...
                                                             </>
                                                         ) : (
                                                             <>
                                                                 <Send className="h-3.5 w-3.5 mr-1.5" />
-                                                                Send Reply
+                                                                {emailStatus?.configured
+                                                                    ? "Send from info@clubflow.org.uk"
+                                                                    : "Connect & Send from info@clubflow.org.uk"}
                                                             </>
                                                         )}
                                                     </Button>

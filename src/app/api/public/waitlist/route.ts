@@ -766,6 +766,20 @@ export async function PUT(request: Request) {
                 replyTo: "info@clubflow.org.uk",
             });
 
+            if (!sendRes.sent) {
+                return NextResponse.json(
+                    {
+                        success: false,
+                        emailConfigured: sendRes.configured,
+                        emailDelivered: false,
+                        error: sendRes.configured
+                            ? `Could not send from info@clubflow.org.uk: ${sendRes.error || "SMTP delivery rejected."}`
+                            : "Enter your info@clubflow.org.uk mailbox password once below so ClubFlow can send emails directly from info@clubflow.org.uk.",
+                    },
+                    { status: 400 }
+                );
+            }
+
             const prevMsgs = Array.isArray(parsed.messages)
                 ? parsed.messages
                 : parsed.message
@@ -777,7 +791,7 @@ export async function PUT(request: Request) {
                     text: replyText,
                     sentAt: nowReply,
                     from: "founder",
-                    delivered: sendRes.sent,
+                    delivered: true,
                 },
             ].slice(-15);
 
@@ -800,9 +814,8 @@ export async function PUT(request: Request) {
 
             return NextResponse.json({
                 success: true,
-                emailConfigured: sendRes.configured,
-                emailDelivered: sendRes.sent,
-                error: sendRes.sent ? undefined : sendRes.error,
+                emailConfigured: true,
+                emailDelivered: true,
                 messages: nextMsgs,
             });
         }
