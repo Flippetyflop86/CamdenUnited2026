@@ -47,6 +47,7 @@ export default function SignupPage() {
     const [claimId, setClaimId] = useState("");
     const [refSource, setRefSource] = useState("");
     const [waitlistSubmitted, setWaitlistSubmitted] = useState(false);
+    const [waitlistEmailSent, setWaitlistEmailSent] = useState(false);
 
     // Private Founder Invite account-creation mode (?founder_invite=clubflow2027)
     const [isFounderInviteMode, setIsFounderInviteMode] = useState(false);
@@ -183,6 +184,7 @@ export default function SignupPage() {
             if (founderMessage.trim()) {
                 setFollowUpSent(true);
             }
+            setWaitlistEmailSent(Boolean(data?.emailSent));
             setWaitlistSubmitted(true);
         } catch (err: any) {
             setError(err?.message || "Could not join waitlist right now.");
@@ -420,8 +422,18 @@ export default function SignupPage() {
                                         {clubName.trim()} is on the list!
                                     </h2>
                                     <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                                        Confirmation sent to{" "}
-                                        <strong className="text-white">{email.trim()}</strong>.
+                                        {waitlistEmailSent ? (
+                                            <>
+                                                Confirmation sent to{" "}
+                                                <strong className="text-white">{email.trim()}</strong>.
+                                            </>
+                                        ) : (
+                                            <>
+                                                Delivered directly to the{" "}
+                                                <strong className="text-white">ClubFlow Inbox</strong> — we&apos;ll send your priority invite to{" "}
+                                                <strong className="text-white">{email.trim()}</strong>.
+                                            </>
+                                        )}
                                     </p>
                                     {leagueUrl.trim() && (
                                         <p className="text-xs text-emerald-300 font-semibold">

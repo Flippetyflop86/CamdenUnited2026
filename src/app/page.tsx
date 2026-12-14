@@ -2138,6 +2138,11 @@ export default function LandingPage() {
     const [wlEmail, setWlEmail] = useState("");
     const [wlLeagueUrl, setWlLeagueUrl] = useState("");
     const [wlHandle, setWlHandle] = useState("");
+    const [wlMessage, setWlMessage] = useState("");
+    const [wlEmailSent, setWlEmailSent] = useState(false);
+    const [wlFollowUp, setWlFollowUp] = useState("");
+    const [wlFollowUpSending, setWlFollowUpSending] = useState(false);
+    const [wlFollowUpSent, setWlFollowUpSent] = useState(false);
     const [wlHoneypot, setWlHoneypot] = useState("");
     const [wlLoading, setWlLoading] = useState(false);
     const [wlDone, setWlDone] = useState(false);
@@ -2181,6 +2186,7 @@ export default function LandingPage() {
                     email: wlEmail.trim(),
                     leagueUrl: wlLeagueUrl.trim() || undefined,
                     contactHandle: wlHandle.trim() || undefined,
+                    message: wlMessage.trim() || undefined,
                     website: wlHoneypot || undefined,
                     ref: refSource || undefined,
                     referrer: typeof document !== "undefined" ? document.referrer : undefined,
@@ -2190,11 +2196,49 @@ export default function LandingPage() {
             if (!res.ok || !data?.success) {
                 throw new Error(data?.error || "Could not join waitlist right now.");
             }
+            setWlEmailSent(Boolean(data?.emailSent));
+            if (wlMessage.trim()) {
+                setWlFollowUpSent(true);
+            }
             setWlDone(true);
         } catch (err: any) {
             setWlError(err?.message || "Could not join waitlist right now.");
         } finally {
             setWlLoading(false);
+        }
+    };
+
+    const handleInlineFollowUpSubmit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!wlFollowUp.trim()) return;
+        setWlFollowUpSending(true);
+        setWlError("");
+        try {
+            const res = await fetch("/api/public/waitlist", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    clubName: wlClub.trim(),
+                    name: wlName.trim() || undefined,
+                    email: wlEmail.trim(),
+                    leagueUrl: wlLeagueUrl.trim() || undefined,
+                    contactHandle: wlHandle.trim() || undefined,
+                    message: wlFollowUp.trim(),
+                    isFollowUpMessage: true,
+                    website: wlHoneypot || undefined,
+                    ref: refSource || "homepage-waitlist-followup",
+                }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data?.success) {
+                throw new Error(data?.error || "Could not send enquiry right now.");
+            }
+            setWlFollowUpSent(true);
+            setWlFollowUp("");
+        } catch (err: any) {
+            setWlError(err?.message || "Could not send enquiry right now.");
+        } finally {
+            setWlFollowUpSending(false);
         }
     };
 
@@ -3199,15 +3243,71 @@ export default function LandingPage() {
                             </div>
 
                             {wlDone ? (
-                                <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/35 p-6 text-center space-y-2.5">
-                                    <CheckCircle2 className="w-8 h-8 text-emerald-400 mx-auto" />
-                                    <h3 className="text-xl font-black text-white">
-                                        {wlClub.trim()} is on the January Launch List!
-                                    </h3>
-                                    <p className="text-xs sm:text-sm text-neutral-300 max-w-md mx-auto">
-                                        We&apos;ve sent a confirmation email to{" "}
-                                        <strong className="text-white">{wlEmail.trim()}</strong>. Keep an eye out for your priority launch invite.
-                                    </p>
+                                <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/35 p-6 text-center space-y-4 max-w-xl mx-auto">
+                                    <div className="space-y-2">
+                                        <CheckCircle2 className="w-8 h-8 text-emerald-400 mx-auto" />
+                                        <h3 className="text-xl font-black text-white">
+                                            {wlClub.trim()} is on the January Launch List!
+                                        </h3>
+                                        <p className="text-xs sm:text-sm text-neutral-300 max-w-md mx-auto">
+                                            {wlEmailSent ? (
+                                                <>
+                                                    We&apos;ve sent a confirmation email to{" "}
+                                                    <strong className="text-white">{wlEmail.trim()}</strong>. Keep an eye out for your priority launch invite.
+                                                </>
+                                            ) : (
+                                                <>
+                                                    Your club details went straight into the{" "}
+                                                    <strong className="text-white">ClubFlow Inbox</strong> — we&apos;ll reach out to{" "}
+                                                    <strong className="text-white">{wlEmail.trim()}</strong> with your priority launch invite.
+                                                </>
+                                            )}
+                                        </p>
+                                    </div>
+
+                                    <div className="rounded-xl border border-white/12 bg-[#070b14]/90 p-4 text-left space-y-2.5">
+                                        <div className="text-[11px] font-extrabold uppercase tracking-wider text-red-400">
+                                            💬 Direct Enquiry to ClubFlow Inbox
+                                        </div>
+                                        {wlFollowUpSent ? (
+                                            <div className="space-y-1">
+                                                <p className="text-xs font-bold text-emerald-300">
+                                                    ✓ Your enquiry was delivered straight to Leon&apos;s ClubFlow Inbox!
+                                                </p>
+                                                <p className="text-xs text-neutral-400">
+                                                    Expect a direct reply to <strong className="text-white">{wlEmail.trim()}</strong>.
+                                                </p>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setWlFollowUpSent(false)}
+                                                    className="text-[11px] font-bold text-red-400 hover:text-red-300 underline cursor-pointer"
+                                                >
+                                                    Send another message
+                                                </button>
+                                            </div>
+                                        ) : (
+                                            <form onSubmit={handleInlineFollowUpSubmit} className="space-y-2.5">
+                                                <p className="text-xs text-neutral-300">
+                                                    Have a question about <strong className="text-white">{wlClub.trim()}</strong> or want a custom division preview built first? Send a direct note to the ClubFlow Inbox:
+                                                </p>
+                                                <textarea
+                                                    rows={3}
+                                                    required
+                                                    value={wlFollowUp}
+                                                    onChange={(e) => setWlFollowUp(e.target.value)}
+                                                    placeholder="Ask a question or tell us about your division & biggest weekly admin headaches..."
+                                                    className="w-full p-2.5 rounded-xl bg-[#0B101D] border border-white/15 text-xs text-white placeholder:text-neutral-500 focus:outline-none focus:border-red-500 resize-none"
+                                                />
+                                                <button
+                                                    type="submit"
+                                                    disabled={wlFollowUpSending}
+                                                    className="w-full h-10 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                                                >
+                                                    {wlFollowUpSending ? "Sending to ClubFlow Inbox..." : "Send Direct Enquiry →"}
+                                                </button>
+                                            </form>
+                                        )}
+                                    </div>
                                 </div>
                             ) : (
                                 <form onSubmit={handleInlineWaitlistSubmit} className="space-y-4 max-w-xl mx-auto relative">
@@ -3297,6 +3397,22 @@ export default function LandingPage() {
                                             onChange={(e) => setWlLeagueUrl(e.target.value)}
                                             placeholder="https://fulltime.thefa.com/..."
                                             className="w-full h-11 px-3.5 rounded-xl bg-[#070b14] border border-white/15 text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-red-500"
+                                        />
+                                    </div>
+
+                                    <div className="space-y-1.5">
+                                        <label className="block text-xs font-bold text-neutral-300">
+                                            Message or Question for Leon{" "}
+                                            <span className="text-neutral-500 font-normal">
+                                                (optional — goes straight to the ClubFlow Inbox)
+                                            </span>
+                                        </label>
+                                        <textarea
+                                            rows={3}
+                                            value={wlMessage}
+                                            onChange={(e) => setWlMessage(e.target.value)}
+                                            placeholder="Tell us about your club, ask a question, or request a custom preview of your division..."
+                                            className="w-full p-3.5 rounded-xl bg-[#070b14] border border-white/15 text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-red-500 resize-none"
                                         />
                                     </div>
 

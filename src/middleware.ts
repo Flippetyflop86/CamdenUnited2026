@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { isPlatformFounder } from "@/lib/feature-flags";
+
 const PROTECTED_PREFIXES = [
+    "/waitlist",
     "/admin",
     "/staff",
     "/finance",
@@ -87,6 +90,13 @@ export async function middleware(request: NextRequest) {
             return buildLoginRedirect(request, true);
         }
 
+        if ((pathname === "/waitlist" || pathname.startsWith("/waitlist/")) && !isPlatformFounder(user.email)) {
+            const dashUrl = request.nextUrl.clone();
+            dashUrl.pathname = "/dashboard";
+            dashUrl.search = "";
+            return NextResponse.redirect(dashUrl);
+        }
+
         // Server-side RBAC check against club_members for admin routes and player isolation
         const restKey = serviceKey || anonKey;
         const restAuth = serviceKey ? serviceKey : accessToken;
@@ -148,6 +158,8 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
     matcher: [
+        "/waitlist",
+        "/waitlist/:path*",
         "/admin/:path*",
         "/staff/:path*",
         "/finance/:path*",

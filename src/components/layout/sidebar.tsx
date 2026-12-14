@@ -44,7 +44,8 @@ import {
 import { useClub } from "@/context/club-context";
 import { useAuth } from "@/context/auth-context";
 import { canAccess } from "@/lib/permissions";
-import { SUBS_PAYMENTS_COMING_SOON, canAccessSubsPayments } from "@/lib/feature-flags";
+import { SUBS_PAYMENTS_COMING_SOON, canAccessSubsPayments, isPlatformFounder } from "@/lib/feature-flags";
+import { supabase } from "@/lib/supabase";
 import { Button } from "@/components/ui/button";
 import { FeedbackDialog } from "@/components/feedback/feedback-dialog";
 import { MessageSquarePlus, Plus, Sparkles } from "lucide-react";
@@ -74,6 +75,7 @@ const navItems: NavItem[] = [
     { label: "Recruitment", href: "/recruitment", icon: UserPlus },
     { label: "Subs & Payments", href: "/player-payments", icon: CreditCard },
     { label: "Budget", href: "/budgets", icon: Wallet },
+    { label: "Waitlist Inbox", href: "/waitlist", icon: Mail },
     {
         label: "Administration",
         icon: Settings,
@@ -135,6 +137,42 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
     const { settings, activeSquad, setActiveSquad, updateSettings } = useClub();
     const { user, role, pagePermissions, displayName, signOut, isManager } = useAuth();
     const hasPrivatePaymentsAccess = canAccessSubsPayments(user?.email);
+    const isFounderUser = isPlatformFounder(user?.email);
+    const [waitlistUnreadCount, setWaitlistUnreadCount] = useState(0);
+
+    useEffect(() => {
+        if (!isFounderUser) {
+            setWaitlistUnreadCount(0);
+            return;
+        }
+        let cancelled = false;
+        const fetchWaitlistUnread = async () => {
+            try {
+                const { data: sessionData } = await supabase.auth.getSession();
+                const token = sessionData.session?.access_token;
+                if (!token) return;
+                const res = await fetch("/api/public/waitlist?summary=1", {
+                    headers: { Authorization: `Bearer ${token}` },
+                });
+                if (!res.ok) return;
+                const json = await res.json();
+                if (!cancelled && typeof json?.unreadCount === "number") {
+                    setWaitlistUnreadCount(json.unreadCount);
+                }
+            } catch {}
+        };
+        fetchWaitlistUnread();
+        const interval = setInterval(fetchWaitlistUnread, 60000);
+        const onRefresh = () => fetchWaitlistUnread();
+        window.addEventListener("focus", onRefresh);
+        window.addEventListener("clubflow-waitlist-updated", onRefresh);
+        return () => {
+            cancelled = true;
+            clearInterval(interval);
+            window.removeEventListener("focus", onRefresh);
+            window.removeEventListener("clubflow-waitlist-updated", onRefresh);
+        };
+    }, [isFounderUser]);
     const [copiedEmail, setCopiedEmail] = useState(false);
     const [theme, setTheme] = useState<"light" | "dark">("light");
     const [feedbackOpen, setFeedbackOpen] = useState(false);
@@ -368,6 +406,9 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
 
                     <div className="space-y-1">
                         {navItems.map((item) => {
+                            if (item.href === "/waitlist" && !isFounderUser) {
+                                return null;
+                            }
                             // Only display the Budget tab when the club has enabled paying players/staff
                             if (item.href === "/budgets" && !settings.contractsEnabled) {
                                 return null;
@@ -418,6 +459,11 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                                         >
                                             {item.icon && <item.icon className="h-4 w-4 shrink-0 transition-transform group-hover:scale-110 group-hover:translate-x-0.5" aria-hidden="true" />}
                                             <span className={cn("truncate flex-1", (isActiveTop || hasActiveChild) && isGroup && "font-medium text-brand")}>{item.label}</span>
+                                            {item.href === "/waitlist" && waitlistUnreadCount > 0 && (
+                                                <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-red-600 text-white text-[10px] font-extrabold shrink-0 shadow-sm">
+                                                    {waitlistUnreadCount > 99 ? "99+" : waitlistUnreadCount}
+                                                </span>
+                                            )}
                                             {SUBS_PAYMENTS_COMING_SOON && item.href === "/player-payments" && (
                                                 hasPrivatePaymentsAccess ? (
                                                     <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-emerald-400 shrink-0">

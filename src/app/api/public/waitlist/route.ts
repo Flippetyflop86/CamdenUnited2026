@@ -8,6 +8,7 @@ import { getServerSupabase } from "@/lib/supabase";
 import {
     getPublicEmailStatus,
     saveFounderEmailConfig,
+    sendEmailDetailed,
     sendWaitlistEmails,
     StoredFounderEmailConfig,
 } from "@/lib/email-service";
@@ -210,7 +211,7 @@ export async function POST(request: Request) {
         const channel = detectChannel(refTag, referrer, ua);
         const nowIso = new Date().toISOString();
         const initialMessages = message
-            ? [{ text: message, sentAt: nowIso, channel }]
+            ? [{ text: message, sentAt: nowIso, channel, from: "club" }]
             : [];
         const entry = {
             id: `wl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -225,6 +226,7 @@ export async function POST(request: Request) {
             hasMessage: Boolean(message),
             lastMessageAt: message ? nowIso : null,
             stage: message ? "Messaged" : "New",
+            unread: true,
             claimPreviewId: claimPreviewId || null,
             channel,
             refTag: refTag || null,
@@ -257,7 +259,7 @@ export async function POST(request: Request) {
                         ? [{ text: String(prev.message), sentAt: prev.createdAt || nowIso }]
                         : [];
                     const nextMessages = message
-                        ? [...prevMessages, { text: message, sentAt: nowIso, channel }].slice(-10)
+                        ? [...prevMessages, { text: message, sentAt: nowIso, channel, from: "club" }].slice(-12)
                         : prevMessages;
 
                     const merged = {
@@ -284,6 +286,7 @@ export async function POST(request: Request) {
                                 : "New",
                         createdAt: prev.createdAt || nowIso,
                         updatedAt: nowIso,
+                        unread: true,
                     };
                     const { error: upErr } = await supabase
                         .from("documents")
@@ -451,13 +454,18 @@ export async function GET(request: Request) {
             }
         } catch {}
 
-        entries.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+        entries.sort((a, b) => String(b.updatedAt || b.createdAt || "").localeCompare(String(a.updatedAt || a.createdAt || "")));
+        const unreadCount = entries.filter((e) => e.unread !== false && !e.readAt).length;
+        if (reqUrl.searchParams.get("summary") === "1") {
+            return NextResponse.json({ success: true, unreadCount, totalCount: entries.length });
+        }
 
         const emailStatus = await getPublicEmailStatus();
 
         return NextResponse.json({
             success: true,
             entries,
+            unreadCount,
             emailStatus,
         });
     } catch (err: any) {
@@ -673,6 +681,130 @@ export async function PUT(request: Request) {
                 .eq("id", docRow.id);
 
             return NextResponse.json({ success: true, stage: nextStage });
+        }
+
+        if (action === "mark_read") {
+            const targetEmail = String(body?.email || "").trim().toLowerCase();
+            const nextUnread = Boolean(body?.unread);
+            if (!targetEmail) {
+                return NextResponse.json({ error: "Missing entry email." }, { status: 400 });
+            }
+            const { data: docRow } = await supabase
+                .from("documents")
+                .select("id, url")
+                .eq("category", "CLUBFLOW_WAITLIST")
+                .eq("name", targetEmail)
+                .limit(1)
+                .maybeSingle();
+            if (docRow?.id) {
+                let parsed: any = {};
+                try { parsed = JSON.parse(docRow.url || "{}"); } catch {}
+                await supabase
+                    .from("documents")
+                    .update({
+                        url: JSON.stringify({
+                            ...parsed,
+                            unread: nextUnread,
+                            readAt: nextUnread ? null : new Date().toISOString(),
+                        }),
+                    })
+                    .eq("id", docRow.id);
+            }
+            return NextResponse.json({ success: true, unread: nextUnread });
+        }
+
+        if (action === "mark_all_read") {
+            const { data: allRows } = await supabase
+                .from("documents")
+                .select("id, url")
+                .eq("category", "CLUBFLOW_WAITLIST")
+                .limit(250);
+            const nowRead = new Date().toISOString();
+            for (const row of allRows || []) {
+                try {
+                    const parsed = JSON.parse(row.url || "{}");
+                    if (parsed.unread !== false && !parsed.readAt) {
+                        await supabase
+                            .from("documents")
+                            .update({
+                                url: JSON.stringify({ ...parsed, unread: false, readAt: nowRead }),
+                            })
+                            .eq("id", row.id);
+                    }
+                } catch {}
+            }
+            return NextResponse.json({ success: true });
+        }
+
+        if (action === "send_reply") {
+            const targetEmail = String(body?.email || "").trim().toLowerCase();
+            const replyText = String(body?.replyText || "").trim().slice(0, 3000);
+            if (!targetEmail || !replyText) {
+                return NextResponse.json({ error: "Recipient email and reply message are required." }, { status: 400 });
+            }
+
+            const { data: docRow } = await supabase
+                .from("documents")
+                .select("id, url")
+                .eq("category", "CLUBFLOW_WAITLIST")
+                .eq("name", targetEmail)
+                .limit(1)
+                .maybeSingle();
+
+            let parsed: any = body?.entry || {};
+            if (docRow?.url) {
+                try { parsed = JSON.parse(docRow.url); } catch {}
+            }
+
+            const clubLabel = String(parsed.clubName || "Your Football Club").trim();
+            const nowReply = new Date().toISOString();
+
+            const sendRes = await sendEmailDetailed({
+                to: targetEmail,
+                subject: `Re: ClubFlow January Early Access — ${clubLabel}`,
+                text: `${replyText}\n\n— Leon\nClubFlow (info@clubflow.org.uk)\nhttps://www.clubflow.org.uk`,
+                replyTo: "info@clubflow.org.uk",
+            });
+
+            const prevMsgs = Array.isArray(parsed.messages)
+                ? parsed.messages
+                : parsed.message
+                ? [{ text: String(parsed.message), sentAt: parsed.createdAt || nowReply, from: "club" }]
+                : [];
+            const nextMsgs = [
+                ...prevMsgs,
+                {
+                    text: replyText,
+                    sentAt: nowReply,
+                    from: "founder",
+                    delivered: sendRes.sent,
+                },
+            ].slice(-15);
+
+            if (docRow?.id) {
+                await supabase
+                    .from("documents")
+                    .update({
+                        url: JSON.stringify({
+                            ...parsed,
+                            messages: nextMsgs,
+                            unread: false,
+                            readAt: nowReply,
+                            stage: "Replied",
+                            lastRepliedAt: nowReply,
+                            updatedAt: nowReply,
+                        }),
+                    })
+                    .eq("id", docRow.id);
+            }
+
+            return NextResponse.json({
+                success: true,
+                emailConfigured: sendRes.configured,
+                emailDelivered: sendRes.sent,
+                error: sendRes.sent ? undefined : sendRes.error,
+                messages: nextMsgs,
+            });
         }
 
         return NextResponse.json({ error: "Unknown action." }, { status: 400 });

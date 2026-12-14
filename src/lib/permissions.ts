@@ -58,8 +58,8 @@ export function canAccess(href: string, role: string | null, pagePermissions: st
 
     const isManager = cleanRole === "manager" || cleanRole === "super admin";
 
-    // Admin is accessible only to managers or staff explicitly granted 'admin' permission
-    if (href.startsWith("/admin")) {
+    // Admin & Waitlist Inbox are accessible to managers or staff explicitly granted 'admin' permission (Waitlist further restricted to founder)
+    if (href.startsWith("/admin") || href.startsWith("/waitlist")) {
         return isManager || pagePermissions.includes("admin");
     }
 

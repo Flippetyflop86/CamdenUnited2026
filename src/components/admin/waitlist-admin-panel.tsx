@@ -6,12 +6,13 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
-    AlertTriangle,
     Check,
+    CheckCheck,
     CheckCircle2,
     Copy,
     Download,
     ExternalLink,
+    Inbox,
     Loader2,
     Mail,
     MessageSquareText,
@@ -19,13 +20,14 @@ import {
     Reply,
     Send,
     Settings2,
-    Sparkles,
 } from "lucide-react";
 
 interface WaitlistMessageItem {
     text: string;
     sentAt?: string;
     channel?: string;
+    from?: "club" | "founder";
+    delivered?: boolean;
 }
 
 interface WaitlistEntry {
@@ -39,11 +41,14 @@ interface WaitlistEntry {
     message?: string | null;
     messages?: WaitlistMessageItem[];
     hasMessage?: boolean;
+    unread?: boolean;
+    readAt?: string | null;
     stage?: string | null;
     claimPreviewId?: string | null;
     channel?: string | null;
     refTag?: string | null;
     createdAt: string;
+    updatedAt?: string;
     inviteToken?: string;
     emailSent?: boolean;
     emailSentAt?: string | null;
@@ -58,14 +63,25 @@ interface EmailStatusInfo {
     notifyRecipient: string;
 }
 
+function notifySidebarBadgeRefresh() {
+    if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("clubflow-waitlist-updated"));
+    }
+}
+
 export function WaitlistAdminPanel() {
     const [entries, setEntries] = useState<WaitlistEntry[]>([]);
     const [emailStatus, setEmailStatus] = useState<EmailStatusInfo | null>(null);
     const [loading, setLoading] = useState(true);
     const [copiedId, setCopiedId] = useState<string | null>(null);
-    const [filterMode, setFilterMode] = useState<"all" | "messaged">("all");
+    const [filterMode, setFilterMode] = useState<"all" | "unread" | "messaged">("all");
 
-    // Email setup & testing state
+    // Inline reply composer state
+    const [activeReplyEmail, setActiveReplyEmail] = useState<string | null>(null);
+    const [replyDraft, setReplyDraft] = useState("");
+    const [sendingReply, setSendingReply] = useState(false);
+
+    // Optional email forwarding / outbound SMTP setup state (pre-filled for info@clubflow.org.uk)
     const [showConfigForm, setShowConfigForm] = useState(false);
     const [providerTab, setProviderTab] = useState<"gmail" | "resend" | "smtp">("smtp");
     const [gmailUser, setGmailUser] = useState("flippetyflopuk@gmail.com");
@@ -91,6 +107,10 @@ export function WaitlistAdminPanel() {
         return session?.access_token || null;
     };
 
+    const isEntryUnread = (entry: WaitlistEntry): boolean => {
+        return entry.unread !== false && !entry.readAt;
+    };
+
     const loadEntries = async () => {
         setLoading(true);
         try {
@@ -107,10 +127,8 @@ export function WaitlistAdminPanel() {
                 }
                 if (data?.emailStatus) {
                     setEmailStatus(data.emailStatus);
-                    if (!data.emailStatus.configured) {
-                        setShowConfigForm(true);
-                    }
                 }
+                notifySidebarBadgeRefresh();
             }
         } catch {
         } finally {
@@ -121,6 +139,151 @@ export function WaitlistAdminPanel() {
     useEffect(() => {
         loadEntries();
     }, []);
+
+    const handleMarkRead = async (entry: WaitlistEntry, unread = false) => {
+        const nowIso = new Date().toISOString();
+        setEntries((prev) =>
+            prev.map((x) =>
+                x.email === entry.email
+                    ? { ...x, unread, readAt: unread ? null : nowIso }
+                    : x
+            )
+        );
+        try {
+            const token = await getAuthToken();
+            if (!token) return;
+            await fetch("/api/public/waitlist", {
+                method: "PUT",
+                headers: {
+                    Authorization: `Bearer ${token}`,
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                    action: "mark_read",
+                    email: entry.email,
+                    unread,
+                }),
+            });
+            notifySidebarBadgeRefresh();
+        } catch {}
+    };
+
+    const handleMarkAllRead = async () => {
+        const nowIso = new Date().toISOString();
+        setEntries((prev) => prev.map((x) => ({ ...x, unread: false, readAt: nowIso })));
+        try {
+            const token = await getAuthToken();
+            if (!token) return;
+            await fetch("/api/public/waitlist", {
+                method: "PUT",
+                headers: {
+                    Authorization: `Bearer ${token}`,
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify({ action: "mark_all_read" }),
+            });
+            notifySidebarBadgeRefresh();
+        } catch {}
+    };
+
+    const buildPrivateInviteUrl = (entry: WaitlistEntry): string => {
+        const origin =
+            typeof window !== "undefined" ? window.location.origin : "https://www.clubflow.org.uk";
+        return `${origin}/signup?club=${encodeURIComponent(
+            entry.clubName
+        )}&founder_invite=${encodeURIComponent(entry.inviteToken || "")}`;
+    };
+
+    const handleOpenReply = (entry: WaitlistEntry) => {
+        if (activeReplyEmail === entry.email) {
+            setActiveReplyEmail(null);
+            return;
+        }
+        setActiveReplyEmail(entry.email);
+        const firstName = (entry.name || "").trim().split(" ")[0] || "mate";
+        setReplyDraft(
+            `Hi ${firstName},\n\nThanks for reaching out about ${entry.clubName} on ClubFlow! `
+        );
+        if (isEntryUnread(entry)) {
+            handleMarkRead(entry, false);
+        }
+    };
+
+    const handleSendInAppReply = async (entry: WaitlistEntry) => {
+        if (!replyDraft.trim()) return;
+        setSendingReply(true);
+        setFeedbackMsg(null);
+        try {
+            const token = await getAuthToken();
+            if (!token) return;
+
+            const res = await fetch("/api/public/waitlist", {
+                method: "PUT",
+                headers: {
+                    Authorization: `Bearer ${token}`,
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                    action: "send_reply",
+                    email: entry.email,
+                    replyText: replyDraft.trim(),
+                    entry,
+                }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                setFeedbackMsg({
+                    type: "err",
+                    text: data?.error || "Could not save reply.",
+                });
+                return;
+            }
+
+            setEntries((prev) =>
+                prev.map((x) =>
+                    x.email === entry.email
+                        ? {
+                              ...x,
+                              messages: Array.isArray(data?.messages) ? data.messages : x.messages,
+                              unread: false,
+                              readAt: new Date().toISOString(),
+                              stage: "Replied",
+                          }
+                        : x
+                )
+            );
+            notifySidebarBadgeRefresh();
+
+            if (data?.emailDelivered) {
+                setFeedbackMsg({
+                    type: "ok",
+                    text: `Reply sent to ${entry.email} from info@clubflow.org.uk and logged in thread!`,
+                });
+                setActiveReplyEmail(null);
+                setReplyDraft("");
+            } else {
+                // Outbound SMTP not connected yet — open pre-filled email draft in 1 click while keeping reply saved in ClubFlow Inbox
+                const mailtoUrl = `mailto:${encodeURIComponent(
+                    entry.email
+                )}?subject=${encodeURIComponent(
+                    `Re: ClubFlow January Early Access — ${entry.clubName}`
+                )}&body=${encodeURIComponent(replyDraft.trim())}`;
+                if (typeof window !== "undefined") {
+                    window.location.href = mailtoUrl;
+                }
+                setFeedbackMsg({
+                    type: "ok",
+                    text: `Reply saved to ${entry.clubName}'s ClubFlow Inbox thread and opened in your email client (connect Email Settings anytime for 1-click direct sending).`,
+                });
+                setActiveReplyEmail(null);
+                setReplyDraft("");
+            }
+        } catch (err: any) {
+            setFeedbackMsg({ type: "err", text: err?.message || "Reply failed." });
+        } finally {
+            setSendingReply(false);
+        }
+    };
 
     const handleSaveEmailConfig = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -149,7 +312,7 @@ export function WaitlistAdminPanel() {
                           action: "save_email_config",
                           provider: "smtp",
                           smtpHost: smtpHost.trim(),
-                          smtpPort: Number(smtpPort) || 587,
+                          smtpPort: Number(smtpPort) || 465,
                           smtpUser: smtpUser.trim(),
                           smtpPass: smtpPass.trim(),
                           smtpFrom: smtpFrom.trim() || undefined,
@@ -180,7 +343,7 @@ export function WaitlistAdminPanel() {
             setShowConfigForm(false);
             setFeedbackMsg({
                 type: "ok",
-                text: "Email delivery verified and connected! Try sending a test email or clicking Resend on a waitlist signup below.",
+                text: "Outbound email connected! New enquiries will both appear in this ClubFlow Inbox and send email copies to info@clubflow.org.uk.",
             });
         } catch (err: any) {
             setFeedbackMsg({ type: "err", text: err?.message || "Failed to save email settings." });
@@ -217,7 +380,7 @@ export function WaitlistAdminPanel() {
             }
             setFeedbackMsg({
                 type: "ok",
-                text: `Test waitlist confirmation sent to ${testRecipient.trim()} (and lead notification sent to ${emailStatus?.notifyRecipient || "info@clubflow.org.uk"}). Check Inbox & Junk!`,
+                text: `Test confirmation sent to ${testRecipient.trim()} (and alert sent to ${emailStatus?.notifyRecipient || "info@clubflow.org.uk"}).`,
             });
         } catch (err: any) {
             setFeedbackMsg({ type: "err", text: err?.message || "Test email failed." });
@@ -273,11 +436,7 @@ export function WaitlistAdminPanel() {
 
     const copyFounderInviteLink = async (entry: WaitlistEntry) => {
         if (!entry.inviteToken) return;
-        const origin =
-            typeof window !== "undefined" ? window.location.origin : "https://www.clubflow.org.uk";
-        const url = `${origin}/signup?club=${encodeURIComponent(
-            entry.clubName
-        )}&founder_invite=${encodeURIComponent(entry.inviteToken)}`;
+        const url = buildPrivateInviteUrl(entry);
         try {
             await navigator.clipboard.writeText(url);
             setCopiedId(entry.id);
@@ -287,7 +446,11 @@ export function WaitlistAdminPanel() {
 
     const handleStageChange = async (entry: WaitlistEntry, nextStage: string) => {
         setEntries((prev) =>
-            prev.map((x) => (x.email === entry.email ? { ...x, stage: nextStage } : x))
+            prev.map((x) =>
+                x.email === entry.email
+                    ? { ...x, stage: nextStage, unread: false, readAt: new Date().toISOString() }
+                    : x
+            )
         );
         try {
             const token = await getAuthToken();
@@ -304,20 +467,30 @@ export function WaitlistAdminPanel() {
                     stage: nextStage,
                 }),
             });
+            notifySidebarBadgeRefresh();
         } catch {}
     };
 
-    const getEntryMessages = (entry: WaitlistEntry): string[] => {
+    const getThreadItems = (entry: WaitlistEntry): WaitlistMessageItem[] => {
         if (Array.isArray(entry.messages) && entry.messages.length > 0) {
-            return entry.messages.map((m) => String(m.text || "").trim()).filter(Boolean);
+            return entry.messages.filter((m) => String(m?.text || "").trim().length > 0);
         }
-        return entry.message ? [String(entry.message).trim()] : [];
+        if (entry.message && String(entry.message).trim()) {
+            return [{ text: String(entry.message).trim(), sentAt: entry.createdAt, from: "club" }];
+        }
+        return [];
     };
 
-    const messagedCount = entries.filter((e) => getEntryMessages(e).length > 0).length;
+    const unreadCount = entries.filter(isEntryUnread).length;
+    const messagedCount = entries.filter((e) =>
+        getThreadItems(e).some((m) => m.from !== "founder")
+    ).length;
+
     const visibleEntries =
-        filterMode === "messaged"
-            ? entries.filter((e) => getEntryMessages(e).length > 0)
+        filterMode === "unread"
+            ? entries.filter(isEntryUnread)
+            : filterMode === "messaged"
+            ? entries.filter((e) => getThreadItems(e).some((m) => m.from !== "founder"))
             : entries;
 
     const exportCsv = () => {
@@ -325,6 +498,7 @@ export function WaitlistAdminPanel() {
             [
                 "Date",
                 "Club Name",
+                "Unread",
                 "Stage",
                 "Name",
                 "Role",
@@ -333,13 +507,13 @@ export function WaitlistAdminPanel() {
                 "League URL",
                 "Channel",
                 "Ref Tag",
-                "Email Sent",
-                "Message / Question",
+                "Message Thread",
             ],
             ...entries.map((e) => [
                 e.createdAt ? new Date(e.createdAt).toLocaleString("en-GB") : "",
                 e.clubName || "",
-                e.stage || (getEntryMessages(e).length > 0 ? "Messaged" : "New"),
+                isEntryUnread(e) ? "Unread" : "Read",
+                e.stage || (getThreadItems(e).length > 0 ? "Messaged" : "New"),
                 e.name || "",
                 e.role || "",
                 e.email || "",
@@ -347,8 +521,9 @@ export function WaitlistAdminPanel() {
                 e.leagueUrl || "",
                 e.channel || "",
                 e.refTag || "",
-                e.emailSent ? "Yes" : "Pending",
-                getEntryMessages(e).join(" | "),
+                getThreadItems(e)
+                    .map((m) => `${m.from === "founder" ? "[Leon]" : "[Club]"} ${m.text}`)
+                    .join(" | "),
             ]),
         ];
         const csv = rows
@@ -358,7 +533,7 @@ export function WaitlistAdminPanel() {
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
-        a.download = "clubflow-january-waitlist.csv";
+        a.download = "clubflow-waitlist-inbox.csv";
         a.click();
         URL.revokeObjectURL(url);
     };
@@ -367,17 +542,33 @@ export function WaitlistAdminPanel() {
         <Card className="max-w-5xl">
             <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                    <CardTitle className="flex items-center gap-2">
-                        <Sparkles className="h-5 w-5 text-red-600" />
-                        January 2027 Launch Waitlist ({entries.length})
+                    <CardTitle className="flex items-center gap-2 flex-wrap">
+                        <Inbox className="h-5 w-5 text-red-600" />
+                        <span>ClubFlow Waitlist &amp; Enquiries Inbox ({entries.length})</span>
+                        {unreadCount > 0 && (
+                            <span className="px-2.5 py-0.5 rounded-full bg-red-600 text-white text-xs font-extrabold">
+                                {unreadCount} new
+                            </span>
+                        )}
                     </CardTitle>
                     <CardDescription>
-                        Every club that signs up on the waitlist appears here and emails{" "}
-                        {emailStatus?.notifyRecipient || "info@clubflow.org.uk"}. Use &ldquo;Copy Private Invite&rdquo; whenever you&apos;re ready to let a club create their live workspace.
+                        Every waitlist signup and &ldquo;Message Leon&rdquo; enquiry from clubflow.org.uk lands directly in this inbox in real time.
                     </CardDescription>
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                    {unreadCount > 0 && (
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={handleMarkAllRead}
+                            className="text-xs font-bold"
+                        >
+                            <CheckCheck className="h-3.5 w-3.5 mr-1.5 text-emerald-600" />
+                            Mark All Read
+                        </Button>
+                    )}
                     <Button
                         type="button"
                         variant="outline"
@@ -385,7 +576,7 @@ export function WaitlistAdminPanel() {
                         onClick={() => setShowConfigForm((v) => !v)}
                     >
                         <Settings2 className="h-3.5 w-3.5 mr-1.5" />
-                        Email Settings
+                        Email Sync {emailStatus?.configured ? "• Active" : "(Optional)"}
                     </Button>
                     <Button
                         type="button"
@@ -407,75 +598,53 @@ export function WaitlistAdminPanel() {
             </CardHeader>
 
             <CardContent className="space-y-4">
-                {/* Live Email Delivery Status Bar */}
-                {emailStatus && (
-                    <div
-                        className={`rounded-xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                            emailStatus.configured
-                                ? "bg-emerald-50/70 border-emerald-200 text-emerald-950"
-                                : "bg-amber-50 border-amber-300 text-amber-950"
-                        }`}
-                    >
-                        <div className="flex items-start gap-2.5 text-xs">
-                            {emailStatus.configured ? (
-                                <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
+                {/* Quiet Single-Line Inbox Status Strip */}
+                <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2 text-slate-700">
+                        <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                        <span>
+                            <strong>ClubFlow Direct Inbox Active</strong> — all waitlist signups &amp; enquiries arrive here automatically.
+                            {emailStatus?.configured ? (
+                                <span className="text-emerald-700 font-semibold">
+                                    {" "}• Email copies active ({emailStatus.notifyRecipient})
+                                </span>
                             ) : (
-                                <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                                <span className="text-slate-500">
+                                    {" "}• Click{" "}
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowConfigForm(true)}
+                                        className="text-red-600 font-bold underline cursor-pointer"
+                                    >
+                                        Email Sync
+                                    </button>{" "}
+                                    if you also want email copies sent to info@clubflow.org.uk.
+                                </span>
                             )}
-                            <div className="space-y-0.5">
-                                {emailStatus.configured ? (
-                                    <>
-                                        <p className="font-bold">
-                                            Email Delivery Active ({emailStatus.provider.toUpperCase()} via{" "}
-                                            {emailStatus.source === "env" ? "Vercel Env" : "Admin Settings"})
-                                        </p>
-                                        <p className="text-emerald-800">
-                                            Sending from <code className="font-semibold">{emailStatus.senderLabel}</code> • Lead alerts go to{" "}
-                                            <strong>{emailStatus.notifyRecipient}</strong>
-                                        </p>
-                                    </>
-                                ) : (
-                                    <>
-                                        <p className="font-bold">
-                                            Outbound Email Not Connected Yet — Waitlist signups save below, but emails won&apos;t send until connected
-                                        </p>
-                                        <p className="text-amber-900">
-                                            Connect your Gmail 16-character App Password (takes 60 seconds) or Resend API key below — no redeploy needed.
-                                        </p>
-                                    </>
-                                )}
-                            </div>
-                        </div>
-
-                        {emailStatus.configured && (
-                            <div className="flex items-center gap-1.5 shrink-0">
-                                <Input
-                                    type="email"
-                                    value={testRecipient}
-                                    onChange={(e) => setTestRecipient(e.target.value)}
-                                    placeholder="Test recipient email..."
-                                    className="h-8 text-xs w-52 bg-white"
-                                />
-                                <Button
-                                    type="button"
-                                    size="sm"
-                                    onClick={handleSendTestEmail}
-                                    disabled={sendingTest}
-                                    className="h-8 text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white shrink-0"
-                                >
-                                    {sendingTest ? (
-                                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                    ) : (
-                                        <>
-                                            <Send className="h-3 w-3 mr-1" />
-                                            Send Test
-                                        </>
-                                    )}
-                                </Button>
-                            </div>
-                        )}
+                        </span>
                     </div>
-                )}
+
+                    {emailStatus?.configured && (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                            <Input
+                                type="email"
+                                value={testRecipient}
+                                onChange={(e) => setTestRecipient(e.target.value)}
+                                placeholder="Test email..."
+                                className="h-7 text-xs w-48 bg-white"
+                            />
+                            <Button
+                                type="button"
+                                size="sm"
+                                onClick={handleSendTestEmail}
+                                disabled={sendingTest}
+                                className="h-7 text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white shrink-0"
+                            >
+                                {sendingTest ? <Loader2 className="h-3 w-3 animate-spin" /> : "Send Test"}
+                            </Button>
+                        </div>
+                    )}
+                </div>
 
                 {feedbackMsg && (
                     <div
@@ -489,7 +658,7 @@ export function WaitlistAdminPanel() {
                     </div>
                 )}
 
-                {/* 1-Minute Founder Email Connection Panel */}
+                {/* Optional Outbound Email Forwarding Drawer */}
                 {showConfigForm && (
                     <form
                         onSubmit={handleSaveEmailConfig}
@@ -499,23 +668,23 @@ export function WaitlistAdminPanel() {
                             <div>
                                 <h4 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                                     <Mail className="h-4 w-4 text-red-600" />
-                                    Connect Outbound Email (Encrypted at Rest)
+                                    Optional Outbound Email Sync (info@clubflow.org.uk)
                                 </h4>
                                 <p className="text-xs text-slate-500">
-                                    Powers waitlist confirmations, founder lead notifications, welcome emails, and player signup alerts.
+                                    Sends automatic confirmation emails to clubs and copies new enquiries to info@clubflow.org.uk.
                                 </p>
                             </div>
                             <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs font-bold self-start">
                                 <button
                                     type="button"
-                                    onClick={() => setProviderTab("gmail")}
+                                    onClick={() => setProviderTab("smtp")}
                                     className={`px-2.5 py-1 rounded-md ${
-                                        providerTab === "gmail"
+                                        providerTab === "smtp"
                                             ? "bg-red-600 text-white"
                                             : "text-slate-600 hover:text-slate-900"
                                     }`}
                                 >
-                                    Gmail (60s)
+                                    Names.co.uk / SMTP
                                 </button>
                                 <button
                                     type="button"
@@ -530,108 +699,17 @@ export function WaitlistAdminPanel() {
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={() => setProviderTab("smtp")}
+                                    onClick={() => setProviderTab("gmail")}
                                     className={`px-2.5 py-1 rounded-md ${
-                                        providerTab === "smtp"
+                                        providerTab === "gmail"
                                             ? "bg-red-600 text-white"
                                             : "text-slate-600 hover:text-slate-900"
                                     }`}
                                 >
-                                    Custom SMTP
+                                    Gmail
                                 </button>
                             </div>
                         </div>
-
-                        {providerTab === "gmail" && (
-                            <div className="space-y-3">
-                                <div className="text-xs text-slate-600 bg-white border border-slate-200 rounded-lg p-2.5 leading-relaxed">
-                                    <strong>Quick steps:</strong> Open{" "}
-                                    <a
-                                        href="https://myaccount.google.com/apppasswords"
-                                        target="_blank"
-                                        rel="noreferrer"
-                                        className="text-red-600 font-bold underline"
-                                    >
-                                        myaccount.google.com/apppasswords
-                                    </a>{" "}
-                                    while signed into <strong>flippetyflopuk@gmail.com</strong> (2-Step Verification must be on), type{" "}
-                                    <code>ClubFlow</code>, and paste the 16-character password below. Delivers cleanly to Hotmail, Outlook &amp; Gmail.
-                                </div>
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                    <div>
-                                        <label className="block text-xs font-bold text-slate-700 mb-1">
-                                            Gmail Address
-                                        </label>
-                                        <Input
-                                            type="email"
-                                            value={gmailUser}
-                                            onChange={(e) => setGmailUser(e.target.value)}
-                                            placeholder="flippetyflopuk@gmail.com"
-                                            className="bg-white text-sm"
-                                            required
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-xs font-bold text-slate-700 mb-1">
-                                            16-Character Google App Password
-                                        </label>
-                                        <Input
-                                            type="password"
-                                            value={gmailAppPass}
-                                            onChange={(e) => setGmailAppPass(e.target.value)}
-                                            placeholder="abcd efgh ijkl mnop"
-                                            className="bg-white text-sm"
-                                            required
-                                        />
-                                    </div>
-                                </div>
-                            </div>
-                        )}
-
-                        {providerTab === "resend" && (
-                            <div className="space-y-3">
-                                <div className="text-xs text-slate-600 bg-white border border-slate-200 rounded-lg p-2.5 leading-relaxed">
-                                    Verify <code>clubflow.org.uk</code> in{" "}
-                                    <a
-                                        href="https://resend.com/domains"
-                                        target="_blank"
-                                        rel="noreferrer"
-                                        className="text-red-600 font-bold underline"
-                                    >
-                                        resend.com/domains
-                                    </a>{" "}
-                                    so external emails (like <code>@hotmail.co.uk</code>) are permitted, then paste your API key.
-                                </div>
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                    <div>
-                                        <label className="block text-xs font-bold text-slate-700 mb-1">
-                                            Resend API Key
-                                        </label>
-                                        <Input
-                                            type="password"
-                                            value={resendKey}
-                                            onChange={(e) => setResendKey(e.target.value)}
-                                            placeholder="re_123456789..."
-                                            className="bg-white text-sm"
-                                            required
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-xs font-bold text-slate-700 mb-1">
-                                            From Address (Verified Domain)
-                                        </label>
-                                        <Input
-                                            type="text"
-                                            value={resendFrom}
-                                            onChange={(e) => setResendFrom(e.target.value)}
-                                            placeholder="ClubFlow <noreply@clubflow.org.uk>"
-                                            className="bg-white text-sm"
-                                            required
-                                        />
-                                    </div>
-                                </div>
-                            </div>
-                        )}
 
                         {providerTab === "smtp" && (
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -641,7 +719,7 @@ export function WaitlistAdminPanel() {
                                         type="text"
                                         value={smtpHost}
                                         onChange={(e) => setSmtpHost(e.target.value)}
-                                        placeholder="smtp.yourdomain.com"
+                                        placeholder="smtp.hosts.co.uk"
                                         className="bg-white text-sm"
                                         required
                                     />
@@ -652,24 +730,24 @@ export function WaitlistAdminPanel() {
                                         type="number"
                                         value={smtpPort}
                                         onChange={(e) => setSmtpPort(e.target.value)}
-                                        placeholder="465 or 587"
+                                        placeholder="465"
                                         className="bg-white text-sm"
                                         required
                                     />
                                 </div>
                                 <div>
-                                    <label className="block text-xs font-bold text-slate-700 mb-1">SMTP Username</label>
+                                    <label className="block text-xs font-bold text-slate-700 mb-1">Email Address</label>
                                     <Input
                                         type="text"
                                         value={smtpUser}
                                         onChange={(e) => setSmtpUser(e.target.value)}
-                                        placeholder="noreply@clubflow.org.uk"
+                                        placeholder="info@clubflow.org.uk"
                                         className="bg-white text-sm"
                                         required
                                     />
                                 </div>
                                 <div>
-                                    <label className="block text-xs font-bold text-slate-700 mb-1">SMTP Password</label>
+                                    <label className="block text-xs font-bold text-slate-700 mb-1">Mailbox Password</label>
                                     <Input
                                         type="password"
                                         value={smtpPass}
@@ -680,15 +758,69 @@ export function WaitlistAdminPanel() {
                                     />
                                 </div>
                                 <div className="sm:col-span-2">
-                                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                                        From Header (optional)
-                                    </label>
+                                    <label className="block text-xs font-bold text-slate-700 mb-1">From Header</label>
                                     <Input
                                         type="text"
                                         value={smtpFrom}
                                         onChange={(e) => setSmtpFrom(e.target.value)}
-                                        placeholder='ClubFlow <noreply@clubflow.org.uk>'
+                                        placeholder="ClubFlow <info@clubflow.org.uk>"
                                         className="bg-white text-sm"
+                                    />
+                                </div>
+                            </div>
+                        )}
+
+                        {providerTab === "resend" && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-700 mb-1">Resend API Key</label>
+                                    <Input
+                                        type="password"
+                                        value={resendKey}
+                                        onChange={(e) => setResendKey(e.target.value)}
+                                        placeholder="re_123456789..."
+                                        className="bg-white text-sm"
+                                        required
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-700 mb-1">From Address</label>
+                                    <Input
+                                        type="text"
+                                        value={resendFrom}
+                                        onChange={(e) => setResendFrom(e.target.value)}
+                                        placeholder="ClubFlow <info@clubflow.org.uk>"
+                                        className="bg-white text-sm"
+                                        required
+                                    />
+                                </div>
+                            </div>
+                        )}
+
+                        {providerTab === "gmail" && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-700 mb-1">Gmail Address</label>
+                                    <Input
+                                        type="email"
+                                        value={gmailUser}
+                                        onChange={(e) => setGmailUser(e.target.value)}
+                                        placeholder="flippetyflopuk@gmail.com"
+                                        className="bg-white text-sm"
+                                        required
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                                        16-Character Google App Password
+                                    </label>
+                                    <Input
+                                        type="password"
+                                        value={gmailAppPass}
+                                        onChange={(e) => setGmailAppPass(e.target.value)}
+                                        placeholder="abcd efgh ijkl mnop"
+                                        className="bg-white text-sm"
+                                        required
                                     />
                                 </div>
                             </div>
@@ -701,7 +833,7 @@ export function WaitlistAdminPanel() {
                                 size="sm"
                                 onClick={() => setShowConfigForm(false)}
                             >
-                                Cancel
+                                Close
                             </Button>
                             <Button
                                 type="submit"
@@ -712,7 +844,7 @@ export function WaitlistAdminPanel() {
                                 {savingConfig ? (
                                     <>
                                         <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
-                                        Verifying &amp; Saving...
+                                        Verifying...
                                     </>
                                 ) : (
                                     "Verify & Connect Email"
@@ -725,18 +857,18 @@ export function WaitlistAdminPanel() {
                 {loading ? (
                     <div className="py-10 flex items-center justify-center gap-2 text-sm text-slate-500">
                         <Loader2 className="h-4 w-4 animate-spin" />
-                        Loading waitlist...
+                        Loading ClubFlow inbox...
                     </div>
                 ) : entries.length === 0 ? (
                     <div className="py-10 text-center space-y-1.5 text-sm text-slate-500">
-                        <p className="font-semibold text-slate-700">No waitlist signups yet.</p>
+                        <p className="font-semibold text-slate-700">No waitlist enquiries yet.</p>
                         <p className="text-xs">
-                            Share <code className="bg-slate-100 px-1.5 py-0.5 rounded">clubflow.org.uk/?ref=x-launch</code> on X — signups will land right here with their source tag.
+                            Share <code className="bg-slate-100 px-1.5 py-0.5 rounded">clubflow.org.uk/?ref=x-launch</code> — every signup and direct enquiry lands right here.
                         </p>
                     </div>
                 ) : (
                     <div className="space-y-3">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                             <button
                                 type="button"
                                 onClick={() => setFilterMode("all")}
@@ -746,178 +878,279 @@ export function WaitlistAdminPanel() {
                                         : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                                 }`}
                             >
-                                All Signups ({entries.length})
+                                All ({entries.length})
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setFilterMode("unread")}
+                                className={`px-3 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer ${
+                                    filterMode === "unread"
+                                        ? "bg-red-600 text-white"
+                                        : "bg-red-50 text-red-700 border border-red-200 hover:bg-red-100"
+                                }`}
+                            >
+                                Unread ({unreadCount})
                             </button>
                             <button
                                 type="button"
                                 onClick={() => setFilterMode("messaged")}
                                 className={`px-3 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                                     filterMode === "messaged"
-                                        ? "bg-red-600 text-white"
-                                        : "bg-red-50 text-red-700 border border-red-200 hover:bg-red-100"
+                                        ? "bg-slate-900 text-white"
+                                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
                                 }`}
                             >
                                 <MessageSquareText className="h-3.5 w-3.5" />
-                                Sent a Message ({messagedCount})
+                                With Message ({messagedCount})
                             </button>
                         </div>
 
                         <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl overflow-hidden bg-white">
                             {visibleEntries.map((entry) => {
-                                const entryMsgs = getEntryMessages(entry);
+                                const thread = getThreadItems(entry);
+                                const unread = isEntryUnread(entry);
                                 const currentStage =
-                                    entry.stage || (entryMsgs.length > 0 ? "Messaged" : "New");
-                                const replyHref = `mailto:${encodeURIComponent(
-                                    entry.email
-                                )}?subject=${encodeURIComponent(
-                                    `Re: ClubFlow January Early Access — ${entry.clubName}`
-                                )}`;
+                                    entry.stage || (thread.length > 0 ? "Messaged" : "New");
+                                const isReplyingHere = activeReplyEmail === entry.email;
 
                                 return (
                                     <div
                                         key={entry.id || entry.email}
-                                        className="p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3 hover:bg-slate-50"
+                                        className={`p-4 transition-colors ${
+                                            unread
+                                                ? "bg-red-50/35 border-l-4 border-l-red-600"
+                                                : "hover:bg-slate-50"
+                                        }`}
                                     >
-                                        <div className="space-y-1.5 min-w-0 flex-1">
-                                            <div className="flex items-center gap-2 flex-wrap">
-                                                <span className="font-bold text-sm text-slate-900">
-                                                    {entry.clubName}
-                                                </span>
-                                                {entryMsgs.length > 0 && (
-                                                    <span className="px-2 py-0.5 rounded-full bg-red-50 border border-red-200 text-[10px] font-extrabold text-red-700">
-                                                        💬 Message ({entryMsgs.length})
+                                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                                            <div className="space-y-1.5 min-w-0 flex-1">
+                                                <div className="flex items-center gap-2 flex-wrap">
+                                                    {unread && (
+                                                        <span className="px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-black uppercase tracking-wide">
+                                                            New
+                                                        </span>
+                                                    )}
+                                                    <span className="font-bold text-sm text-slate-900">
+                                                        {entry.clubName}
                                                     </span>
-                                                )}
-                                                {entry.channel && (
-                                                    <span className="px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-[10px] font-bold text-slate-700">
-                                                        {entry.channel}
-                                                        {entry.refTag ? ` • ${entry.refTag}` : ""}
+                                                    {thread.length > 0 && (
+                                                        <span className="px-2 py-0.5 rounded-full bg-red-50 border border-red-200 text-[10px] font-extrabold text-red-700">
+                                                            💬 {thread.length} {thread.length === 1 ? "message" : "messages"}
+                                                        </span>
+                                                    )}
+                                                    {entry.channel && (
+                                                        <span className="px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-[10px] font-bold text-slate-700">
+                                                            {entry.channel}
+                                                            {entry.refTag ? ` • ${entry.refTag}` : ""}
+                                                        </span>
+                                                    )}
+                                                    <span className="text-[11px] text-slate-400">
+                                                        {entry.createdAt
+                                                            ? new Date(entry.createdAt).toLocaleDateString("en-GB", {
+                                                                  day: "numeric",
+                                                                  month: "short",
+                                                                  hour: "2-digit",
+                                                                  minute: "2-digit",
+                                                              })
+                                                            : ""}
                                                     </span>
-                                                )}
-                                                {entry.emailSent ? (
-                                                    <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-700">
-                                                        ✓ Email Sent
-                                                    </span>
-                                                ) : (
-                                                    <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[10px] font-bold text-amber-700">
-                                                        Email Not Sent
-                                                    </span>
-                                                )}
-                                                <span className="text-[11px] text-slate-400">
-                                                    {entry.createdAt
-                                                        ? new Date(entry.createdAt).toLocaleDateString("en-GB", {
-                                                              day: "numeric",
-                                                              month: "short",
-                                                              hour: "2-digit",
-                                                              minute: "2-digit",
-                                                          })
-                                                        : ""}
-                                                </span>
-                                            </div>
-
-                                            <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-3 gap-y-1">
-                                                {entry.name && (
-                                                    <span>
-                                                        <strong>{entry.name}</strong>
-                                                        {entry.role ? ` (${entry.role})` : ""}
-                                                    </span>
-                                                )}
-                                                <span>{entry.email}</span>
-                                                {entry.contactHandle && (
-                                                    <span className="font-semibold text-slate-800">
-                                                        DM: {entry.contactHandle}
-                                                    </span>
-                                                )}
-                                            </div>
-
-                                            {entry.leagueUrl && (
-                                                <div className="pt-0.5">
-                                                    <a
-                                                        href={entry.leagueUrl}
-                                                        target="_blank"
-                                                        rel="noreferrer"
-                                                        className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline break-all"
-                                                    >
-                                                        <ExternalLink className="h-3 w-3 shrink-0" />
-                                                        {entry.leagueUrl}
-                                                    </a>
                                                 </div>
-                                            )}
 
-                                            {entryMsgs.length > 0 && (
-                                                <div className="mt-1.5 rounded-lg border border-red-200 bg-red-50/60 px-3 py-2 space-y-1">
-                                                    {entryMsgs.map((msg, idx) => (
-                                                        <p
-                                                            key={idx}
-                                                            className="text-xs text-slate-800 leading-relaxed whitespace-pre-wrap"
+                                                <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-3 gap-y-1">
+                                                    {entry.name && (
+                                                        <span>
+                                                            <strong>{entry.name}</strong>
+                                                            {entry.role ? ` (${entry.role})` : ""}
+                                                        </span>
+                                                    )}
+                                                    <span className="font-medium text-slate-800">{entry.email}</span>
+                                                    {entry.contactHandle && (
+                                                        <span className="font-semibold text-slate-800">
+                                                            DM: {entry.contactHandle}
+                                                        </span>
+                                                    )}
+                                                </div>
+
+                                                {entry.leagueUrl && (
+                                                    <div className="pt-0.5">
+                                                        <a
+                                                            href={entry.leagueUrl}
+                                                            target="_blank"
+                                                            rel="noreferrer"
+                                                            className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline break-all"
                                                         >
-                                                            &ldquo;{msg}&rdquo;
-                                                        </p>
-                                                    ))}
+                                                            <ExternalLink className="h-3 w-3 shrink-0" />
+                                                            {entry.leagueUrl}
+                                                        </a>
+                                                    </div>
+                                                )}
+
+                                                {/* Full Enquiry & Reply Thread */}
+                                                {thread.length > 0 && (
+                                                    <div className="mt-2 space-y-1.5">
+                                                        {thread.map((msg, idx) => {
+                                                            const isFounderReply = msg.from === "founder";
+                                                            return (
+                                                                <div
+                                                                    key={idx}
+                                                                    className={`rounded-xl px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap ${
+                                                                        isFounderReply
+                                                                            ? "bg-slate-900 text-slate-100 ml-4"
+                                                                            : "bg-white border border-red-200 text-slate-800 shadow-2xs"
+                                                                    }`}
+                                                                >
+                                                                    <div className="text-[10px] font-extrabold uppercase tracking-wider mb-0.5 opacity-75">
+                                                                        {isFounderReply
+                                                                            ? "You replied"
+                                                                            : `${entry.name || entry.clubName} wrote:`}
+                                                                    </div>
+                                                                    {msg.text}
+                                                                </div>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                )}
+                                            </div>
+
+                                            <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                                                {unread && (
+                                                    <Button
+                                                        type="button"
+                                                        variant="ghost"
+                                                        size="sm"
+                                                        onClick={() => handleMarkRead(entry, false)}
+                                                        className="text-xs font-semibold h-8 text-slate-600"
+                                                    >
+                                                        Mark Read
+                                                    </Button>
+                                                )}
+
+                                                <select
+                                                    aria-label="Outreach stage"
+                                                    value={currentStage}
+                                                    onChange={(e) => handleStageChange(entry, e.target.value)}
+                                                    className="h-8 px-2 rounded-md border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 focus:outline-none focus:ring-1 focus:ring-red-500"
+                                                >
+                                                    <option value="New">New</option>
+                                                    <option value="Messaged">Messaged</option>
+                                                    <option value="Preview Sent">Preview Sent</option>
+                                                    <option value="Replied">Replied</option>
+                                                    <option value="Invited">Invited</option>
+                                                </select>
+
+                                                <Button
+                                                    type="button"
+                                                    variant={isReplyingHere ? "default" : "outline"}
+                                                    size="sm"
+                                                    onClick={() => handleOpenReply(entry)}
+                                                    className="text-xs font-bold h-8"
+                                                >
+                                                    <Reply className="h-3.5 w-3.5 mr-1 text-red-600" />
+                                                    Reply
+                                                </Button>
+
+                                                {emailStatus?.configured && (
+                                                    <Button
+                                                        type="button"
+                                                        variant="outline"
+                                                        size="sm"
+                                                        disabled={resendingEmail === entry.email}
+                                                        onClick={() => handleResendEntry(entry)}
+                                                        className="text-xs font-semibold h-8"
+                                                    >
+                                                        {resendingEmail === entry.email ? (
+                                                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                                        ) : (
+                                                            <>
+                                                                <Send className="h-3 w-3 mr-1" />
+                                                                {entry.emailSent ? "Resend" : "Send Confirm"}
+                                                            </>
+                                                        )}
+                                                    </Button>
+                                                )}
+
+                                                <Button
+                                                    type="button"
+                                                    variant="outline"
+                                                    size="sm"
+                                                    onClick={() => copyFounderInviteLink(entry)}
+                                                    className="text-xs font-bold h-8"
+                                                >
+                                                    {copiedId === entry.id ? (
+                                                        <>
+                                                            <Check className="h-3.5 w-3.5 mr-1 text-emerald-600" />
+                                                            Invite Copied
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            <Copy className="h-3.5 w-3.5 mr-1" />
+                                                            Copy Invite
+                                                        </>
+                                                    )}
+                                                </Button>
+                                            </div>
+                                        </div>
+
+                                        {/* Inline Reply Composer */}
+                                        {isReplyingHere && (
+                                            <div className="mt-3 pt-3 border-t border-slate-200 space-y-2">
+                                                <div className="flex items-center justify-between text-xs">
+                                                    <span className="font-bold text-slate-700">
+                                                        Replying to {entry.name || entry.clubName} ({entry.email})
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                            setReplyDraft(
+                                                                (prev) =>
+                                                                    `${prev.trim()}\n\nHere is your private early-access link to set up ${entry.clubName}:\n${buildPrivateInviteUrl(
+                                                                        entry
+                                                                    )}`
+                                                            )
+                                                        }
+                                                        className="text-red-600 hover:underline font-bold cursor-pointer"
+                                                    >
+                                                        + Insert Private Invite Link
+                                                    </button>
                                                 </div>
-                                            )}
-                                        </div>
-
-                                        <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-                                            <select
-                                                aria-label="Outreach stage"
-                                                value={currentStage}
-                                                onChange={(e) => handleStageChange(entry, e.target.value)}
-                                                className="h-8 px-2 rounded-md border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 focus:outline-none focus:ring-1 focus:ring-red-500"
-                                            >
-                                                <option value="New">New</option>
-                                                <option value="Messaged">Messaged</option>
-                                                <option value="Preview Sent">Preview Sent</option>
-                                                <option value="Replied">Replied</option>
-                                                <option value="Invited">Invited</option>
-                                            </select>
-
-                                            <a
-                                                href={replyHref}
-                                                className="inline-flex items-center justify-center h-8 px-2.5 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-800"
-                                            >
-                                                <Reply className="h-3.5 w-3.5 mr-1 text-red-600" />
-                                                Reply
-                                            </a>
-
-                                            <Button
-                                                type="button"
-                                                variant="outline"
-                                                size="sm"
-                                                disabled={resendingEmail === entry.email}
-                                                onClick={() => handleResendEntry(entry)}
-                                                className="text-xs font-semibold h-8"
-                                            >
-                                                {resendingEmail === entry.email ? (
-                                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                                ) : (
-                                                    <>
-                                                        <Send className="h-3 w-3 mr-1" />
-                                                        {entry.emailSent ? "Resend" : "Send Email"}
-                                                    </>
-                                                )}
-                                            </Button>
-
-                                            <Button
-                                                type="button"
-                                                variant="outline"
-                                                size="sm"
-                                                onClick={() => copyFounderInviteLink(entry)}
-                                                className="text-xs font-bold h-8"
-                                            >
-                                                {copiedId === entry.id ? (
-                                                    <>
-                                                        <Check className="h-3.5 w-3.5 mr-1 text-emerald-600" />
-                                                        Invite Copied
-                                                    </>
-                                                ) : (
-                                                    <>
-                                                        <Copy className="h-3.5 w-3.5 mr-1" />
-                                                        Copy Private Invite
-                                                    </>
-                                                )}
-                                            </Button>
-                                        </div>
+                                                <textarea
+                                                    rows={4}
+                                                    value={replyDraft}
+                                                    onChange={(e) => setReplyDraft(e.target.value)}
+                                                    placeholder="Write your reply..."
+                                                    className="w-full p-3 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-red-500"
+                                                />
+                                                <div className="flex items-center justify-end gap-2">
+                                                    <Button
+                                                        type="button"
+                                                        variant="ghost"
+                                                        size="sm"
+                                                        onClick={() => setActiveReplyEmail(null)}
+                                                    >
+                                                        Cancel
+                                                    </Button>
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        disabled={sendingReply}
+                                                        onClick={() => handleSendInAppReply(entry)}
+                                                        className="bg-red-600 hover:bg-red-700 text-white font-bold text-xs"
+                                                    >
+                                                        {sendingReply ? (
+                                                            <>
+                                                                <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                                                                Sending...
+                                                            </>
+                                                        ) : (
+                                                            <>
+                                                                <Send className="h-3.5 w-3.5 mr-1.5" />
+                                                                Send Reply
+                                                            </>
+                                                        )}
+                                                    </Button>
+                                                </div>
+                                            </div>
+                                        )}
                                     </div>
                                 );
                             })}
