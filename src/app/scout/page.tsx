@@ -45,6 +45,44 @@ function makeLeagueId(sourceUrl: string, leagueName: string): string {
     return `${cleanName || "league"}__${cleanUrl.slice(0, 120)}`;
 }
 
+function extractCleanUrlFromText(raw: string): string {
+    const trimmed = String(raw || "").trim();
+    if (!trimmed) return "";
+    const mdMatch = trimmed.match(/\[[^\]]*\]\((https?:\/\/[^)\s"'<>]+)\)/i);
+    if (mdMatch?.[1]) return mdMatch[1].trim().replace(/\/+$/, "");
+    const urlMatch = trimmed.match(/https?:\/\/[^\s)"'\]<>]+/i);
+    if (urlMatch?.[0]) return urlMatch[0].trim().replace(/[)\],;]+$/, "").replace(/\/+$/, "");
+    return trimmed.replace(/\/+$/, "");
+}
+
+function extractUrlFromClipboardEvent(
+    e: React.ClipboardEvent<HTMLInputElement | HTMLTextAreaElement>
+): string | null {
+    const plain = (e.clipboardData?.getData("text/plain") || "").trim();
+    if (/^https?:\/\/\S+$/i.test(plain)) {
+        return plain.replace(/\/+$/, "");
+    }
+    const html = e.clipboardData?.getData("text/html") || "";
+    if (html) {
+        const hrefMatch = html.match(/href=["'](https?:\/\/[^"'\s<>]+)["']/i);
+        if (hrefMatch?.[1]) {
+            return hrefMatch[1].replace(/&amp;/gi, "&").trim().replace(/\/+$/, "");
+        }
+    }
+    const mdOrEmbedded = extractCleanUrlFromText(plain);
+    if (/^https?:\/\//i.test(mdOrEmbedded)) {
+        return mdOrEmbedded;
+    }
+    const uriList = (e.clipboardData?.getData("text/uri-list") || "")
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .find((l) => l && !l.startsWith("#") && /^https?:\/\//i.test(l));
+    if (uriList) {
+        return uriList.replace(/\/+$/, "");
+    }
+    return null;
+}
+
 function normalizeLeagueUrl(url: string): string {
     return String(url || "")
         .trim()
@@ -336,7 +374,7 @@ export default function OppositionScoutPage() {
     );
 
     const upsertSavedLeague = useCallback(
-        (entry: Omit<SavedLeagueEntry, "id">) => {
+        (entry: Omit<SavedLeagueEntry, "id">, options?: { keepUrlBarState?: boolean }) => {
             const prev = savedLeaguesRef.current;
             const matchIdx = prev.findIndex((l) => isSameLeague(l, entry));
             const existingEntry = matchIdx >= 0 ? prev[matchIdx] : null;
@@ -358,7 +396,7 @@ export default function OppositionScoutPage() {
             try {
                 localStorage.removeItem(autoSeedOffKey);
             } catch {}
-            persistLeaguesList(nextList, fullEntry.id);
+            persistLeaguesList(nextList, fullEntry.id, options);
         },
         [autoSeedOffKey, persistLeaguesList]
     );
@@ -582,9 +620,15 @@ export default function OppositionScoutPage() {
 
     const runScout = useCallback(
         async (targetUrl: string, targetTeamName = "") => {
-            const rawTrimmed = targetUrl.trim();
+            const rawTrimmed = extractCleanUrlFromText(targetUrl);
             if (!rawTrimmed) {
-                setErrorMsg("Paste your FA Full-Time or Football Mitoo league link first.");
+                setErrorMsg("Paste your league or division link first.");
+                return;
+            }
+            if (!/^https?:\/\//i.test(rawTrimmed) && /\s/.test(rawTrimmed)) {
+                setErrorMsg(
+                    "That looked like a page title rather than a web address — copy the full https:// link from your browser address bar and paste it again."
+                );
                 return;
             }
             const cleanUrl = /^https?:\/\//i.test(rawTrimmed)
@@ -800,12 +844,15 @@ export default function OppositionScoutPage() {
                 const data = await res.json();
                 if (cancelled || !res.ok || !data?.success) return;
                 if (data.mode === "pick_team" && Array.isArray(data.teams) && data.teams.length > 1) {
-                    upsertSavedLeague({
-                        leagueName: data.leagueName || activeDivision.leagueName,
-                        sourceUrl: data.sourceUrl || activeDivision.sourceUrl,
-                        updatedAt: new Date().toISOString(),
-                        teams: data.teams,
-                    });
+                    upsertSavedLeague(
+                        {
+                            leagueName: data.leagueName || activeDivision.leagueName,
+                            sourceUrl: data.sourceUrl || activeDivision.sourceUrl,
+                            updatedAt: new Date().toISOString(),
+                            teams: data.teams,
+                        },
+                        { keepUrlBarState: true }
+                    );
                 }
             } catch {}
         })();
@@ -1266,6 +1313,18 @@ export default function OppositionScoutPage() {
                                     type="text"
                                     inputMode="url"
                                     value={urlInput}
+                                    onPaste={(e) => {
+                                        const extracted = extractUrlFromClipboardEvent(e);
+                                        if (extracted) {
+                                            e.preventDefault();
+                                            setUrlInput(extracted);
+                                            if (typeof window !== "undefined" && userOpenedUrlBarRef.current) {
+                                                try {
+                                                    sessionStorage.setItem(urlDraftSessionKey, extracted);
+                                                } catch {}
+                                            }
+                                        }
+                                    }}
                                     onChange={(e) => {
                                         const val = e.target.value;
                                         setUrlInput(val);
@@ -1275,7 +1334,7 @@ export default function OppositionScoutPage() {
                                             } catch {}
                                         }
                                     }}
-                                    placeholder="Paste FA Full-Time or Football Mitoo league / division link..."
+                                    placeholder="Paste FA Full-Time, Football Mitoo, or Isthmian / Pitching In league link..."
                                     className="w-full h-11 pl-10 pr-4 rounded-xl bg-background border border-border text-sm font-semibold text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-brand/40 focus:border-brand"
                                 />
                             </div>
@@ -1300,8 +1359,7 @@ export default function OppositionScoutPage() {
 
                         <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
                             <span className="text-muted-foreground font-medium">
-                                Supports FA Full-Time &amp; Football Mitoo — saved automatically to
-                                your Saved Leagues dropdown.
+                                Supports FA Full-Time, Football Mitoo &amp; Pitching In (Isthmian / NPL / Southern) — saved automatically to your Saved Leagues dropdown.
                             </span>
                             <div className="flex items-center gap-3">
                                 {activeDivision && (

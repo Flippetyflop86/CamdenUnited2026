@@ -9,11 +9,29 @@ export function validateExternalLeagueUrl(
         return { ok: false, error: "Invalid URL" };
     }
 
+    let candidate = rawUrl.trim();
+    const mdLinkMatch = candidate.match(/\[[^\]]*\]\((https?:\/\/[^)\s"'<>]+)\)/i);
+    if (mdLinkMatch?.[1]) {
+        candidate = mdLinkMatch[1].trim();
+    } else if (!/^https?:\/\//i.test(candidate)) {
+        const embeddedUrl = candidate.match(/https?:\/\/[^\s)"'\]<>]+/i);
+        if (embeddedUrl?.[0]) {
+            candidate = embeddedUrl[0].trim();
+        } else if (/^[a-z0-9.-]+\.[a-z]{2,}(?:\/|$)/i.test(candidate)) {
+            candidate = `https://${candidate}`;
+        }
+    }
+    candidate = candidate.replace(/[)\],;]+$/, "");
+
     let parsed: URL;
     try {
-        parsed = new URL(rawUrl.trim());
+        parsed = new URL(candidate);
     } catch {
         return { ok: false, error: "Please provide a valid http:// or https:// URL." };
+    }
+
+    if (parsed.pathname.length > 1 && parsed.pathname.endsWith("/")) {
+        parsed.pathname = parsed.pathname.replace(/\/+$/, "");
     }
 
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {

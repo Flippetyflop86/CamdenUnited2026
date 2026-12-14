@@ -1351,9 +1351,15 @@ export default function LeagueTablePage() {
         }
 
         const lines = raw.split(/\r?\n/).filter(Boolean);
-        const urlMatch = raw.match(/https?:\/\/[^\s"'<>]+/i);
-        if (lines.length === 1 && (urlMatch || /^(www\.|mitoofootball\.com|fulltime\.thefa\.com)/i.test(raw))) {
-            const targetUrl = urlMatch ? urlMatch[0] : `https://${raw}`;
+        const mdUrlMatch = raw.match(/\[[^\]]*\]\((https?:\/\/[^)\s"'<>]+)\)/i);
+        const urlMatch = mdUrlMatch?.[1]
+            ? [mdUrlMatch[1]]
+            : raw.match(/https?:\/\/[^\s)"'\]<>]+/i);
+        if (
+            lines.length === 1 &&
+            (urlMatch || /^(?:www\.|[a-z0-9-]+\.(?:co\.uk|com|org\.uk)\/)/i.test(raw))
+        ) {
+            const targetUrl = (urlMatch ? urlMatch[0] : `https://${raw}`).replace(/\/+$/, "");
             await autoSyncFromUrl(targetUrl, false);
             return;
         }
@@ -2989,9 +2995,20 @@ export default function LeagueTablePage() {
                     <Textarea
                         id="universal-league-input"
                         placeholder={
-                            "Paste your league link (Football Mitoo, FA Full-Time, Pitchero):\n\nhttps://mitoofootball.com/LeagueTab.cfm?..."
+                            "Paste your league link (Football Mitoo, FA Full-Time, Isthmian / Pitching In):\n\nhttps://mitoofootball.com/LeagueTab.cfm?..."
                         }
                         value={universalInput}
+                        onPaste={(e) => {
+                            const plain = (e.clipboardData?.getData("text/plain") || "").trim();
+                            if (!/^https?:\/\/\S+$/i.test(plain) && !plain.includes("\n")) {
+                                const html = e.clipboardData?.getData("text/html") || "";
+                                const hrefMatch = html.match(/href=["'](https?:\/\/[^"'\s<>]+)["']/i);
+                                if (hrefMatch?.[1]) {
+                                    e.preventDefault();
+                                    setUniversalInput(hrefMatch[1].replace(/&amp;/gi, "&").trim().replace(/\/+$/, ""));
+                                }
+                            }
+                        }}
                         onChange={(e) => setUniversalInput(e.target.value)}
                         className="min-h-[120px] bg-background font-mono text-xs"
                     />
