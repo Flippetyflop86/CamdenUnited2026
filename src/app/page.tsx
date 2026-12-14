@@ -3292,6 +3292,18 @@ export default function LandingPage() {
                                         </span>
                                         {!wlLoading && <ArrowRight className="w-4 h-4" />}
                                     </button>
+
+                                    <p className="text-[11px] text-neutral-400 text-center leading-relaxed">
+                                        By joining the waitlist, you agree to receive ClubFlow launch updates and accept our{" "}
+                                        <Link href="/terms" className="text-neutral-300 underline hover:text-white">
+                                            Terms of Service
+                                        </Link>{" "}
+                                        and{" "}
+                                        <Link href="/privacy" className="text-neutral-300 underline hover:text-white">
+                                            UK GDPR Privacy Policy
+                                        </Link>
+                                        . Unsubscribe anytime.
+                                    </p>
                                 </form>
                             )}
                         </div>
@@ -3383,45 +3395,51 @@ export default function LandingPage() {
 
             {/* Footer */}
             <footer className="border-t border-white/[0.08] py-10 px-4 sm:px-6 lg:px-8 bg-[#05070e]">
-                <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-neutral-500">
-                    <div className="flex flex-wrap items-center justify-center gap-2 text-center sm:text-left">
-                        <img
-                            src="/clubflow-logo.png"
-                            alt="ClubFlow"
-                            className="w-6 h-6 rounded-full object-cover"
-                        />
-                        <span className="font-bold text-neutral-300">ClubFlow</span>
-                        <span>• Grassroots, Semi-Pro & Academy Football Operations</span>
+                <div className="max-w-7xl mx-auto space-y-4">
+                    <div className="flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-neutral-500">
+                        <div className="flex flex-wrap items-center justify-center gap-2 text-center sm:text-left">
+                            <img
+                                src="/clubflow-logo.png"
+                                alt="ClubFlow"
+                                className="w-6 h-6 rounded-full object-cover"
+                            />
+                            <span className="font-bold text-neutral-300">ClubFlow</span>
+                            <span>• Grassroots, Semi-Pro &amp; Academy Football Operations</span>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-center gap-4 sm:gap-6">
+                            <a href="#preview" className="hover:text-neutral-300">
+                                Inside the App
+                            </a>
+                            <a href="#features" className="hover:text-neutral-300">
+                                Features
+                            </a>
+                            <a href="#waitlist" className="hover:text-neutral-300 text-red-400 font-semibold">
+                                January Waitlist
+                            </a>
+                            <a href="#faq" className="hover:text-neutral-300">
+                                FAQ
+                            </a>
+                            <Link href="/privacy" className="hover:text-neutral-300">
+                                Privacy Policy
+                            </Link>
+                            <Link href="/terms" className="hover:text-neutral-300">
+                                Terms &amp; DPA
+                            </Link>
+                            <a href="mailto:support@clubflow.org.uk" className="hover:text-neutral-300">
+                                Support
+                            </a>
+                            <Link href="/login" className="hover:text-neutral-300">
+                                Sign In
+                            </Link>
+                            <a href="#waitlist" className="text-red-400 font-bold hover:text-red-300">
+                                Join Waitlist
+                            </a>
+                        </div>
                     </div>
-                    <div className="flex flex-wrap items-center justify-center gap-4 sm:gap-6">
-                        <a href="#preview" className="hover:text-neutral-300">
-                            Inside the App
-                        </a>
-                        <a href="#features" className="hover:text-neutral-300">
-                            Features
-                        </a>
-                        <a href="#waitlist" className="hover:text-neutral-300 text-red-400 font-semibold">
-                            January Waitlist
-                        </a>
-                        <a href="#faq" className="hover:text-neutral-300">
-                            FAQ
-                        </a>
-                        <Link href="/privacy" className="hover:text-neutral-300">
-                            Privacy Policy
-                        </Link>
-                        <Link href="/terms" className="hover:text-neutral-300">
-                            Terms &amp; Refunds
-                        </Link>
-                        <a href="mailto:support@clubflow.org.uk" className="hover:text-neutral-300">
-                            Support
-                        </a>
-                        <Link href="/login" className="hover:text-neutral-300">
-                            Sign In
-                        </Link>
-                        <a href="#waitlist" className="text-red-400 font-bold hover:text-red-300">
-                            Join Waitlist
-                        </a>
-                    </div>
+
+                    <p className="text-[11px] text-neutral-500/80 text-center sm:text-left leading-relaxed border-t border-white/[0.05] pt-4">
+                        ClubFlow is an independent software platform and is not affiliated with, endorsed by, or sponsored by The Football Association (The FA), FA Full-Time, Football Mitoo, Pitching In, or any football league or competition. Playing budget and payment tools are internal record-keeping aids only and do not constitute tax, HMRC, or FA registration advice.
+                    </p>
                 </div>
             </footer>
         </div>

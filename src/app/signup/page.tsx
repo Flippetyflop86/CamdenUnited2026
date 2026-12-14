@@ -526,6 +526,18 @@ export default function SignupPage() {
                                                 Sign In
                                             </Link>
                                         </div>
+
+                                        <p className="text-[11px] text-slate-500 text-center leading-relaxed">
+                                            By joining the waitlist, you agree to receive ClubFlow launch updates and accept our{" "}
+                                            <Link href="/terms" className="text-slate-300 underline hover:text-white">
+                                                Terms of Service
+                                            </Link>{" "}
+                                            and{" "}
+                                            <Link href="/privacy" className="text-slate-300 underline hover:text-white">
+                                                UK GDPR Privacy Policy
+                                            </Link>
+                                            . Unsubscribe anytime.
+                                        </p>
                                     </CardFooter>
                                 </form>
                             </>
@@ -657,6 +669,18 @@ export default function SignupPage() {
                                         Sign In
                                     </Link>
                                 </div>
+
+                                <p className="text-[11px] text-slate-500 text-center leading-relaxed">
+                                    By creating a workspace, you confirm you are 18+ and authorised by your club, and agree to our{" "}
+                                    <Link href="/terms" className="text-slate-300 underline hover:text-white">
+                                        Terms &amp; DPA
+                                    </Link>{" "}
+                                    and{" "}
+                                    <Link href="/privacy" className="text-slate-300 underline hover:text-white">
+                                        Privacy Policy
+                                    </Link>
+                                    .
+                                </p>
                             </CardFooter>
                         </form>
                     </Card>

@@ -1051,6 +1051,20 @@ export default function ClaimClubPreviewPage() {
                         </div>
                     </div>
                 )}
+
+                <footer className="pt-6 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] text-neutral-500">
+                    <span>
+                        ClubFlow is an independent software platform and is not affiliated with or endorsed by The FA, FA Full-Time, Mitoo, or Pitching In.
+                    </span>
+                    <div className="flex items-center gap-4 shrink-0">
+                        <Link href="/privacy" className="hover:text-neutral-300 underline">
+                            Privacy Policy
+                        </Link>
+                        <Link href="/terms" className="hover:text-neutral-300 underline">
+                            Terms &amp; DPA
+                        </Link>
+                    </div>
+                </footer>
             </main>
         </div>
     );

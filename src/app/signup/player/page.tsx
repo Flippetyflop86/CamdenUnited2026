@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, Suspense } from "react";
+import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -317,6 +318,18 @@ function PlayerSignupForm() {
                             >
                                 {loading ? "Creating account..." : "Join ClubFlow"}
                             </Button>
+
+                            <p className="text-[11px] text-muted-foreground text-center leading-relaxed pt-1">
+                                For players aged <strong>16+</strong> (or a parent/legal guardian for players under 16). By creating an account, you agree to ClubFlow&apos;s{" "}
+                                <Link href="/terms" className="underline hover:text-foreground">
+                                    Terms
+                                </Link>{" "}
+                                and{" "}
+                                <Link href="/privacy" className="underline hover:text-foreground">
+                                    Privacy Policy
+                                </Link>
+                                .
+                            </p>
                         </form>
                     )}
                 </CardContent>
