@@ -69,6 +69,10 @@ function formatActionLabel(action: string): string {
     switch (action) {
         case "opened":
             return "Opened preview";
+        case "viewed_scout":
+            return "Scouted an opponent";
+        case "viewed_budget":
+            return "Viewed Playing Budget tab";
         case "viewed_fixtures":
             return "Clicked Fixtures & WhatsApp tab";
         case "viewed_matchday":
@@ -76,7 +80,7 @@ function formatActionLabel(action: string): string {
         case "copied_poll":
             return "Copied sample WhatsApp poll";
         case "clicked_claim":
-            return "🔥 Clicked Claim Workspace";
+            return "🔥 Clicked Reserve for January";
         default:
             return action;
     }

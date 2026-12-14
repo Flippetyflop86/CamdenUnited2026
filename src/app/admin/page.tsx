@@ -12,6 +12,7 @@ import { Upload, Save, Shield, Plus, Trash2, Copy, Check, UserCheck, Users2, Key
 import { ALL_PAGE_PERMISSIONS, PERMISSION_GROUPS, DEFAULT_GRANTED_PERMISSIONS } from "@/lib/permissions";
 import { DataExport } from "@/components/admin/data-export";
 import { ClaimablePreviewGenerator } from "@/components/admin/claimable-preview-generator";
+import { WaitlistAdminPanel } from "@/components/admin/waitlist-admin-panel";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Switch } from "@/components/ui/switch";
 import { supabase } from "@/lib/supabase";
@@ -892,9 +893,13 @@ export default function AdminPage() {
                     new URLSearchParams(window.location.search).get("tab") === "previews" &&
                     isManager
                         ? "previews"
-                        : isManager
-                          ? "identity"
-                          : "access"
+                        : typeof window !== "undefined" &&
+                            new URLSearchParams(window.location.search).get("tab") === "waitlist" &&
+                            isManager
+                          ? "waitlist"
+                          : isManager
+                            ? "identity"
+                            : "access"
                 }
                 className="w-full"
             >
@@ -915,6 +920,7 @@ export default function AdminPage() {
                             <TabsTrigger value="advanced" className="flex-shrink-0 px-4 py-2">Advanced</TabsTrigger>
                             <TabsTrigger value="activity" className="flex-shrink-0 px-4 py-2">Activity Log</TabsTrigger>
                             <TabsTrigger value="previews" className="flex-shrink-0 px-4 py-2 font-semibold text-emerald-700">⚡ Club Previews</TabsTrigger>
+                            <TabsTrigger value="waitlist" className="flex-shrink-0 px-4 py-2 font-semibold text-red-700">🚀 Waitlist</TabsTrigger>
                         </>
                     )}
                 </TabsList>
@@ -2221,6 +2227,11 @@ export default function AdminPage() {
                 {isManager && (
                     <TabsContent value="previews" className="space-y-6 mt-6">
                         <ClaimablePreviewGenerator />
+                    </TabsContent>
+                )}
+                {isManager && (
+                    <TabsContent value="waitlist" className="space-y-6 mt-6">
+                        <WaitlistAdminPanel />
                     </TabsContent>
                 )}
             </Tabs>

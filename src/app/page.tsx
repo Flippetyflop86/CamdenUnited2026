@@ -44,16 +44,18 @@ import {
     MessageCircle,
     Palette,
     Image as ImageIcon,
+    Sparkles,
+    Wallet,
+    Banknote,
 } from "lucide-react";
 
 type ShowcaseTabId =
+    | "scout"
     | "dashboard"
-    | "squad"
     | "matchday-xi"
-    | "training"
-    | "fixtures"
-    | "recruitment"
-    | "opposition";
+    | "budget"
+    | "squad"
+    | "training";
 
 const SHOWCASE_TABS: {
     id: ShowcaseTabId;
@@ -63,18 +65,18 @@ const SHOWCASE_TABS: {
     headline: string;
 }[] = [
     {
+        id: "scout",
+        label: "Opposition Scout",
+        shortLabel: "Scout",
+        url: "app.clubflow.org.uk/scout",
+        headline: "Paste your FA Full-Time, Mitoo, or Pitching In league link once — tap any club for an instant scouting card, PPG rank, danger men & where they drop points.",
+    },
+    {
         id: "dashboard",
         label: "Dashboard",
         shortLabel: "Dashboard",
         url: "app.clubflow.org.uk/dashboard",
         headline: "Your entire week at a glance — form, next fixture, training attendance, and top performers.",
-    },
-    {
-        id: "squad",
-        label: "Squad",
-        shortLabel: "Squad",
-        url: "app.clubflow.org.uk/squad",
-        headline: "Appearances, sub minutes, goals, assists, injuries, and yellow-card ban risks synced automatically.",
     },
     {
         id: "matchday-xi",
@@ -84,32 +86,25 @@ const SHOWCASE_TABS: {
         headline: "Pick your starting XI from available players, assign set pieces, and export your lineup graphic.",
     },
     {
+        id: "budget",
+        label: "Playing Budget",
+        shortLabel: "Budget",
+        url: "app.clubflow.org.uk/budgets",
+        headline: "Optional playing & staff budget tracker — log weekly pay and goal/win/clean-sheet bonuses with live deductions from your remaining budget.",
+    },
+    {
+        id: "squad",
+        label: "Squad",
+        shortLabel: "Squad",
+        url: "app.clubflow.org.uk/squad",
+        headline: "Appearances, sub minutes, goals, assists, injuries, and yellow-card ban risks synced automatically.",
+    },
+    {
         id: "training",
         label: "Training",
         shortLabel: "Training",
         url: "app.clubflow.org.uk/training",
         headline: "Plan midweek sessions and see who has actually been turning up before you pick Saturday's team.",
-    },
-    {
-        id: "fixtures",
-        label: "Fixtures",
-        shortLabel: "Fixtures",
-        url: "app.clubflow.org.uk/matches",
-        headline: "Every league and cup game, result, goalscorer, assist, and saved team sheet in one timeline.",
-    },
-    {
-        id: "recruitment",
-        label: "Recruitment",
-        shortLabel: "Recruitment",
-        url: "app.clubflow.org.uk/recruitment",
-        headline: "Track players you've watched, manage trialists in training, and move signings straight into the squad.",
-    },
-    {
-        id: "opposition",
-        label: "Opposition",
-        shortLabel: "Opposition",
-        url: "app.clubflow.org.uk/opposition",
-        headline: "Keep simple notes on every team in your league — formations, set-piece threats, and danger men.",
     },
 ];
 
@@ -378,15 +373,15 @@ function RealAppSidebar({
             items: [{ name: "Dashboard", id: "dashboard", icon: LayoutDashboard }],
         },
         {
-            group: "Football",
+            group: "Football & Finance",
             items: [
+                { name: "Opposition Scout", id: "scout", icon: Sparkles },
+                { name: "Matchday Planner", id: "matchday-xi", icon: Shirt },
+                { name: "Playing Budget", id: "budget", icon: Wallet },
                 { name: "Squad", id: "squad", icon: Users },
                 { name: "Training", id: "training", icon: ClipboardCheck },
-                { name: "Fixtures", id: "fixtures", icon: Calendar },
-                { name: "Matchday Planner", id: "matchday-xi", icon: Shirt },
                 { name: "League Table", icon: Trophy },
-                { name: "Opposition Reports", id: "opposition", icon: Shield },
-                { name: "Recruitment", id: "recruitment", icon: UserPlus },
+                { name: "Subs & Payments", icon: CreditCard },
             ],
         },
     ];
@@ -673,10 +668,10 @@ function FullDashboardPreview({
                         <span className="text-neutral-400 font-semibold">Premier Division</span>
                         <button
                             type="button"
-                            onClick={() => onNavigate("fixtures")}
+                            onClick={() => onNavigate("scout")}
                             className="font-bold text-red-600 hover:text-red-700 cursor-pointer"
                         >
-                            All Results & Stats →
+                            Scout Next Opponent →
                         </button>
                     </div>
                 </div>
@@ -1718,534 +1713,380 @@ function FullTrainingPreview() {
 }
 
 /**
- * SCREEN 4: STREAMLINED FIXTURES & RESULTS (~65% content height)
+ * SCREEN 5: AUTOMATED OPPOSITION SCOUT (LEAGUE LINK -> INSTANT SCOUTING CARD)
  */
-function FullFixturesPreview({
-    onNavigate,
-}: {
-    onNavigate: (tab: ShowcaseTabId) => void;
-}) {
-    const completedMatches = [
+function FullOppositionScoutPreview() {
+    const [selectedIdx, setSelectedIdx] = useState(0);
+
+    const rivals = [
         {
-            date: "Sat 7 Nov",
-            comp: "Premier Division",
-            home: "Northbrook United",
-            away: "Millbrook Town",
-            score: "3 - 1",
-            outcome: "W",
-            scorers: "⚽ M. Vance (23', 67'), C. Gallagher (81')",
-            assists: "👟 D. Sterling (2), T. Hughes",
-            motm: "⭐ MOTM: M. Vance",
+            pos: 2,
+            name: "Kingswood Rovers",
+            pts: 33,
+            played: 15,
+            ppg: "2.20",
+            ppgRank: "#2 PPG",
+            rating: 86,
+            record: "10W • 3D • 2L",
+            zone: "Play-Off Zone (2nd of 16)",
+            form: ["W", "W", "D", "W", "L"],
+            homePpg: "2.57",
+            awayPpg: "1.71",
+            gpg: "2.40",
+            concededPg: "1.13",
+            strengths: [
+                "Scored in 14 of 15 league matches (2.40 goals/game)",
+                "Unbeaten at home in 7 league games (2.57 Home PPG)",
+            ],
+            dropsPoints: [
+                "Dropped points in 4 of 7 away fixtures (1.71 Away PPG vs 2.57 Home)",
+                "Conceded 2+ goals in 3 of their last 5 away trips",
+            ],
+            scorers: [
+                { name: "Callum Bradshaw", goals: 11, apps: 14 },
+                { name: "Luke Pennant", goals: 7, apps: 15 },
+            ],
+            spine: ["G. Turner (15/15)", "M. Dawson (15/15)", "L. Pennant (15/15)"],
         },
         {
-            date: "Sat 31 Oct",
-            comp: "Premier Division",
-            home: "Highgate Rangers",
-            away: "Northbrook United",
-            score: "1 - 2",
-            outcome: "W",
-            scorers: "⚽ E. Brooks (34'), M. Vance (88')",
-            assists: "👟 O. Grant, A. Clarke",
-            motm: "⭐ MOTM: D. Foster",
+            pos: 3,
+            name: "Broadfields Athletic",
+            pts: 30,
+            played: 14,
+            ppg: "2.14",
+            ppgRank: "#3 PPG",
+            rating: 83,
+            record: "9W • 3D • 2L",
+            zone: "Play-Off Zone (3rd of 16)",
+            form: ["W", "D", "W", "W", "W"],
+            homePpg: "2.14",
+            awayPpg: "2.14",
+            gpg: "2.07",
+            concededPg: "0.93",
+            strengths: [
+                "6-match unbeaten league run (5W 1D)",
+                "Meanest defence in division (0.93 conceded/game • 7 clean sheets)",
+            ],
+            dropsPoints: [
+                "3 draws against bottom-half blocks when held 0–0 at half-time",
+            ],
+            scorers: [
+                { name: "Tariq Mensah", goals: 9, apps: 13 },
+                { name: "Samir Patel", goals: 6, apps: 14 },
+            ],
+            spine: ["D. Holloway (14/14)", "K. Okafor (14/14)", "S. Patel (14/14)"],
+        },
+        {
+            pos: 6,
+            name: "Harrow Rangers",
+            pts: 22,
+            played: 15,
+            ppg: "1.47",
+            ppgRank: "#6 PPG",
+            rating: 69,
+            record: "6W • 4D • 5L",
+            zone: "6th of 16",
+            form: ["L", "W", "D", "L", "W"],
+            homePpg: "1.88",
+            awayPpg: "1.00",
+            gpg: "1.60",
+            concededPg: "1.67",
+            strengths: [
+                "Dangerous set-piece threat — scored 2+ goals in 6 home games",
+            ],
+            dropsPoints: [
+                "Only 1.00 PPG away from home (2W 1D 4L)",
+                "Just 1 clean sheet in 15 league matches (25 conceded)",
+            ],
+            scorers: [
+                { name: "Jordan Blake", goals: 8, apps: 15 },
+                { name: "Ethan Doyle", goals: 5, apps: 12 },
+            ],
+            spine: ["R. Keane (15/15)", "J. Blake (15/15)", "A. Costa (14/15)"],
         },
     ];
 
+    const active = rivals[selectedIdx] || rivals[0];
+
     return (
         <div className="p-4 sm:p-5 space-y-3.5 bg-[#FCFCFD] text-neutral-900 select-none">
-            {/* Header */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            {/* Saved Division Header */}
+            <div className="bg-white rounded-2xl border border-neutral-200/90 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-2xs">
                 <div>
-                    <h3 className="text-base sm:text-lg font-black text-neutral-900">Fixtures & Results</h3>
+                    <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-red-50 border border-red-200 text-red-700 text-[9px] font-black uppercase">
+                        <Sparkles className="w-2.5 h-2.5" /> Saved League • FA Full-Time / Mitoo / Pitching In
+                    </div>
+                    <h3 className="text-sm sm:text-base font-black text-neutral-900 mt-1">
+                        Premier Division — Tap Any Club to Scout
+                    </h3>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
-                    {["All Competitions", "League (14)", "Cup (3)"].map((tab, idx) => (
-                        <span
-                            key={tab}
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
-                                idx === 0
-                                    ? "bg-neutral-900 text-white"
-                                    : "bg-white border border-neutral-200 text-neutral-600"
+                    {rivals.map((r, idx) => (
+                        <button
+                            key={r.name}
+                            type="button"
+                            onClick={() => setSelectedIdx(idx)}
+                            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-all cursor-pointer ${
+                                selectedIdx === idx
+                                    ? "bg-red-600 text-white border-red-600 shadow-xs"
+                                    : "bg-neutral-50 text-neutral-700 border-neutral-200 hover:bg-neutral-100"
                             }`}
                         >
-                            {tab}
-                        </span>
+                            #{r.pos} {r.name}
+                        </button>
                     ))}
-                    <span className="px-2.5 py-1 rounded-lg bg-red-600 text-white text-[11px] font-bold flex items-center gap-1">
-                        <Plus className="w-3 h-3" /> Add Fixture
-                    </span>
                 </div>
             </div>
 
-            {/* Upcoming Next Fixture Highlight Banner */}
-            <div className="bg-white rounded-2xl border-2 border-red-600/20 shadow-sm p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                        <span className="px-2 py-0.5 rounded bg-red-600 text-white text-[9px] font-black uppercase">
-                            NEXT FIXTURE • SAT 14 NOV • 14:00
-                        </span>
-                        <span className="text-[11px] font-bold text-neutral-500">
-                            Premier Division • Matchweek 15
-                        </span>
-                    </div>
-                    <div className="text-base font-black text-neutral-900">
-                        Northbrook United vs Kingswood Rovers (#2nd)
-                    </div>
-                    <div className="text-[11px] text-neutral-500 font-medium">
-                        Venue: Northbrook Community Ground (Home) • Kit: Crimson / White
-                    </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                    <button
-                        type="button"
-                        onClick={() => onNavigate("matchday-xi")}
-                        className="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold cursor-pointer"
-                    >
-                        Open Matchday Planner →
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => onNavigate("opposition")}
-                        className="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-bold cursor-pointer"
-                    >
-                        Opposition Report →
-                    </button>
-                </div>
-            </div>
-
-            {/* Completed Results Timeline */}
-            <div className="bg-white rounded-2xl border border-neutral-200/80 shadow-sm divide-y divide-neutral-100">
-                <div className="px-3.5 py-2.5 flex items-center justify-between">
-                    <span className="text-[11px] font-black uppercase tracking-wider text-neutral-500">
-                        Recent Completed Matches
-                    </span>
-                    <span className="text-[10px] font-bold text-emerald-600">
-                        42 Goals Scored • 18 Conceded
-                    </span>
-                </div>
-                {completedMatches.map((m) => (
-                    <div
-                        key={m.date}
-                        className="p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 hover:bg-neutral-50/70"
-                    >
-                        <div className="flex items-start sm:items-center gap-2.5">
-                            <span
-                                className={`w-7 h-7 rounded-xl font-black text-xs text-white flex items-center justify-center shrink-0 ${
-                                    m.outcome === "W" ? "bg-emerald-500" : "bg-amber-400"
-                                }`}
-                            >
-                                {m.outcome}
+            {/* Instant Scouting Card */}
+            <div className="bg-white rounded-2xl border border-neutral-200/90 p-4 shadow-sm space-y-3.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-neutral-100">
+                    <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-base sm:text-lg font-black text-neutral-900">
+                                {active.name}
                             </span>
-                            <div>
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className="text-xs font-black text-neutral-900">
-                                        {m.home}
+                            <span className="px-2 py-0.5 rounded-full bg-neutral-100 border border-neutral-200 text-[10px] font-bold text-neutral-700">
+                                {active.zone}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[10px] font-black text-amber-800">
+                                {active.ppg} PPG ({active.ppgRank})
+                            </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[11px] font-semibold text-neutral-500">
+                            <span>{active.played}P • {active.record} • <strong className="text-neutral-900">{active.pts} pts</strong></span>
+                            <span>•</span>
+                            <span className="inline-flex items-center gap-1">
+                                Last 5:
+                                {active.form.map((f, i) => (
+                                    <span
+                                        key={i}
+                                        className={`w-4 h-4 rounded text-[9px] font-black text-white inline-flex items-center justify-center ${
+                                            f === "W"
+                                                ? "bg-emerald-500"
+                                                : f === "D"
+                                                  ? "bg-amber-400"
+                                                  : "bg-rose-500"
+                                        }`}
+                                    >
+                                        {f}
                                     </span>
-                                    <span className="px-1.5 py-0.5 rounded bg-neutral-900 text-white font-black text-[11px]">
-                                        {m.score}
-                                    </span>
-                                    <span className="text-xs font-black text-neutral-900">
-                                        {m.away}
-                                    </span>
-                                    <span className="text-[10px] font-semibold text-neutral-400">
-                                        • {m.date} ({m.comp})
-                                    </span>
-                                </div>
-                                <div className="flex flex-wrap items-center gap-2 mt-1 text-[10px] text-neutral-600 font-medium">
-                                    <span>{m.scorers}</span>
-                                    <span className="px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200 font-bold text-[9px]">
-                                        {m.motm}
-                                    </span>
-                                </div>
+                                ))}
+                            </span>
+                        </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                        <div className="px-3 py-1.5 rounded-xl bg-neutral-900 text-white text-center">
+                            <div className="text-[8px] font-bold uppercase tracking-wider text-neutral-400">
+                                Season Rating
                             </div>
+                            <div className="text-base font-black text-emerald-400">{active.rating}</div>
                         </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                            <span className="px-2 py-1 rounded-lg bg-neutral-100 text-neutral-700 text-[10px] font-bold">
-                                XI & Stats Logged ✓
-                            </span>
+                        <div className="px-2.5 py-1.5 rounded-xl bg-neutral-50 border border-neutral-200 text-[10px]">
+                            <div className="font-bold text-neutral-800">Home: {active.homePpg} PPG</div>
+                            <div className="font-bold text-neutral-500">Away: {active.awayPpg} PPG</div>
                         </div>
                     </div>
-                ))}
-            </div>
-        </div>
-    );
-}
-
-/**
- * SCREEN 5: STREAMLINED RECRUITMENT & TRIALISTS (~65% content height)
- */
-function FullRecruitmentPreview() {
-    const stages = [
-        { label: "Scouted", count: 2, color: "bg-neutral-100 text-neutral-800" },
-        { label: "Contacted", count: 1, color: "bg-blue-50 text-blue-700" },
-        { label: "Invited", count: 1, color: "bg-indigo-50 text-indigo-700" },
-        { label: "On Trial", count: 1, color: "bg-amber-50 text-amber-800" },
-        { label: "Signed", count: 1, color: "bg-emerald-50 text-emerald-700" },
-    ];
-
-    const targets = [
-        {
-            name: "Jayden Osei",
-            age: 23,
-            pos: "CB / LB",
-            foot: "Left",
-            currentClub: "Harrow Athletic",
-            stage: "On Trial",
-            stageBadge: "bg-amber-50 text-amber-800 border-amber-200",
-            rating: "4.5",
-            notes: "Attended 2 Thursday sessions. Dominant aerially, calm left-footed distribution.",
-        },
-        {
-            name: "Reece Campbell",
-            age: 21,
-            pos: "ST / RW",
-            foot: "Right",
-            currentClub: "Millbrook Reserves",
-            stage: "Invited",
-            stageBadge: "bg-indigo-50 text-indigo-700 border-indigo-200",
-            rating: "4.0",
-            notes: "12 goals in 14 games. Explosive pace in behind; attending Tuesday training.",
-        },
-        {
-            name: "Theo Saunders",
-            age: 24,
-            pos: "GK",
-            foot: "Right",
-            currentClub: "Oakwood FC",
-            stage: "Contacted",
-            stageBadge: "bg-blue-50 text-blue-700 border-blue-200",
-            rating: "4.0",
-            notes: "Commanding shot-stopper, strong kicking range. Spoke after Saturday's fixture.",
-        },
-        {
-            name: "Malik Boateng",
-            age: 22,
-            pos: "CM / CDM",
-            foot: "Right",
-            currentClub: "Westbourne Town",
-            stage: "Scouted",
-            stageBadge: "bg-neutral-100 text-neutral-700 border-neutral-300",
-            rating: "4.5",
-            notes: "Press-resistant #6 who breaks lines cleanly and wins second balls.",
-        },
-        {
-            name: "Kieran Norris",
-            age: 20,
-            pos: "LW",
-            foot: "Left",
-            currentClub: "Brookside U23",
-            stage: "Scouted",
-            stageBadge: "bg-neutral-100 text-neutral-700 border-neutral-300",
-            rating: "3.5",
-            notes: "Direct 1v1 winger with sharp delivery from wide left. Watching again next week.",
-        },
-        {
-            name: "Ellis Hayward",
-            age: 25,
-            pos: "RB",
-            foot: "Right",
-            currentClub: "Northbrook United",
-            stage: "Signed",
-            stageBadge: "bg-emerald-50 text-emerald-700 border-emerald-200",
-            rating: "4.5",
-            notes: "Impressed across 3 trial sessions. Registered and added to First Team squad.",
-        },
-    ];
-
-    return (
-        <div className="p-4 sm:p-5 space-y-3 bg-[#FCFCFD] text-neutral-900 select-none">
-            {/* Header */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                <div className="flex items-center gap-2">
-                    <h3 className="text-base sm:text-lg font-black text-neutral-900">
-                        Player Recruitment
-                    </h3>
-                    <span className="px-2 py-0.5 rounded-full bg-neutral-100 text-neutral-600 text-[10px] font-bold">
-                        6 Active Targets
-                    </span>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                    <span className="px-2.5 py-1 rounded-lg bg-white border border-neutral-200 text-neutral-700 text-[11px] font-bold flex items-center gap-1">
-                        <FileSpreadsheet className="w-3 h-3 text-emerald-600" /> Export Excel
-                    </span>
-                    <span className="px-2.5 py-1 rounded-lg bg-red-600 text-white text-[11px] font-bold flex items-center gap-1">
-                        <Plus className="w-3 h-3" /> Add Target
-                    </span>
-                </div>
-            </div>
 
-            {/* 5 Pipeline Stage Pills (2 + 1 + 1 + 1 + 1 = 6 Shown Below) */}
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                {stages.map((s) => (
-                    <div
-                        key={s.label}
-                        className="bg-white rounded-xl border border-neutral-200/80 px-2.5 py-2 shadow-2xs flex items-center justify-between"
-                    >
-                        <span className="text-[11px] font-bold text-neutral-700">{s.label}</span>
-                        <span className={`px-2 py-0.5 rounded-full text-[11px] font-black ${s.color}`}>
-                            {s.count}
-                        </span>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div className="rounded-xl bg-emerald-50/70 border border-emerald-200/80 p-3 space-y-1.5">
+                        <div className="text-[10px] font-black uppercase tracking-wider text-emerald-800">
+                            Verified Strengths
+                        </div>
+                        {active.strengths.map((s) => (
+                            <div key={s} className="text-[11px] text-neutral-800 font-medium leading-snug">
+                                • {s}
+                            </div>
+                        ))}
                     </div>
-                ))}
-            </div>
 
-            {/* All 6 Scouting Target Cards Matching Top Stage Counts */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                {targets.map((t) => (
-                    <div
-                        key={t.name}
-                        className="bg-white rounded-xl border border-neutral-200/80 shadow-2xs p-3 flex flex-col justify-between"
-                    >
+                    <div className="rounded-xl bg-rose-50/70 border border-rose-200/80 p-3 space-y-1.5">
+                        <div className="text-[10px] font-black uppercase tracking-wider text-rose-800">
+                            Where They Drop Points
+                        </div>
+                        {active.dropsPoints.map((w) => (
+                            <div key={w} className="text-[11px] text-neutral-800 font-medium leading-snug">
+                                • {w}
+                            </div>
+                        ))}
+                    </div>
+
+                    <div className="rounded-xl bg-neutral-50 border border-neutral-200/90 p-3 space-y-2">
                         <div>
-                            <div className="flex items-start justify-between gap-1.5">
-                                <div className="min-w-0">
-                                    <div className="flex flex-wrap items-center gap-1">
-                                        <span className="text-xs font-black text-neutral-900 truncate">
-                                            {t.name}
-                                        </span>
-                                        <span className="px-1.5 py-0.2 rounded bg-neutral-900 text-white text-[8px] font-black">
-                                            {t.pos}
-                                        </span>
-                                    </div>
-                                    <div className="text-[10px] font-semibold text-neutral-400 mt-0.5 truncate">
-                                        Age {t.age} • {t.foot} • {t.currentClub}
-                                    </div>
-                                </div>
-                                <span
-                                    className={`px-2 py-0.5 rounded-full text-[8px] font-black border shrink-0 ${t.stageBadge}`}
-                                >
-                                    {t.stage}
-                                </span>
+                            <div className="text-[10px] font-black uppercase tracking-wider text-neutral-500 mb-1">
+                                Top Goalscorers
                             </div>
-
-                            <p className="mt-2 text-[10px] text-neutral-600 bg-neutral-50 p-2 rounded-lg border border-neutral-200/60 leading-snug">
-                                “{t.notes}”
-                            </p>
-                        </div>
-
-                        <div className="mt-2 pt-1.5 border-t border-neutral-100 flex items-center justify-between text-[9px]">
-                            <span className="inline-flex items-center gap-1 font-bold text-amber-600">
-                                <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
-                                {t.rating} / 5.0
-                            </span>
-                            <span className="font-bold text-neutral-700">
-                                {t.stage === "Signed" ? "In Squad ✓" : "Convert to Squad →"}
-                            </span>
-                        </div>
-                    </div>
-                ))}
-            </div>
-        </div>
-    );
-}
-
-/**
- * SCREEN 6: STREAMLINED OPPOSITION REPORTS (~65% content height)
- */
-function FullOppositionPreview() {
-    return (
-        <div className="p-4 sm:p-5 space-y-3.5 bg-[#FCFCFD] text-neutral-900 select-none">
-            {/* Header */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-base sm:text-lg font-black text-neutral-900">
-                        Opposition Scouting Report
-                    </h3>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-50 text-amber-800 border border-amber-200">
-                        vs Kingswood Rovers (Sat 14 Nov)
-                    </span>
-                </div>
-                <div className="flex items-center gap-2">
-                    <span className="px-2.5 py-1 rounded-lg bg-white border border-neutral-200 text-neutral-700 text-[11px] font-bold">
-                        Shape: 4-2-3-1
-                    </span>
-                    <span className="px-2.5 py-1 rounded-lg bg-neutral-900 text-white text-[11px] font-bold flex items-center gap-1.5">
-                        <FileText className="w-3 h-3" /> Export PDF
-                    </span>
-                </div>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
-                {/* Left 7 Cols: 2 Key Tactical Cards + Danger Men */}
-                <div className="lg:col-span-7 space-y-3">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <div className="bg-white rounded-xl border border-neutral-200 p-3 shadow-2xs">
-                            <div className="text-[10px] font-black uppercase tracking-wider text-emerald-700 mb-1">
-                                1. In Possession & Build-Up
-                            </div>
-                            <p className="text-[11px] text-neutral-600 leading-relaxed">
-                                Early diagonals into #9 Callum Bradshaw, with #10 Luke Pennant collecting second balls in the half-spaces.
-                            </p>
-                        </div>
-
-                        <div className="bg-white rounded-xl border border-neutral-200 p-3 shadow-2xs">
-                            <div className="text-[10px] font-black uppercase tracking-wider text-red-700 mb-1">
-                                2. Key Weaknesses to Exploit
-                            </div>
-                            <p className="text-[11px] text-neutral-600 leading-relaxed">
-                                Left centre-back turns slowly when isolated 1v1 against pace. Wide channels open behind their advancing full-backs.
-                            </p>
-                        </div>
-                    </div>
-
-                    {/* Danger Men Card */}
-                    <div className="bg-white rounded-xl border border-neutral-200 p-3.5 shadow-2xs">
-                        <div className="flex items-center justify-between mb-2">
-                            <span className="text-xs font-black text-neutral-900 flex items-center gap-1.5">
-                                <Swords className="w-3.5 h-3.5 text-red-600" /> Key Threats (Danger Men)
-                            </span>
-                            <span className="text-[10px] font-semibold text-neutral-400">
-                                Send to Recruitment
-                            </span>
-                        </div>
-                        <div className="space-y-2">
-                            {[
-                                {
-                                    num: 9,
-                                    name: "Callum Bradshaw",
-                                    pos: "ST",
-                                    notes: "11 Goals in 14 games. Physical target man, lethal in the box.",
-                                },
-                                {
-                                    num: 10,
-                                    name: "Luke Pennant",
-                                    pos: "CAM",
-                                    notes: "8 Assists. Takes all corners and direct free kicks.",
-                                },
-                            ].map((d) => (
-                                <div
-                                    key={d.num}
-                                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2 rounded-xl bg-neutral-50 border border-neutral-200/80"
-                                >
-                                    <div>
-                                        <div className="text-xs font-black text-neutral-900 flex items-center gap-1.5">
-                                            <span className="px-1.5 py-0.2 rounded bg-red-600 text-white text-[9px]">
-                                                #{d.num}
-                                            </span>
-                                            <span>{d.name}</span>
-                                            <span className="text-[10px] font-bold text-neutral-400">
-                                                ({d.pos})
-                                            </span>
-                                        </div>
-                                        <div className="text-[10px] text-neutral-600 mt-0.5">
-                                            {d.notes}
-                                        </div>
-                                    </div>
-                                    <span className="px-2 py-1 rounded-lg bg-white border border-neutral-200 text-[10px] font-bold text-neutral-800 shrink-0 self-start sm:self-center">
-                                        + Recruit
-                                    </span>
+                            {active.scorers.map((sc) => (
+                                <div key={sc.name} className="flex items-center justify-between text-[11px] font-bold">
+                                    <span className="text-neutral-900">{sc.name}</span>
+                                    <span className="text-red-600">{sc.goals}G ({sc.apps} apps)</span>
                                 </div>
                             ))}
                         </div>
+                        <div className="pt-1.5 border-t border-neutral-200">
+                            <div className="text-[9px] font-black uppercase tracking-wider text-neutral-400 mb-1">
+                                Ever-Present Spine
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                                {active.spine.map((sp) => (
+                                    <span key={sp} className="px-1.5 py-0.5 rounded bg-white border border-neutral-200 text-[9px] font-bold text-neutral-700">
+                                        {sp}
+                                    </span>
+                                ))}
+                            </div>
+                        </div>
                     </div>
                 </div>
+            </div>
+        </div>
+    );
+}
 
-                {/* Right 5 Cols: Expected Opposition Pitch Shape */}
-                <div className="lg:col-span-5 bg-white rounded-xl border border-neutral-200 p-3 shadow-2xs">
-                    <div className="flex items-center justify-between mb-1.5">
-                        <span className="text-xs font-bold text-neutral-900">
-                            Expected Opposition XI (4-2-3-1)
-                        </span>
-                        <span className="text-[10px] font-bold text-red-600">
-                            ★ Key Threats
+/**
+ * SCREEN 6: PLAYING & STAFF BUDGET + MATCHDAY BONUSES
+ */
+function FullPlayingBudgetPreview() {
+    const roster = [
+        {
+            name: "Marcus Vance",
+            role: "ST",
+            kind: "player",
+            base: "£60.00 / week",
+            bonuses: ["+£15 Goal", "+£10 Win"],
+            paid: "£585.00 paid",
+            detail: "8 payments • incl. £105 bonus",
+        },
+        {
+            name: "Jordan Mercer",
+            role: "GK",
+            kind: "player",
+            base: "£50.00 / week",
+            bonuses: ["+£15 Clean Sheet", "+£10 Win"],
+            paid: "£475.00 paid",
+            detail: "8 payments • incl. £75 bonus",
+        },
+        {
+            name: "Dan Foster",
+            role: "CB (C)",
+            kind: "player",
+            base: "£55.00 / week",
+            bonuses: ["+£15 Clean Sheet"],
+            paid: "£485.00 paid",
+            detail: "8 payments • incl. £45 bonus",
+        },
+        {
+            name: "Kieran Doyle",
+            role: "Staff • Physio",
+            kind: "staff",
+            base: "£45.00 / match",
+            bonuses: [],
+            paid: "£360.00 paid",
+            detail: "8 payments",
+        },
+    ];
+
+    return (
+        <div className="p-4 sm:p-5 space-y-3.5 bg-[#FCFCFD] text-neutral-900 select-none">
+            {/* Clean 1-Row Header */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                    <div className="flex items-center gap-2">
+                        <h3 className="text-base sm:text-lg font-black text-neutral-900">Budget</h3>
+                        <span className="px-2 py-0.5 rounded-full bg-neutral-100 border border-neutral-200 text-[10px] font-bold text-neutral-600">
+                            Optional Semi-Pro / Paid Squad Tab
                         </span>
                     </div>
-                    <div className="h-[275px] w-full">
-                        <RealisticPitchMarkings>
-                            <PitchJerseyNode
-                                x={50}
-                                y={88}
-                                number={1}
-                                name="G. Turner"
-                                kitColor="#eab308"
-                                textColor="#000"
-                                compact
-                            />
-                            <PitchJerseyNode
-                                x={18}
-                                y={70}
-                                number={3}
-                                name="S. Moore"
-                                kitColor="#2563eb"
-                                compact
-                            />
-                            <PitchJerseyNode
-                                x={38}
-                                y={73}
-                                number={5}
-                                name="M. Dawson"
-                                kitColor="#2563eb"
-                                badge="AERIAL"
-                                compact
-                            />
-                            <PitchJerseyNode
-                                x={62}
-                                y={73}
-                                number={6}
-                                name="P. Walsh"
-                                kitColor="#2563eb"
-                                compact
-                            />
-                            <PitchJerseyNode
-                                x={82}
-                                y={70}
-                                number={2}
-                                name="R. Yates"
-                                kitColor="#2563eb"
-                                compact
-                            />
-                            <PitchJerseyNode
-                                x={38}
-                                y={54}
-                                number={4}
-                                name="T. Barker"
-                                kitColor="#2563eb"
-                                compact
-                            />
-                            <PitchJerseyNode
-                                x={62}
-                                y={54}
-                                number={8}
-                                name="J. Finch"
-                                kitColor="#2563eb"
-                                compact
-                            />
-                            <PitchJerseyNode
-                                x={20}
-                                y={34}
-                                number={11}
-                                name="D. Cross"
-                                kitColor="#2563eb"
-                                compact
-                            />
-                            <PitchJerseyNode
-                                x={50}
-                                y={36}
-                                number={10}
-                                name="L. Pennant"
-                                kitColor="#2563eb"
-                                badge="THREAT"
-                                compact
-                            />
-                            <PitchJerseyNode
-                                x={80}
-                                y={34}
-                                number={7}
-                                name="K. Frost"
-                                kitColor="#2563eb"
-                                compact
-                            />
-                            <PitchJerseyNode
-                                x={50}
-                                y={15}
-                                number={9}
-                                name="C. Bradshaw"
-                                kitColor="#2563eb"
-                                badge="11 GOALS"
-                                compact
-                            />
-                        </RealisticPitchMarkings>
+                    <div className="text-[11px] font-semibold text-neutral-500 mt-0.5">
+                        £450.00/wk budget • £295.00/wk base + £40.00 bonuses •{" "}
+                        <span className="text-emerald-600 font-bold">£115.00/wk left</span>
                     </div>
                 </div>
+                <div className="flex items-center gap-1.5">
+                    <span className="px-2.5 py-1 rounded-lg bg-white border border-neutral-200 text-neutral-800 text-[11px] font-bold flex items-center gap-1">
+                        <Banknote className="w-3 h-3 text-emerald-600" /> Log Pay &amp; Bonus
+                    </span>
+                    <span className="px-2.5 py-1 rounded-lg bg-red-600 text-white text-[11px] font-bold flex items-center gap-1">
+                        <Plus className="w-3 h-3" /> Add Pay
+                    </span>
+                </div>
+            </div>
+
+            {/* Remaining Budget Bar */}
+            <div className="bg-white rounded-2xl border border-neutral-200/90 p-3.5 space-y-2.5 shadow-2xs">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">
+                            Remaining This Week (After Wages &amp; Matchday Bonuses)
+                        </div>
+                        <div className="flex items-baseline gap-2">
+                            <span className="text-2xl font-black text-emerald-600">£115.00/wk</span>
+                            <span className="text-xs font-semibold text-neutral-500">
+                                left of £450.00/wk
+                            </span>
+                        </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="px-2.5 py-1 rounded-lg bg-neutral-50 border border-neutral-200 font-bold text-neutral-800">
+                            Total Paid: £2,480.00 (£225 bonuses)
+                        </span>
+                        <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 font-bold text-emerald-800">
+                            Season Pot Left: £13,720.00
+                        </span>
+                    </div>
+                </div>
+                <div className="h-2 w-full rounded-full bg-neutral-100 overflow-hidden">
+                    <div className="h-full rounded-full bg-emerald-500" style={{ width: "74%" }} />
+                </div>
+            </div>
+
+            {/* Clean Roster Rows */}
+            <div className="bg-white rounded-2xl border border-neutral-200/90 divide-y divide-neutral-100 overflow-hidden shadow-2xs">
+                {roster.map((person) => (
+                    <div
+                        key={person.name}
+                        className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                    >
+                        <div>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-xs font-black text-neutral-900">
+                                    {person.name}
+                                </span>
+                                <span
+                                    className={`px-2 py-0.5 rounded-full text-[9px] font-bold border ${
+                                        person.kind === "staff"
+                                            ? "bg-amber-50 text-amber-800 border-amber-200"
+                                            : "bg-neutral-100 text-neutral-700 border-neutral-200"
+                                    }`}
+                                >
+                                    {person.role}
+                                </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px]">
+                                <span className="font-semibold text-neutral-700">{person.base}</span>
+                                {person.bonuses.map((b) => (
+                                    <span
+                                        key={b}
+                                        className="px-1.5 py-0.2 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-700"
+                                    >
+                                        {b}
+                                    </span>
+                                ))}
+                            </div>
+                        </div>
+
+                        <div className="flex items-center justify-between sm:justify-end gap-3">
+                            <div className="sm:text-right">
+                                <div className="text-xs font-black text-neutral-900">{person.paid}</div>
+                                <div className="text-[10px] text-neutral-500">{person.detail}</div>
+                            </div>
+                            <span className="px-2.5 py-1 rounded-lg bg-white border border-neutral-200 text-[10px] font-bold text-neutral-800">
+                                + Pay
+                            </span>
+                        </div>
+                    </div>
+                ))}
             </div>
         </div>
     );
@@ -2302,7 +2143,7 @@ Appearances, minutes & season leaderboards updated on ClubFlow.`,
 };
 
 export default function LandingPage() {
-    const [activeTab, setActiveTab] = useState<ShowcaseTabId>("dashboard");
+    const [activeTab, setActiveTab] = useState<ShowcaseTabId>("scout");
     const [autoCyclePaused, setAutoCyclePaused] = useState(false);
     const [isHoveringShowcase, setIsHoveringShowcase] = useState(false);
     const [cycleProgress, setCycleProgress] = useState(0);
@@ -2311,6 +2152,70 @@ export default function LandingPage() {
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
     const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
     const [heroClubName, setHeroClubName] = useState("");
+
+    // Inline Waitlist Form State
+    const [wlClub, setWlClub] = useState("");
+    const [wlName, setWlName] = useState("");
+    const [wlEmail, setWlEmail] = useState("");
+    const [wlLeagueUrl, setWlLeagueUrl] = useState("");
+    const [wlHandle, setWlHandle] = useState("");
+    const [wlLoading, setWlLoading] = useState(false);
+    const [wlDone, setWlDone] = useState(false);
+    const [wlError, setWlError] = useState("");
+    const [refSource, setRefSource] = useState("");
+
+    useEffect(() => {
+        if (typeof window === "undefined") return;
+        try {
+            const params = new URLSearchParams(window.location.search);
+            const r =
+                params.get("ref")?.trim() ||
+                params.get("src")?.trim() ||
+                params.get("utm_source")?.trim() ||
+                "";
+            if (r) {
+                setRefSource(r);
+                sessionStorage.setItem("clubflow_ref_source", r);
+            } else {
+                const stored = sessionStorage.getItem("clubflow_ref_source");
+                if (stored) setRefSource(stored);
+            }
+        } catch {}
+    }, []);
+
+    const handleInlineWaitlistSubmit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        setWlError("");
+        if (!wlClub.trim() || !wlEmail.trim()) {
+            setWlError("Please enter your club name and email address.");
+            return;
+        }
+        setWlLoading(true);
+        try {
+            const res = await fetch("/api/public/waitlist", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    clubName: wlClub.trim(),
+                    name: wlName.trim() || undefined,
+                    email: wlEmail.trim(),
+                    leagueUrl: wlLeagueUrl.trim() || undefined,
+                    contactHandle: wlHandle.trim() || undefined,
+                    ref: refSource || undefined,
+                    referrer: typeof document !== "undefined" ? document.referrer : undefined,
+                }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data?.success) {
+                throw new Error(data?.error || "Could not join waitlist right now.");
+            }
+            setWlDone(true);
+        } catch (err: any) {
+            setWlError(err?.message || "Could not join waitlist right now.");
+        } finally {
+            setWlLoading(false);
+        }
+    };
 
     useEffect(() => {
         if (autoCyclePaused || isHoveringShowcase) return;
@@ -2396,10 +2301,10 @@ export default function LandingPage() {
                         <a href="#features" className="hover:text-white transition-colors">
                             Features
                         </a>
-                        <a href="#pricing" className="hover:text-white transition-colors inline-flex items-center gap-1.5">
-                            <span>Pricing</span>
-                            <span className="px-1.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/35 text-amber-300 text-[10px] font-extrabold uppercase tracking-wide">
-                                Founding 50
+                        <a href="#waitlist" className="hover:text-white transition-colors inline-flex items-center gap-1.5">
+                            <span>Waitlist</span>
+                            <span className="px-1.5 py-0.5 rounded-full bg-red-500/20 border border-red-400/35 text-red-300 text-[10px] font-extrabold uppercase tracking-wide">
+                                Jan 2027
                             </span>
                         </a>
                         <a href="#faq" className="hover:text-white transition-colors">
@@ -2415,13 +2320,13 @@ export default function LandingPage() {
                         >
                             Sign In
                         </Link>
-                        <Link
-                            href="/signup"
+                        <a
+                            href="#waitlist"
                             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-sm shadow-lg shadow-red-600/25 transition-all hover:-translate-y-0.5"
                         >
-                            <span>Start Your Club</span>
+                            <span>Join Waitlist</span>
                             <ArrowRight className="w-4 h-4" />
-                        </Link>
+                        </a>
                     </div>
 
                     {/* Mobile Hamburger Button */}
@@ -2461,11 +2366,11 @@ export default function LandingPage() {
                                 Features
                             </a>
                             <a
-                                href="#pricing"
+                                href="#waitlist"
                                 onClick={() => setMobileMenuOpen(false)}
-                                className="py-1.5 text-amber-300"
+                                className="py-1.5 text-red-400"
                             >
-                                Pricing (Founding 50 Pass)
+                                January 2027 Waitlist
                             </a>
                             <a
                                 href="#faq"
@@ -2482,12 +2387,13 @@ export default function LandingPage() {
                             >
                                 Sign In
                             </Link>
-                            <Link
-                                href="/signup"
+                            <a
+                                href="#waitlist"
+                                onClick={() => setMobileMenuOpen(false)}
                                 className="w-full py-2.5 text-center rounded-xl bg-red-600 text-sm font-bold text-white"
                             >
-                                Start Your Club
-                            </Link>
+                                Join Waitlist
+                            </a>
                         </div>
                     </div>
                 )}
@@ -2499,9 +2405,9 @@ export default function LandingPage() {
                 ================================================================= */}
                 <section className="pt-12 pb-16 sm:pt-20 sm:pb-24 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
                     <div className="text-center max-w-3xl mx-auto">
-                        <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-white/[0.04] border border-white/10 text-xs font-medium text-neutral-300 mb-6">
-                            <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
-                            <span>Grassroots, Semi-Pro &amp; Academy Football</span>
+                        <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-red-500/10 border border-red-500/25 text-xs font-bold text-red-300 mb-6">
+                            <Sparkles className="w-3.5 h-3.5 text-red-400" />
+                            <span>Official Launch January 2027 • Early Access Waitlist Open</span>
                         </div>
 
                         <h1 className="text-4xl sm:text-6xl lg:text-[62px] font-black tracking-tight leading-[1.07] text-white">
@@ -2511,7 +2417,7 @@ export default function LandingPage() {
                         </h1>
 
                         <p className="mt-5 text-base sm:text-lg text-neutral-400 max-w-xl mx-auto leading-relaxed">
-                            Your squad, training attendance, team sheets, and opposition scouting — all in one clean club hub.
+                            Instant opposition scouting from your league link, 1-tap WhatsApp availability, matchday lineups, subs &amp; playing budgets — built for grassroots and semi-pro clubs.
                         </p>
 
                         <div className="mt-8 flex flex-col items-center justify-center gap-3">
@@ -2519,9 +2425,15 @@ export default function LandingPage() {
                                 onSubmit={(e) => {
                                     e.preventDefault();
                                     const trimmed = heroClubName.trim();
-                                    window.location.href = trimmed
-                                        ? `/signup?club=${encodeURIComponent(trimmed)}`
-                                        : "/signup";
+                                    if (trimmed) setWlClub(trimmed);
+                                    const el = document.getElementById("waitlist");
+                                    if (el) {
+                                        el.scrollIntoView({ behavior: "smooth" });
+                                    } else {
+                                        window.location.href = trimmed
+                                            ? `/signup?club=${encodeURIComponent(trimmed)}`
+                                            : "/signup";
+                                    }
                                 }}
                                 className="w-full max-w-lg flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 bg-white/[0.04] border border-white/15 p-2 rounded-2xl shadow-2xl"
                             >
@@ -2529,7 +2441,7 @@ export default function LandingPage() {
                                     type="text"
                                     value={heroClubName}
                                     onChange={(e) => setHeroClubName(e.target.value)}
-                                    placeholder="Enter your club name (e.g. Northbrook FC)"
+                                    placeholder="Enter your club name (e.g. Broadfields United FC)"
                                     aria-label="Enter your club name"
                                     className="flex-1 h-12 px-4 rounded-xl bg-transparent text-white placeholder:text-neutral-500 text-sm font-semibold focus:outline-none"
                                 />
@@ -2537,20 +2449,13 @@ export default function LandingPage() {
                                     type="submit"
                                     className="inline-flex items-center justify-center gap-2 h-12 px-6 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-sm shadow-lg shadow-red-600/25 transition-all shrink-0 cursor-pointer"
                                 >
-                                    <span>Build Your Club</span>
+                                    <span>Join January Waitlist</span>
                                     <ArrowRight className="w-4 h-4" />
                                 </button>
                             </form>
-                            <p className="text-xs text-neutral-500">
-                                30-day free full access • No card needed • Paste squad straight from WhatsApp
+                            <p className="text-xs text-neutral-400">
+                                Onboarding clubs in batches this January for the second-half season run-in.
                             </p>
-                            <a
-                                href="#pricing"
-                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-amber-500/10 hover:bg-amber-500/15 border border-amber-400/30 text-amber-300 text-xs font-bold transition-colors"
-                            >
-                                <Trophy className="w-3.5 h-3.5 text-amber-400" />
-                                <span>Founding 50 Clubs Lifetime Pass available — pay once, £0/month forever →</span>
-                            </a>
                         </div>
                     </div>
 
@@ -2616,17 +2521,14 @@ export default function LandingPage() {
                                 />
 
                                 <div className="flex-1 min-w-0 overflow-x-hidden">
+                                    {activeTab === "scout" && <FullOppositionScoutPreview />}
                                     {activeTab === "dashboard" && (
                                         <FullDashboardPreview onNavigate={handleManualTabSelect} />
                                     )}
-                                    {activeTab === "squad" && <FullSquadPreview />}
                                     {activeTab === "matchday-xi" && <FullMatchdayXiPreview />}
+                                    {activeTab === "budget" && <FullPlayingBudgetPreview />}
+                                    {activeTab === "squad" && <FullSquadPreview />}
                                     {activeTab === "training" && <FullTrainingPreview />}
-                                    {activeTab === "fixtures" && (
-                                        <FullFixturesPreview onNavigate={handleManualTabSelect} />
-                                    )}
-                                    {activeTab === "recruitment" && <FullRecruitmentPreview />}
-                                    {activeTab === "opposition" && <FullOppositionPreview />}
                                 </div>
                             </div>
                         </div>
@@ -2657,42 +2559,37 @@ export default function LandingPage() {
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                             <div className="rounded-2xl bg-[#0d1323]/90 border border-white/10 p-6 sm:p-7">
                                 <div className="w-10 h-10 rounded-xl bg-red-600/15 border border-red-500/30 flex items-center justify-center text-red-400 mb-4">
-                                    <Shirt className="w-5 h-5" />
+                                    <Sparkles className="w-5 h-5" />
                                 </div>
                                 <h3 className="text-lg font-bold text-white">
-                                    Matchday &amp; Selection
+                                    Instant Opposition Scout
                                 </h3>
                                 <p className="mt-2 text-sm text-neutral-400 leading-relaxed">
-                                    Pick your starting XI from available players, assign captain and set-piece roles, check opposition notes, and share the team sheet in seconds.
+                                    Paste your FA Full-Time, Mitoo, or Pitching In league link once — tap any opponent in your division for live form, PPG rank, top scorers, and where they drop points.
                                 </p>
                             </div>
 
                             <div className="rounded-2xl bg-[#0d1323]/90 border border-white/10 p-6 sm:p-7">
                                 <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 mb-4">
-                                    <ClipboardCheck className="w-5 h-5" />
+                                    <Shirt className="w-5 h-5" />
                                 </div>
                                 <h3 className="text-lg font-bold text-white">
-                                    Squad &amp; Training Stats
+                                    Matchday XI &amp; WhatsApp Polls
                                 </h3>
                                 <p className="mt-2 text-sm text-neutral-400 leading-relaxed">
-                                    See who has been turning up to training, who is injured or close to a yellow-card ban, and track goals, assists, and playing minutes automatically.
+                                    See who has been turning up to training, pick your starting XI in your club kit colours, export pitch graphics, and copy 1-tap WhatsApp availability polls.
                                 </p>
                             </div>
 
                             <div className="rounded-2xl bg-[#0d1323]/90 border border-white/10 p-6 sm:p-7">
-                                <div className="flex items-center justify-between gap-2 mb-4">
-                                    <div className="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400">
-                                        <CreditCard className="w-5 h-5" />
-                                    </div>
-                                    <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px] font-extrabold uppercase tracking-wider">
-                                        Coming Soon
-                                    </span>
+                                <div className="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400 mb-4">
+                                    <Wallet className="w-5 h-5" />
                                 </div>
                                 <h3 className="text-lg font-bold text-white">
-                                    Automated Subs &amp; Payments
+                                    Playing Budgets &amp; Match Subs
                                 </h3>
                                 <p className="mt-2 text-sm text-neutral-400 leading-relaxed">
-                                    Launching soon: send matchday subs, monthly fees, or fines in one go with 1-tap Apple Pay and card checkout.
+                                    Pay players? Track weekly budgets, season pots, and goal/win/clean-sheet bonuses automatically — or collect player subs and fines via Apple Pay &amp; Google Pay.
                                 </p>
                             </div>
                         </div>
@@ -3292,172 +3189,133 @@ export default function LandingPage() {
                 </section>
 
                 {/* =================================================================
-                    SECTION 3B: PRICING & FOUNDING 50 CLUBS LIFETIME PASS (#pricing)
+                    SECTION 3B: JANUARY 2027 OFFICIAL LAUNCH WAITLIST (#waitlist)
                 ================================================================= */}
                 <section
-                    id="pricing"
+                    id="waitlist"
                     className="py-16 sm:py-24 border-t border-white/[0.07] px-4 sm:px-6 lg:px-8 scroll-mt-20"
                 >
-                    <div className="max-w-6xl mx-auto">
-                        <div className="text-center max-w-3xl mx-auto mb-12">
-                            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-400/30 text-amber-300 text-xs font-bold uppercase tracking-wider mb-3">
-                                <Trophy className="w-3.5 h-3.5 text-amber-400" />
-                                <span>Simple Club Pricing • Zero Per-Player Fees</span>
-                            </div>
-                            <h2 className="text-3xl sm:text-5xl font-black tracking-tight text-white">
-                                Lock in the Founding 50 Lifetime Pass — or pay monthly
-                            </h2>
-                            <p className="mt-3.5 text-sm sm:text-base text-neutral-400 leading-relaxed">
-                                Every workspace starts with 30 days of full access free (no card required). Our first 50 clubs can skip monthly bills forever with a single one-off Founding Pass.
-                            </p>
-                        </div>
-
-                        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
-                            {/* Plan 1: Grassroots Monthly */}
-                            <div className="rounded-3xl bg-[#0d1323] border border-white/10 p-6 sm:p-8 flex flex-col justify-between">
-                                <div className="space-y-5">
-                                    <div>
-                                        <h3 className="text-lg font-extrabold text-white">Grassroots Monthly</h3>
-                                        <p className="text-xs text-neutral-400 mt-1">
-                                            Core weekly tools for a single Saturday or Sunday squad.
-                                        </p>
-                                    </div>
-
-                                    <div className="flex items-baseline gap-1.5">
-                                        <span className="text-4xl font-black text-white">£4.99</span>
-                                        <span className="text-xs font-semibold text-neutral-400">/ month</span>
-                                    </div>
-
-                                    <ul className="space-y-2.5 text-xs sm:text-sm text-neutral-300">
-                                        {[
-                                            "30-day free trial (no card required)",
-                                            "Squad profiles, appearances, goals & cards",
-                                            "Training attendance & commitment streaks",
-                                            "Matchday Planner & 18+ formations",
-                                            "Live FA Full-Time & Mitoo table sync",
-                                            "1-click WhatsApp matchday & training polls",
-                                        ].map((feat) => (
-                                            <li key={feat} className="flex items-start gap-2.5">
-                                                <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                                                <span>{feat}</span>
-                                            </li>
-                                        ))}
-                                    </ul>
+                    <div className="max-w-3xl mx-auto">
+                        <div className="rounded-3xl bg-gradient-to-b from-[#131b31] via-[#0d1323] to-[#0a0f1c] border border-white/15 p-6 sm:p-10 shadow-2xl">
+                            <div className="text-center max-w-xl mx-auto mb-8">
+                                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-500/15 border border-red-500/30 text-red-300 text-xs font-extrabold uppercase tracking-wider mb-3">
+                                    <Sparkles className="w-3.5 h-3.5 text-red-400" />
+                                    <span>Official Launch • January 2027</span>
                                 </div>
-
-                                <div className="pt-7">
-                                    <Link
-                                        href="/signup"
-                                        className="w-full py-3.5 px-5 rounded-xl bg-white/[0.06] hover:bg-white/10 border border-white/10 text-white font-bold text-sm inline-flex items-center justify-center gap-2 transition-colors"
-                                    >
-                                        <span>Start 30-Day Free Trial</span>
-                                        <ArrowRight className="w-4 h-4" />
-                                    </Link>
-                                </div>
+                                <h2 className="text-3xl sm:text-4xl font-black tracking-tight text-white">
+                                    Join the January Early Access Waitlist
+                                </h2>
+                                <p className="mt-3 text-sm sm:text-base text-neutral-300 leading-relaxed">
+                                    We&apos;re onboarding our first wave of grassroots and semi-pro clubs in January for the second half of the season. Drop your club details below for priority access — paste your league link and we&apos;ll pre-load your table &amp; next opponent ahead of launch.
+                                </p>
                             </div>
 
-                            {/* Plan 2: FEATURED FOUNDING 50 CLUBS LIFETIME PASS */}
-                            <div className="rounded-3xl bg-gradient-to-b from-[#1a150b] via-[#111729] to-[#0d1323] border-2 border-amber-400/70 p-6 sm:p-8 flex flex-col justify-between relative shadow-2xl shadow-amber-500/10 lg:-translate-y-2">
-                                <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 px-3.5 py-1 rounded-full bg-amber-400 text-slate-950 font-black text-[11px] uppercase tracking-wider shadow-lg whitespace-nowrap">
-                                    🏆 Founding 50 Clubs — Limited Offer
-                                </div>
-
-                                <div className="space-y-5 pt-1">
-                                    <div>
-                                        <div className="flex items-center justify-between gap-2">
-                                            <h3 className="text-xl font-black text-white">Founding Club Lifetime Pass</h3>
-                                        </div>
-                                        <p className="text-xs text-amber-200/80 mt-1">
-                                            Pay once — less than £8 per player once across a squad — and never pay a monthly subscription again.
-                                        </p>
-                                    </div>
-
-                                    <div>
-                                        <div className="flex items-baseline gap-2">
-                                            <span className="text-4xl sm:text-5xl font-black text-white">£149</span>
-                                            <span className="text-xs font-bold text-amber-300 uppercase tracking-wide">
-                                                one-time • £0/month forever
-                                            </span>
-                                        </div>
-                                        <p className="text-[11px] text-neutral-400 mt-1">
-                                            Closes permanently once 50 Founding Clubs join (reverts to £9.99–£19.99/mo).
-                                        </p>
-                                    </div>
-
-                                    <ul className="space-y-2.5 text-xs sm:text-sm text-neutral-100">
-                                        {[
-                                            "Every Pro & Elite feature unlocked for life",
-                                            "Multi-squad hub (First Team, Reserves, U18s, Vets)",
-                                            "Collect player match subs & fines (Apple Pay / Card)",
-                                            "Live FA Full-Time & Mitoo standings + fixture sync",
-                                            "Opposition scouting reports & player recruitment board",
-                                            "All future ClubFlow updates included at £0/month",
-                                            "Direct founder priority for new feature requests",
-                                        ].map((feat) => (
-                                            <li key={feat} className="flex items-start gap-2.5">
-                                                <Check className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                                                <span className="font-medium">{feat}</span>
-                                            </li>
-                                        ))}
-                                    </ul>
-                                </div>
-
-                                <div className="pt-7 space-y-2">
-                                    <Link
-                                        href="/signup?plan=founding50"
-                                        className="w-full py-4 px-5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-sm inline-flex items-center justify-center gap-2 shadow-lg shadow-amber-400/20 transition-all"
-                                    >
-                                        <span>Claim Founding 50 Lifetime Pass</span>
-                                        <ArrowRight className="w-4 h-4" />
-                                    </Link>
-                                    <p className="text-[11px] text-center text-neutral-400">
-                                        Set up your workspace free first • Activate inside Billing anytime
+                            {wlDone ? (
+                                <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/35 p-6 text-center space-y-2.5">
+                                    <CheckCircle2 className="w-8 h-8 text-emerald-400 mx-auto" />
+                                    <h3 className="text-xl font-black text-white">
+                                        {wlClub.trim()} is on the January Launch List!
+                                    </h3>
+                                    <p className="text-xs sm:text-sm text-neutral-300 max-w-md mx-auto">
+                                        We&apos;ve sent a confirmation email to{" "}
+                                        <strong className="text-white">{wlEmail.trim()}</strong>. Keep an eye out for your priority launch invite.
                                     </p>
                                 </div>
-                            </div>
+                            ) : (
+                                <form onSubmit={handleInlineWaitlistSubmit} className="space-y-4 max-w-xl mx-auto">
+                                    {wlError && (
+                                        <div className="rounded-xl bg-rose-500/15 border border-rose-500/35 px-4 py-2.5 text-xs font-semibold text-rose-300">
+                                            {wlError}
+                                        </div>
+                                    )}
 
-                            {/* Plan 3: Pro & Elite Club Monthly */}
-                            <div className="rounded-3xl bg-[#0d1323] border border-white/10 p-6 sm:p-8 flex flex-col justify-between">
-                                <div className="space-y-5">
-                                    <div>
-                                        <h3 className="text-lg font-extrabold text-white">Pro Club Monthly</h3>
-                                        <p className="text-xs text-neutral-400 mt-1">
-                                            Full financial, match subs, scouting &amp; multi-squad control billed monthly.
-                                        </p>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                        <div className="space-y-1.5">
+                                            <label className="block text-xs font-bold text-neutral-300">
+                                                Club Name <span className="text-red-400">*</span>
+                                            </label>
+                                            <input
+                                                type="text"
+                                                required
+                                                value={wlClub}
+                                                onChange={(e) => setWlClub(e.target.value)}
+                                                placeholder="e.g. Broadfields United FC"
+                                                className="w-full h-11 px-3.5 rounded-xl bg-[#070b14] border border-white/15 text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-red-500"
+                                            />
+                                        </div>
+                                        <div className="space-y-1.5">
+                                            <label className="block text-xs font-bold text-neutral-300">
+                                                Your Name
+                                            </label>
+                                            <input
+                                                type="text"
+                                                value={wlName}
+                                                onChange={(e) => setWlName(e.target.value)}
+                                                placeholder="e.g. Danny Smith"
+                                                className="w-full h-11 px-3.5 rounded-xl bg-[#070b14] border border-white/15 text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-red-500"
+                                            />
+                                        </div>
                                     </div>
 
-                                    <div className="flex items-baseline gap-1.5">
-                                        <span className="text-4xl font-black text-white">£9.99</span>
-                                        <span className="text-xs font-semibold text-neutral-400">/ month</span>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                        <div className="space-y-1.5">
+                                            <label className="block text-xs font-bold text-neutral-300">
+                                                Email Address <span className="text-red-400">*</span>
+                                            </label>
+                                            <input
+                                                type="email"
+                                                required
+                                                value={wlEmail}
+                                                onChange={(e) => setWlEmail(e.target.value)}
+                                                placeholder="manager@club.com"
+                                                className="w-full h-11 px-3.5 rounded-xl bg-[#070b14] border border-white/15 text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-red-500"
+                                            />
+                                        </div>
+                                        <div className="space-y-1.5">
+                                            <label className="block text-xs font-bold text-neutral-300">
+                                                X Handle or WhatsApp{" "}
+                                                <span className="text-neutral-500 font-normal">(optional)</span>
+                                            </label>
+                                            <input
+                                                type="text"
+                                                value={wlHandle}
+                                                onChange={(e) => setWlHandle(e.target.value)}
+                                                placeholder="@yourclub or 07..."
+                                                className="w-full h-11 px-3.5 rounded-xl bg-[#070b14] border border-white/15 text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-red-500"
+                                            />
+                                        </div>
                                     </div>
 
-                                    <ul className="space-y-2.5 text-xs sm:text-sm text-neutral-300">
-                                        {[
-                                            "Everything in Grassroots Monthly",
-                                            "Match Subs & Fines (Apple Pay / Google Pay / Card)",
-                                            "Automatic unpaid subs reminders",
-                                            "Club Finance Ledger & Sponsorship tracker",
-                                            "Recruitment & trialist pipeline",
-                                            "Cancel anytime in 1 click",
-                                        ].map((feat) => (
-                                            <li key={feat} className="flex items-start gap-2.5">
-                                                <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                                                <span>{feat}</span>
-                                            </li>
-                                        ))}
-                                    </ul>
-                                </div>
+                                    <div className="space-y-1.5">
+                                        <label className="block text-xs font-bold text-neutral-300">
+                                            FA Full-Time / Mitoo / League Link{" "}
+                                            <span className="text-neutral-500 font-normal">
+                                                (optional — pre-loads your table &amp; next opponent)
+                                            </span>
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={wlLeagueUrl}
+                                            onChange={(e) => setWlLeagueUrl(e.target.value)}
+                                            placeholder="https://fulltime.thefa.com/..."
+                                            className="w-full h-11 px-3.5 rounded-xl bg-[#070b14] border border-white/15 text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-red-500"
+                                        />
+                                    </div>
 
-                                <div className="pt-7">
-                                    <Link
-                                        href="/signup"
-                                        className="w-full py-3.5 px-5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-sm inline-flex items-center justify-center gap-2 shadow-lg shadow-red-600/20 transition-colors"
+                                    <button
+                                        type="submit"
+                                        disabled={wlLoading}
+                                        className="w-full h-12 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-sm inline-flex items-center justify-center gap-2 shadow-lg shadow-red-600/25 transition-all cursor-pointer"
                                     >
-                                        <span>Start 30-Day Free Trial</span>
-                                        <ArrowRight className="w-4 h-4" />
-                                    </Link>
-                                </div>
-                            </div>
+                                        <span>
+                                            {wlLoading
+                                                ? "Reserving your spot..."
+                                                : "Join January Launch Waitlist"}
+                                        </span>
+                                        {!wlLoading && <ArrowRight className="w-4 h-4" />}
+                                    </button>
+                                </form>
+                            )}
                         </div>
                     </div>
                 </section>
@@ -3521,19 +3379,19 @@ export default function LandingPage() {
                 <section className="py-16 sm:py-24 border-t border-white/[0.07] px-4 sm:px-6 lg:px-8">
                     <div className="max-w-5xl mx-auto rounded-3xl bg-gradient-to-br from-[#131b31] via-[#0e1425] to-[#1a0c14] border border-white/15 p-8 sm:p-14 text-center shadow-2xl">
                         <h2 className="text-3xl sm:text-5xl font-black tracking-tight text-white">
-                            Ready to organise your club properly?
+                            Want your club ready for January?
                         </h2>
                         <p className="mt-4 text-base sm:text-lg text-neutral-300 max-w-2xl mx-auto">
-                            Set up your club workspace in minutes and bring your squad, training attendance, Matchday Planner, and opposition prep into one place.
+                            Join the January 2027 early access waitlist — bring your opposition scouting, squad availability, matchday lineups, subs, and playing budget into one hub.
                         </p>
                         <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3.5">
-                            <Link
-                                href="/signup"
+                            <a
+                                href="#waitlist"
                                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-8 py-4 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-base shadow-xl shadow-red-600/25 transition-all"
                             >
-                                <span>Start Your Club</span>
+                                <span>Join January Waitlist</span>
                                 <ArrowRight className="w-4 h-4" />
-                            </Link>
+                            </a>
                             <Link
                                 href="/login"
                                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-8 py-4 rounded-xl bg-white/5 hover:bg-white/10 text-white font-semibold text-base border border-white/10 transition-all"
@@ -3564,8 +3422,8 @@ export default function LandingPage() {
                         <a href="#features" className="hover:text-neutral-300">
                             Features
                         </a>
-                        <a href="#pricing" className="hover:text-neutral-300 text-amber-300/90 font-semibold">
-                            Founding 50 Pass
+                        <a href="#waitlist" className="hover:text-neutral-300 text-red-400 font-semibold">
+                            January Waitlist
                         </a>
                         <a href="#faq" className="hover:text-neutral-300">
                             FAQ
@@ -3582,9 +3440,9 @@ export default function LandingPage() {
                         <Link href="/login" className="hover:text-neutral-300">
                             Sign In
                         </Link>
-                        <Link href="/signup" className="text-red-400 font-bold hover:text-red-300">
-                            Start Your Club
-                        </Link>
+                        <a href="#waitlist" className="text-red-400 font-bold hover:text-red-300">
+                            Join Waitlist
+                        </a>
                     </div>
                 </div>
             </footer>

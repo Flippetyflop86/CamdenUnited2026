@@ -470,3 +470,140 @@ export async function notifyClubManagersOfPlayerSignup({
         console.warn("Non-blocking manager signup email notification error:", mailErr);
     }
 }
+
+export async function sendWaitlistEmails({
+    email,
+    name,
+    role,
+    clubName,
+    contactHandle,
+    leagueUrl,
+    channel,
+    refTag,
+    siteOrigin,
+}: {
+    email: string;
+    name?: string | null;
+    role?: string | null;
+    clubName: string;
+    contactHandle?: string | null;
+    leagueUrl?: string | null;
+    channel?: string | null;
+    refTag?: string | null;
+    siteOrigin?: string | null;
+}): Promise<void> {
+    const cleanEmail = String(email || "").trim().toLowerCase();
+    const cleanClub = String(clubName || "").trim() || "Your Football Club";
+    const cleanName = String(name || "").trim() || "Gaffer";
+    const cleanRole = String(role || "").trim() || "Manager";
+    const cleanHandle = String(contactHandle || "").trim();
+    const cleanLeagueUrl = String(leagueUrl || "").trim();
+    const cleanChannel = String(channel || "").trim() || "Direct";
+    const cleanRef = String(refTag || "").trim();
+
+    const rawOrigin =
+        process.env.NEXT_PUBLIC_SITE_URL ||
+        siteOrigin ||
+        "https://www.clubflow.org.uk";
+    const baseUrl = /localhost|127\.0\.0\.1/i.test(rawOrigin)
+        ? "https://www.clubflow.org.uk"
+        : rawOrigin.replace(/\/$/, "");
+
+    // 1. Confirmation email to the prospective manager
+    if (cleanEmail && cleanEmail.includes("@")) {
+        const subject = `You're on the ClubFlow January Launch Waitlist — ${cleanClub}`;
+        const text = [
+            `Hi ${cleanName},`,
+            "",
+            `You're officially on the early access waitlist for ClubFlow's January 2027 launch with ${cleanClub}.`,
+            "",
+            cleanLeagueUrl
+                ? `We received your league link (${cleanLeagueUrl}) and will pre-load ${cleanClub}'s division table, fixtures, and first January opponent ahead of launch.`
+                : `When doors open in January, you'll get priority early access to set up ${cleanClub} for the second half of the season.`,
+            "",
+            `— Leon & The ClubFlow Team`,
+            baseUrl,
+        ].join("\n");
+
+        const html = `
+            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; max-width: 540px; margin: 0 auto; background: #0b101d; color: #f8fafc; border-radius: 16px; overflow: hidden; border: 1px solid rgba(255,255,255,0.1);">
+                <div style="background: #dc2626; height: 6px;"></div>
+                <div style="padding: 26px 24px 24px;">
+                    <div style="font-size: 11px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: #f87171; margin-bottom: 6px;">
+                        January 2027 Official Launch • Early Access
+                    </div>
+                    <h2 style="margin: 0 0 10px; font-size: 21px; font-weight: 900; color: #ffffff;">
+                        ${escapeHtml(cleanClub)} is on the list.
+                    </h2>
+                    <p style="margin: 0 0 16px; font-size: 14px; line-height: 1.6; color: #cbd5e1;">
+                        Hi ${escapeHtml(cleanName)}, thanks for joining the ClubFlow January launch waitlist. You'll be among the first clubs invited in for the second-half season run-in.
+                    </p>
+                    ${
+                        cleanLeagueUrl
+                            ? `<div style="background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); border-radius: 12px; padding: 12px 14px; margin-bottom: 16px; font-size: 13px; color: #a7f3d0;">
+                                <strong>✓ League link saved:</strong> We'll pre-load ${escapeHtml(cleanClub)}'s division standings, fixtures &amp; next opposition scouting card ready for January.
+                               </div>`
+                            : ""
+                    }
+                    <p style="margin: 0; font-size: 13px; color: #94a3b8;">
+                        Keep an eye on your inbox — we'll send your priority launch invite shortly.
+                    </p>
+                </div>
+            </div>
+        `;
+
+        sendEmail({ to: cleanEmail, subject, text, html }).catch(() => {});
+    }
+
+    // 2. Instant lead alert to founder (flippetyflopuk@gmail.com)
+    const ownerEmail = (
+        process.env.WAITLIST_NOTIFY_EMAIL || "flippetyflopuk@gmail.com"
+    )
+        .trim()
+        .toLowerCase();
+
+    if (ownerEmail && ownerEmail.includes("@")) {
+        const adminUrl = `${baseUrl}/admin?tab=waitlist`;
+        const subject = `🔥 New ClubFlow Waitlist Signup: ${cleanClub} (${cleanName})`;
+        const text = [
+            `New January Launch Waitlist Signup!`,
+            "",
+            `Club: ${cleanClub}`,
+            `Contact: ${cleanName} (${cleanRole})`,
+            `Email: ${cleanEmail}`,
+            cleanHandle ? `X / WhatsApp: ${cleanHandle}` : "",
+            cleanLeagueUrl ? `League URL: ${cleanLeagueUrl}` : "",
+            `Source: ${cleanChannel}${cleanRef ? ` (ref=${cleanRef})` : ""}`,
+            "",
+            `View waitlist & build their preview: ${adminUrl}`,
+        ]
+            .filter(Boolean)
+            .join("\n");
+
+        const html = `
+            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; max-width: 540px; margin: 0 auto; background: #ffffff; color: #0f172a; border-radius: 16px; overflow: hidden; border: 1px solid #e2e8f0;">
+                <div style="background: #dc2626; height: 6px;"></div>
+                <div style="padding: 22px 24px;">
+                    <div style="font-size: 11px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: #dc2626; margin-bottom: 6px;">
+                        New Waitlist Lead • ${escapeHtml(cleanChannel)}
+                    </div>
+                    <h2 style="margin: 0 0 12px; font-size: 20px; font-weight: 900; color: #0f172a;">
+                        ${escapeHtml(cleanClub)}
+                    </h2>
+                    <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px 14px; margin-bottom: 18px; font-size: 13px; line-height: 1.65;">
+                        <div><strong>Name &amp; Role:</strong> ${escapeHtml(cleanName)} (${escapeHtml(cleanRole)})</div>
+                        <div><strong>Email:</strong> ${escapeHtml(cleanEmail)}</div>
+                        ${cleanHandle ? `<div><strong>X / WhatsApp:</strong> ${escapeHtml(cleanHandle)}</div>` : ""}
+                        ${cleanLeagueUrl ? `<div><strong>League Link:</strong> <a href="${escapeHtml(cleanLeagueUrl)}">${escapeHtml(cleanLeagueUrl)}</a></div>` : ""}
+                        <div><strong>Traffic Source:</strong> ${escapeHtml(cleanChannel)}${cleanRef ? ` (ref: ${escapeHtml(cleanRef)})` : ""}</div>
+                    </div>
+                    <a href="${adminUrl}" style="display: inline-block; background: #dc2626; color: #ffffff; text-decoration: none; font-weight: 800; font-size: 13px; padding: 10px 20px; border-radius: 10px;">
+                        Open Waitlist &amp; Build Preview &rarr;
+                    </a>
+                </div>
+            </div>
+        `;
+
+        sendEmail({ to: ownerEmail, subject, text, html }).catch(() => {});
+    }
+}

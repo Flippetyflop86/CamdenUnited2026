@@ -6,15 +6,16 @@ import { useParams, useRouter } from "next/navigation";
 import { getAccessibleClubPalette } from "@/context/club-context";
 import {
     ArrowRight,
+    Banknote,
     Calendar,
     Check,
     Copy,
     Loader2,
     MapPin,
     Shield,
-    Shirt,
     Sparkles,
     Trophy,
+    Wallet,
 } from "lucide-react";
 
 type StandingsRow = {
@@ -57,24 +58,18 @@ type ClubPreviewPayload = {
     createdAt?: string;
 };
 
-const PITCH_433_SLOTS = [
-    { role: "GK", x: 50, y: 87, isGk: true },
-    { role: "LB", x: 17, y: 69 },
-    { role: "CB", x: 38, y: 72 },
-    { role: "CB", x: 62, y: 72 },
-    { role: "RB", x: 83, y: 69 },
-    { role: "DM", x: 50, y: 52 },
-    { role: "CM", x: 29, y: 40 },
-    { role: "CM", x: 71, y: 40 },
-    { role: "LW", x: 20, y: 19 },
-    { role: "ST", x: 50, y: 14 },
-    { role: "RW", x: 80, y: 19 },
-];
-
 function ordinal(n: number) {
     const s = ["th", "st", "nd", "rd"];
     const v = n % 100;
     return n + (s[(v - 20) % 10] || s[v] || s[0]);
+}
+
+function normalizeTeamMatch(name: string): string {
+    return (name || "")
+        .toLowerCase()
+        .replace(/\b(fc|afc|1st|first|xi|team)\b/g, "")
+        .replace(/[^a-z0-9]+/g, " ")
+        .trim();
 }
 
 export default function ClaimClubPreviewPage() {
@@ -85,7 +80,8 @@ export default function ClaimClubPreviewPage() {
     const [preview, setPreview] = useState<ClubPreviewPayload | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
-    const [activeTab, setActiveTab] = useState<"standings" | "fixtures" | "matchday">("standings");
+    const [activeTab, setActiveTab] = useState<"scout" | "standings" | "fixtures" | "budget">("scout");
+    const [selectedRivalName, setSelectedRivalName] = useState<string>("");
     const [copiedPoll, setCopiedPoll] = useState(false);
 
     const trackPreviewEvent = (action: string) => {
@@ -134,10 +130,12 @@ export default function ClaimClubPreviewPage() {
                     const p: ClubPreviewPayload = data.preview;
                     setPreview(p);
                     trackPreviewEvent("opened");
-                    if ((!p.standings || p.standings.length === 0) && p.fixtures?.length > 0) {
+                    if (p.standings && p.standings.length > 1) {
+                        setActiveTab("scout");
+                    } else if (p.fixtures && p.fixtures.length > 0) {
                         setActiveTab("fixtures");
-                    } else if ((!p.standings || p.standings.length === 0) && (!p.fixtures || p.fixtures.length === 0)) {
-                        setActiveTab("matchday");
+                    } else {
+                        setActiveTab("budget");
                     }
                 }
             } catch {
@@ -175,16 +173,146 @@ export default function ClaimClubPreviewPage() {
 
     const nextFixture = upcomingFixtures[0] || null;
 
+    const standings = preview?.standings || [];
+    const totalTeams = standings.length;
+    const hasGoals = standings.some((r) => (r.goals_for || 0) > 0 || (r.goals_against || 0) > 0);
+    const ourRow = standings.find((r) => r.is_our_club);
+
+    // PPG ranking map across division
+    const ppgRankMap = useMemo(() => {
+        const sorted = [...standings].sort((a, b) => {
+            const ppgA = a.played > 0 ? a.points / a.played : 0;
+            const ppgB = b.played > 0 ? b.points / b.played : 0;
+            return ppgB - ppgA || b.points - a.points || b.goal_difference - a.goal_difference;
+        });
+        const map = new Map<string, number>();
+        sorted.forEach((r, idx) => map.set(r.team_name, idx + 1));
+        return map;
+    }, [standings]);
+
+    const rivalRows = useMemo(
+        () => standings.filter((r) => !r.is_our_club),
+        [standings]
+    );
+
+    // Auto-select next opponent (or closest rival in table) for Opposition Scout
+    useEffect(() => {
+        if (selectedRivalName || rivalRows.length === 0) return;
+        if (nextFixture?.opponent) {
+            const targetNorm = normalizeTeamMatch(nextFixture.opponent);
+            const matched = rivalRows.find((r) => {
+                const rn = normalizeTeamMatch(r.team_name);
+                return rn === targetNorm || (targetNorm.length >= 4 && (rn.includes(targetNorm) || targetNorm.includes(rn)));
+            });
+            if (matched) {
+                setSelectedRivalName(matched.team_name);
+                return;
+            }
+        }
+        if (ourRow) {
+            const adjacent =
+                rivalRows.find((r) => r.position === ourRow.position - 1) ||
+                rivalRows.find((r) => r.position === ourRow.position + 1);
+            if (adjacent) {
+                setSelectedRivalName(adjacent.team_name);
+                return;
+            }
+        }
+        setSelectedRivalName(rivalRows[0].team_name);
+    }, [rivalRows, nextFixture, ourRow, selectedRivalName]);
+
+    const scoutedRival = useMemo(
+        () =>
+            rivalRows.find((r) => r.team_name === selectedRivalName) ||
+            rivalRows[0] ||
+            null,
+        [rivalRows, selectedRivalName]
+    );
+
+    const scoutCardInsights = useMemo(() => {
+        if (!scoutedRival) return null;
+        const p = scoutedRival.played || 0;
+        const ppg = p > 0 ? scoutedRival.points / p : 0;
+        const ppgRank = ppgRankMap.get(scoutedRival.team_name) || scoutedRival.position;
+        const gpg = p > 0 ? scoutedRival.goals_for / p : 0;
+        const gapg = p > 0 ? scoutedRival.goals_against / p : 0;
+        const winPct = p > 0 ? Math.round((scoutedRival.won / p) * 100) : 0;
+
+        // Objective Season Rating (scaled 38–96 from PPG & GD/game)
+        const gdPerGame = p > 0 ? scoutedRival.goal_difference / p : 0;
+        const rawRating = Math.round(44 + (ppg / 3) * 44 + Math.max(-8, Math.min(8, gdPerGame * 3)));
+        const seasonRating = p >= 3 ? Math.max(38, Math.min(96, rawRating)) : null;
+
+        const strengths: string[] = [];
+        const vulnerabilities: string[] = [];
+
+        if (p >= 3) {
+            if (ppg >= 2.0) {
+                strengths.push(
+                    `Averaging ${ppg.toFixed(2)} PPG (#${ppgRank} PPG in division) with a ${winPct}% win rate`
+                );
+            } else if (winPct >= 50) {
+                strengths.push(`Won ${scoutedRival.won} of ${p} league matches (${winPct}% win rate)`);
+            }
+
+            if (hasGoals && gpg >= 2.0) {
+                strengths.push(
+                    `High-scoring attack — ${scoutedRival.goals_for} goals in ${p} games (${gpg.toFixed(2)}/game)`
+                );
+            }
+            if (hasGoals && gapg <= 1.15) {
+                strengths.push(
+                    `Tight defensively — only ${scoutedRival.goals_against} conceded in ${p} games (${gapg.toFixed(2)}/game)`
+                );
+            }
+
+            const droppedGames = scoutedRival.drawn + scoutedRival.lost;
+            if (scoutedRival.lost >= Math.ceil(p * 0.4)) {
+                vulnerabilities.push(
+                    `Beaten in ${scoutedRival.lost} of ${p} league games (${Math.round(
+                        (scoutedRival.lost / p) * 100
+                    )}% loss rate)`
+                );
+            } else if (droppedGames >= Math.ceil(p * 0.45)) {
+                vulnerabilities.push(
+                    `Dropped points in ${droppedGames} of ${p} league matches (${scoutedRival.drawn}D ${scoutedRival.lost}L)`
+                );
+            }
+
+            if (hasGoals && gapg >= 1.75) {
+                vulnerabilities.push(
+                    `Conceding ${gapg.toFixed(2)} goals per game (${scoutedRival.goals_against} conceded across ${p} fixtures)`
+                );
+            }
+            if (hasGoals && gpg <= 1.25) {
+                vulnerabilities.push(
+                    `Low scoring output — ${ gpg.toFixed(2) } goals per game (${scoutedRival.goals_for} scored in ${p})`
+                );
+            }
+        }
+
+        return {
+            ppg,
+            ppgRank,
+            gpg,
+            gapg,
+            seasonRating,
+            strengths,
+            vulnerabilities,
+            notEnoughGames: p < 3,
+        };
+    }, [scoutedRival, ppgRankMap, hasGoals]);
+
     const sampleWhatsAppMessage = useMemo(() => {
         const cName = preview?.clubName || "Our Club";
-        const opp = nextFixture?.opponent || "Saturday's Opposition";
+        const opp = nextFixture?.opponent || scoutedRival?.team_name || "Saturday's Opposition";
         const dateLabel = nextFixture?.date
             ? new Date(`${nextFixture.date}T12:00:00`).toLocaleDateString("en-GB", {
                   weekday: "short",
                   day: "numeric",
                   month: "short",
               })
-            : "This Saturday";
+            : "Next Matchday";
         const ko = nextFixture?.time || "15:00";
         const venue = nextFixture
             ? nextFixture.is_home
@@ -193,7 +321,7 @@ export default function ClaimClubPreviewPage() {
             : preview?.location || "Home";
         const comp = nextFixture?.competition || preview?.competition || "League";
         return `⚽ *${cName} — Matchday Availability*\n🆚 vs ${opp} (${venue})\n📅 ${dateLabel} • KO ${ko} (Meet 60m before)\n🏆 ${comp}\n\nReply with your availability:\n✅ Available\n❌ Unavailable\n⚠️ 50/50`;
-    }, [preview, nextFixture]);
+    }, [preview, nextFixture, scoutedRival]);
 
     const handleClaimWorkspace = () => {
         if (!preview) return;
@@ -235,7 +363,7 @@ export default function ClaimClubPreviewPage() {
                         href="/signup"
                         className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-sm"
                     >
-                        <span>Build Your Club Hub Free</span>
+                        <span>Join January Launch Waitlist</span>
                         <ArrowRight className="w-4 h-4" />
                     </Link>
                 </div>
@@ -243,17 +371,9 @@ export default function ClaimClubPreviewPage() {
         );
     }
 
-    const standings = preview.standings || [];
-    const totalTeams = standings.length;
-    const promoSpots = totalTeams >= 4 ? 1 : 0;
-    const playoffSpots = totalTeams >= 12 ? 4 : totalTeams >= 8 ? 2 : 0;
-    const relegSpots = totalTeams >= 22 ? 3 : totalTeams >= 8 ? 2 : totalTeams >= 4 ? 1 : 0;
-    const hasGoals = standings.some((r) => (r.goals_for || 0) > 0 || (r.goals_against || 0) > 0);
-    const ourRow = standings.find((r) => r.is_our_club);
-
     return (
         <div className="min-h-screen bg-[#060911] text-white pb-20">
-            {/* Top Claim Sticky Header */}
+            {/* Top Sticky Header */}
             <header className="sticky top-0 z-40 border-b border-white/10 bg-[#060911]/90 backdrop-blur-xl">
                 <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
                     <Link href="/" className="flex items-center gap-2.5">
@@ -268,7 +388,7 @@ export default function ClaimClubPreviewPage() {
                     <div className="flex items-center gap-2.5">
                         <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 text-xs font-bold">
                             <Sparkles className="w-3.5 h-3.5" />
-                            Pre-built for {preview.clubName}
+                            Built for {preview.clubName}
                         </span>
                         <button
                             type="button"
@@ -279,7 +399,7 @@ export default function ClaimClubPreviewPage() {
                             }}
                             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl font-extrabold text-xs sm:text-sm shadow-lg transition-transform hover:scale-[1.01] cursor-pointer"
                         >
-                            <span>Claim {preview.clubName}</span>
+                            <span>Reserve for January</span>
                             <ArrowRight className="w-4 h-4" />
                         </button>
                     </div>
@@ -339,8 +459,8 @@ export default function ClaimClubPreviewPage() {
                                             {preview.location}
                                         </span>
                                     )}
-                                    {upcomingFixtures.length > 0 && (
-                                        <span>• {upcomingFixtures.length} upcoming fixtures ready</span>
+                                    {rivalRows.length > 0 && (
+                                        <span>• {rivalRows.length} division opponents ready to scout</span>
                                     )}
                                 </div>
                             </div>
@@ -356,18 +476,34 @@ export default function ClaimClubPreviewPage() {
                                 }}
                                 className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl font-black text-sm shadow-xl transition-transform hover:scale-[1.01] cursor-pointer"
                             >
-                                <span>Claim {preview.clubName}&apos;s Hub in 1 Click</span>
+                                <span>Reserve {preview.clubName} for January Launch</span>
                                 <ArrowRight className="w-4 h-4" />
                             </button>
                             <span className="text-[11px] text-neutral-400 text-center lg:text-right">
-                                30-day free full access • Standings, colours &amp; fixtures pre-loaded
+                                Official Launch January 2027 • Standings, fixtures &amp; opponent scout pre-loaded
                             </span>
                         </div>
                     </div>
                 </div>
 
-                {/* Interactive Preview Switcher */}
+                {/* Interactive Preview Switcher — Leading with Opposition Scout & Playing Budget */}
                 <div className="flex flex-wrap items-center gap-2">
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setActiveTab("scout");
+                            trackPreviewEvent("viewed_scout");
+                        }}
+                        className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold border transition-all cursor-pointer ${
+                            activeTab === "scout"
+                                ? "bg-white text-slate-950 border-white shadow-md"
+                                : "bg-[#0d1323] text-neutral-300 border-white/10 hover:text-white"
+                        }`}
+                    >
+                        <Sparkles className="w-4 h-4 text-red-500" />
+                        <span>Opposition Scout{rivalRows.length > 0 ? ` (${rivalRows.length})` : ""}</span>
+                    </button>
+
                     <button
                         type="button"
                         onClick={() => setActiveTab("standings")}
@@ -378,8 +514,9 @@ export default function ClaimClubPreviewPage() {
                         }`}
                     >
                         <Trophy className="w-4 h-4" />
-                        <span>Live League Table{totalTeams > 0 ? ` (${totalTeams})` : ""}</span>
+                        <span>League Table{totalTeams > 0 ? ` (${totalTeams})` : ""}</span>
                     </button>
+
                     <button
                         type="button"
                         onClick={() => {
@@ -398,202 +535,354 @@ export default function ClaimClubPreviewPage() {
                             {preview.fixtures?.length ? ` (${preview.fixtures.length})` : ""}
                         </span>
                     </button>
+
                     <button
                         type="button"
                         onClick={() => {
-                            setActiveTab("matchday");
-                            trackPreviewEvent("viewed_matchday");
+                            setActiveTab("budget");
+                            trackPreviewEvent("viewed_budget");
                         }}
                         className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold border transition-all cursor-pointer ${
-                            activeTab === "matchday"
+                            activeTab === "budget"
                                 ? "bg-white text-slate-950 border-white shadow-md"
                                 : "bg-[#0d1323] text-neutral-300 border-white/10 hover:text-white"
                         }`}
                     >
-                        <Shirt className="w-4 h-4" />
-                        <span>Matchday XI Tactics Board</span>
+                        <Wallet className="w-4 h-4 text-emerald-400" />
+                        <span>Playing Budget &amp; Bonuses</span>
                     </button>
                 </div>
 
-                {/* TAB 1: LIVE STANDINGS */}
-                {activeTab === "standings" && (
-                    <div className="space-y-3">
-                        {totalTeams > 0 ? (
-                            <>
-                                <div className="flex flex-wrap items-center gap-4 text-xs text-neutral-300 px-3.5 py-2.5 rounded-xl bg-[#0d1323] border border-white/10">
-                                    {promoSpots > 0 && (
-                                        <span className="inline-flex items-center gap-1.5 font-semibold">
-                                            <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" />
-                                            Promotion ({ordinal(1)})
+                {/* TAB 1: LIVE OPPOSITION SCOUT */}
+                {activeTab === "scout" && (
+                    <div className="space-y-4">
+                        {scoutedRival && scoutCardInsights ? (
+                            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                                {/* Left 5 Cols: Clickable Division Rivals Selector */}
+                                <div className="lg:col-span-5 rounded-2xl border border-white/10 bg-[#0d1323] p-4 space-y-3">
+                                    <div className="flex items-center justify-between">
+                                        <span className="text-xs font-black uppercase tracking-wider text-neutral-300">
+                                            Tap Any Opponent to Scout
                                         </span>
-                                    )}
-                                    {playoffSpots > 0 && (
-                                        <span className="inline-flex items-center gap-1.5 font-semibold">
-                                            <span className="w-2.5 h-2.5 rounded-sm bg-sky-500" />
-                                            Play-Offs ({ordinal(promoSpots + 1)}–{ordinal(promoSpots + playoffSpots)})
+                                        <span className="text-[11px] font-semibold text-neutral-400">
+                                            {rivalRows.length} Rivals
                                         </span>
-                                    )}
-                                    {relegSpots > 0 && (
-                                        <span className="inline-flex items-center gap-1.5 font-semibold">
-                                            <span className="w-2.5 h-2.5 rounded-sm bg-rose-500" />
-                                            Relegation ({ordinal(totalTeams - relegSpots + 1)}–{ordinal(totalTeams)})
-                                        </span>
-                                    )}
-                                </div>
+                                    </div>
+                                    <div className="space-y-1.5 max-h-[380px] overflow-y-auto pr-1">
+                                        {rivalRows.map((r) => {
+                                            const isSelected = r.team_name === scoutedRival.team_name;
+                                            const rPpg = r.played > 0 ? (r.points / r.played).toFixed(2) : "0.00";
+                                            const rPpgRank = ppgRankMap.get(r.team_name) || r.position;
+                                            const isNextOpp =
+                                                nextFixture &&
+                                                normalizeTeamMatch(nextFixture.opponent) ===
+                                                    normalizeTeamMatch(r.team_name);
 
-                                <div className="rounded-2xl border border-white/10 bg-[#0d1323] overflow-hidden shadow-xl">
-                                    <div className="overflow-x-auto">
-                                        <table className="w-full text-xs sm:text-sm text-left">
-                                            <thead className="text-[11px] uppercase text-neutral-400 bg-white/[0.03] border-b border-white/10">
-                                                <tr>
-                                                    <th className="px-3 sm:px-4 py-3 font-bold">Pos</th>
-                                                    <th className="px-3 sm:px-4 py-3 font-bold">Club</th>
-                                                    <th className="px-2.5 py-3 text-center font-bold">P</th>
-                                                    <th className="hidden sm:table-cell px-2.5 py-3 text-center font-bold">W</th>
-                                                    <th className="hidden sm:table-cell px-2.5 py-3 text-center font-bold">D</th>
-                                                    <th className="hidden sm:table-cell px-2.5 py-3 text-center font-bold">L</th>
-                                                    {hasGoals && (
-                                                        <>
-                                                            <th className="hidden md:table-cell px-2.5 py-3 text-center font-bold">GF</th>
-                                                            <th className="hidden md:table-cell px-2.5 py-3 text-center font-bold">GA</th>
-                                                        </>
-                                                    )}
-                                                    <th className="px-2.5 py-3 text-center font-bold">GD</th>
-                                                    <th className="px-3 py-3 text-center font-bold text-white">Pts</th>
-                                                    <th className="px-3 py-3 text-center font-bold">Last 5</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody>
-                                                {standings.map((row) => {
-                                                    const zone =
-                                                        promoSpots > 0 && row.position <= promoSpots
-                                                            ? "promotion"
-                                                            : playoffSpots > 0 &&
-                                                                row.position > promoSpots &&
-                                                                row.position <= promoSpots + playoffSpots
-                                                              ? "playoff"
-                                                              : relegSpots > 0 && row.position > totalTeams - relegSpots
-                                                                ? "relegation"
-                                                                : null;
-                                                    const posBadge =
-                                                        zone === "promotion"
-                                                            ? "bg-emerald-500 text-white"
-                                                            : zone === "playoff"
-                                                              ? "bg-sky-500 text-white"
-                                                              : zone === "relegation"
-                                                                ? "bg-rose-500 text-white"
-                                                                : "text-neutral-300";
-                                                    const formItems = Array.isArray(row.form) ? row.form.slice(-5) : [];
-
-                                                    return (
-                                                        <tr
-                                                            key={`${row.position}-${row.team_name}`}
-                                                            className={`border-b border-white/[0.06] ${
-                                                                row.is_our_club
-                                                                    ? "bg-white/[0.09]"
-                                                                    : zone === "promotion"
-                                                                      ? "bg-emerald-500/[0.04]"
-                                                                      : zone === "playoff"
-                                                                        ? "bg-sky-500/[0.035]"
-                                                                        : zone === "relegation"
-                                                                          ? "bg-rose-500/[0.04]"
-                                                                          : ""
-                                                            }`}
-                                                            style={
-                                                                row.is_our_club
-                                                                    ? { borderLeft: `4px solid ${palette.buttonBgHex}` }
-                                                                    : undefined
-                                                            }
-                                                        >
-                                                            <td className="px-3 sm:px-4 py-2.5 font-bold">
-                                                                <span
-                                                                    className={`inline-flex items-center justify-center min-w-[22px] h-[22px] px-1.5 rounded-md text-xs font-extrabold ${posBadge}`}
-                                                                >
-                                                                    {row.position}
+                                            return (
+                                                <button
+                                                    key={r.team_name}
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setSelectedRivalName(r.team_name);
+                                                        trackPreviewEvent("viewed_scout");
+                                                    }}
+                                                    className={`w-full text-left px-3 py-2.5 rounded-xl border transition-all flex items-center justify-between gap-2 cursor-pointer ${
+                                                        isSelected
+                                                            ? "bg-white text-slate-950 border-white shadow-md"
+                                                            : "bg-white/[0.03] text-white border-white/[0.06] hover:bg-white/[0.07]"
+                                                    }`}
+                                                >
+                                                    <div className="min-w-0">
+                                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                                            <span className="text-xs font-black">
+                                                                #{r.position} {r.team_name}
+                                                            </span>
+                                                            {isNextOpp && (
+                                                                <span className="px-1.5 py-0.2 rounded bg-red-600 text-white text-[9px] font-black uppercase">
+                                                                    Next Up
                                                                 </span>
-                                                            </td>
-                                                            <td className="px-3 sm:px-4 py-2.5 font-semibold text-white">
-                                                                <div className="flex items-center gap-2 flex-wrap">
-                                                                    <span className={row.is_our_club ? "font-black" : ""}>
-                                                                        {row.team_name}
-                                                                    </span>
-                                                                    {row.is_our_club && (
-                                                                        <span
-                                                                            style={{
-                                                                                backgroundColor: palette.buttonBgHex,
-                                                                                color: palette.buttonTextHex,
-                                                                            }}
-                                                                            className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase"
-                                                                        >
-                                                                            Your Club
-                                                                        </span>
-                                                                    )}
-                                                                </div>
-                                                            </td>
-                                                            <td className="px-2.5 py-2.5 text-center text-neutral-300">{row.played}</td>
-                                                            <td className="hidden sm:table-cell px-2.5 py-2.5 text-center text-neutral-300">{row.won}</td>
-                                                            <td className="hidden sm:table-cell px-2.5 py-2.5 text-center text-neutral-300">{row.drawn}</td>
-                                                            <td className="hidden sm:table-cell px-2.5 py-2.5 text-center text-neutral-300">{row.lost}</td>
-                                                            {hasGoals && (
-                                                                <>
-                                                                    <td className="hidden md:table-cell px-2.5 py-2.5 text-center text-neutral-400">{row.goals_for}</td>
-                                                                    <td className="hidden md:table-cell px-2.5 py-2.5 text-center text-neutral-400">{row.goals_against}</td>
-                                                                </>
                                                             )}
-                                                            <td
-                                                                className={`px-2.5 py-2.5 text-center font-mono text-xs font-bold ${
-                                                                    row.goal_difference > 0
-                                                                        ? "text-emerald-400"
-                                                                        : row.goal_difference < 0
-                                                                          ? "text-rose-400"
-                                                                          : "text-neutral-400"
-                                                                }`}
-                                                            >
-                                                                {row.goal_difference > 0 ? `+${row.goal_difference}` : row.goal_difference}
-                                                            </td>
-                                                            <td className="px-3 py-2.5 text-center font-black text-white">{row.points}</td>
-                                                            <td className="px-3 py-2.5 text-center whitespace-nowrap">
-                                                                {formItems.length > 0 ? (
-                                                                    <div className="inline-flex items-center gap-1">
-                                                                        {formItems.map((res, idx) => (
-                                                                            <span
-                                                                                key={idx}
-                                                                                className={`inline-flex items-center justify-center w-5 h-5 rounded text-[10px] font-black ${
-                                                                                    res === "W"
-                                                                                        ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
-                                                                                        : res === "D"
-                                                                                          ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
-                                                                                          : "bg-rose-500/20 text-rose-300 border border-rose-500/40"
-                                                                                }`}
-                                                                            >
-                                                                                {res}
-                                                                            </span>
-                                                                        ))}
-                                                                    </div>
-                                                                ) : (
-                                                                    <span className="text-neutral-600">—</span>
-                                                                )}
-                                                            </td>
-                                                        </tr>
-                                                    );
-                                                })}
-                                            </tbody>
-                                        </table>
+                                                        </div>
+                                                        <div
+                                                            className={`text-[11px] mt-0.5 font-medium ${
+                                                                isSelected ? "text-slate-600" : "text-neutral-400"
+                                                            }`}
+                                                        >
+                                                            {r.points} pts ({r.played}P) • {rPpg} PPG (#{rPpgRank} PPG)
+                                                        </div>
+                                                    </div>
+                                                    <span
+                                                        className={`text-[11px] font-extrabold shrink-0 ${
+                                                            isSelected ? "text-red-600" : "text-neutral-400"
+                                                        }`}
+                                                    >
+                                                        Scout →
+                                                    </span>
+                                                </button>
+                                            );
+                                        })}
                                     </div>
                                 </div>
-                            </>
+
+                                {/* Right 7 Cols: Instant Scouting Card */}
+                                <div className="lg:col-span-7 rounded-2xl border border-white/15 bg-[#0d1323] p-5 sm:p-6 space-y-5 shadow-xl">
+                                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-4 border-b border-white/10">
+                                        <div>
+                                            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-red-500/15 border border-red-500/30 text-red-300 text-[10px] font-black uppercase">
+                                                <Sparkles className="w-3 h-3" /> Instant Opposition Scouting Card
+                                            </div>
+                                            <h2 className="text-xl sm:text-2xl font-black text-white mt-1.5">
+                                                {scoutedRival.team_name}
+                                            </h2>
+                                            <div className="flex flex-wrap items-center gap-2 mt-1.5 text-xs text-neutral-300 font-semibold">
+                                                <span>
+                                                    {ordinal(scoutedRival.position)} of {totalTeams}
+                                                </span>
+                                                <span>•</span>
+                                                <span>
+                                                    {scoutedRival.played}P ({scoutedRival.won}W {scoutedRival.drawn}D{" "}
+                                                    {scoutedRival.lost}L)
+                                                </span>
+                                                <span>•</span>
+                                                <span className="text-amber-300 font-bold">
+                                                    {scoutCardInsights.ppg.toFixed(2)} PPG (#
+                                                    {scoutCardInsights.ppgRank} PPG)
+                                                </span>
+                                            </div>
+                                        </div>
+
+                                        {scoutCardInsights.seasonRating !== null && (
+                                            <div className="px-4 py-2 rounded-2xl bg-[#070b14] border border-white/10 text-center shrink-0 self-start">
+                                                <div className="text-[9px] font-bold uppercase tracking-wider text-neutral-400">
+                                                    Season Rating
+                                                </div>
+                                                <div className="text-2xl font-black text-emerald-400">
+                                                    {scoutCardInsights.seasonRating}
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    {/* Key Numbers Row */}
+                                    <div className="grid grid-cols-3 gap-2.5 text-center">
+                                        <div className="rounded-xl bg-white/[0.04] border border-white/10 p-3">
+                                            <div className="text-[10px] font-bold uppercase text-neutral-400">
+                                                Points
+                                            </div>
+                                            <div className="text-lg font-black text-white mt-0.5">
+                                                {scoutedRival.points}
+                                            </div>
+                                        </div>
+                                        <div className="rounded-xl bg-white/[0.04] border border-white/10 p-3">
+                                            <div className="text-[10px] font-bold uppercase text-neutral-400">
+                                                Scored / Gm
+                                            </div>
+                                            <div className="text-lg font-black text-emerald-400 mt-0.5">
+                                                {hasGoals ? scoutCardInsights.gpg.toFixed(2) : "—"}
+                                            </div>
+                                        </div>
+                                        <div className="rounded-xl bg-white/[0.04] border border-white/10 p-3">
+                                            <div className="text-[10px] font-bold uppercase text-neutral-400">
+                                                Conceded / Gm
+                                            </div>
+                                            <div className="text-lg font-black text-amber-300 mt-0.5">
+                                                {hasGoals ? scoutCardInsights.gapg.toFixed(2) : "—"}
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* Strengths & Vulnerabilities */}
+                                    {scoutCardInsights.notEnoughGames ? (
+                                        <div className="rounded-xl bg-white/[0.04] border border-white/10 p-4 text-xs text-neutral-300">
+                                            Strengths &amp; dropped-point patterns unlock automatically once an opponent has played 3+ league fixtures.
+                                        </div>
+                                    ) : (
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                            <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 p-3.5 space-y-1.5">
+                                                <div className="text-[10px] font-black uppercase tracking-wider text-emerald-300">
+                                                    Verified Strengths
+                                                </div>
+                                                {scoutCardInsights.strengths.length > 0 ? (
+                                                    scoutCardInsights.strengths.map((s) => (
+                                                        <p key={s} className="text-xs text-neutral-100 leading-snug">
+                                                            • {s}
+                                                        </p>
+                                                    ))
+                                                ) : (
+                                                    <p className="text-xs text-neutral-300">
+                                                        • Balanced mid-table profile across {scoutedRival.played} league games
+                                                    </p>
+                                                )}
+                                            </div>
+
+                                            <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 p-3.5 space-y-1.5">
+                                                <div className="text-[10px] font-black uppercase tracking-wider text-rose-300">
+                                                    Where They Drop Points
+                                                </div>
+                                                {scoutCardInsights.vulnerabilities.length > 0 ? (
+                                                    scoutCardInsights.vulnerabilities.map((v) => (
+                                                        <p key={v} className="text-xs text-neutral-100 leading-snug">
+                                                            • {v}
+                                                        </p>
+                                                    ))
+                                                ) : (
+                                                    <p className="text-xs text-neutral-300">
+                                                        • Few obvious statistical weaknesses ({scoutedRival.lost}L in{" "}
+                                                        {scoutedRival.played} games)
+                                                    </p>
+                                                )}
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    <div className="rounded-xl bg-white/[0.04] border border-white/10 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                        <p className="text-xs text-neutral-300">
+                                            Full hub also pulls <strong className="text-white">top goalscorers</strong>,{" "}
+                                            <strong className="text-white">ever-present spine</strong>, and{" "}
+                                            <strong className="text-white">home vs away PPG splits</strong> for every team.
+                                        </p>
+                                        <button
+                                            type="button"
+                                            onClick={handleClaimWorkspace}
+                                            style={{
+                                                backgroundColor: palette.buttonBgHex,
+                                                color: palette.buttonTextHex,
+                                            }}
+                                            className="px-4 py-2 rounded-xl font-extrabold text-xs shrink-0 cursor-pointer"
+                                        >
+                                            Reserve for January →
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
                         ) : (
                             <div className="rounded-2xl border border-white/10 bg-[#0d1323] p-8 text-center space-y-3">
-                                <Trophy className="w-8 h-8 text-neutral-400 mx-auto" />
+                                <Sparkles className="w-8 h-8 text-red-400 mx-auto" />
                                 <p className="text-sm font-bold text-white">
-                                    Claim {preview.clubName}&apos;s workspace to auto-sync your live FA Full-Time or Mitoo league standings.
+                                    Paste {preview.clubName}&apos;s FA Full-Time, Mitoo, or Pitching In link inside ClubFlow to generate instant scouting cards for every opponent in your division.
                                 </p>
                             </div>
                         )}
                     </div>
                 )}
 
-                {/* TAB 2: FIXTURES & WHATSAPP POLL */}
+                {/* TAB 2: LIVE STANDINGS */}
+                {activeTab === "standings" && (
+                    <div className="space-y-3">
+                        {totalTeams > 0 ? (
+                            <div className="rounded-2xl border border-white/10 bg-[#0d1323] overflow-hidden shadow-xl">
+                                <div className="overflow-x-auto">
+                                    <table className="w-full text-xs sm:text-sm text-left">
+                                        <thead className="text-[11px] uppercase text-neutral-400 bg-white/[0.03] border-b border-white/10">
+                                            <tr>
+                                                <th className="px-3 sm:px-4 py-3 font-bold">Pos</th>
+                                                <th className="px-3 sm:px-4 py-3 font-bold">Club</th>
+                                                <th className="px-2.5 py-3 text-center font-bold">P</th>
+                                                <th className="hidden sm:table-cell px-2.5 py-3 text-center font-bold">W</th>
+                                                <th className="hidden sm:table-cell px-2.5 py-3 text-center font-bold">D</th>
+                                                <th className="hidden sm:table-cell px-2.5 py-3 text-center font-bold">L</th>
+                                                {hasGoals && (
+                                                    <>
+                                                        <th className="hidden md:table-cell px-2.5 py-3 text-center font-bold">GF</th>
+                                                        <th className="hidden md:table-cell px-2.5 py-3 text-center font-bold">GA</th>
+                                                    </>
+                                                )}
+                                                <th className="px-2.5 py-3 text-center font-bold">GD</th>
+                                                <th className="px-3 py-3 text-center font-bold text-white">Pts</th>
+                                                <th className="px-3 py-3 text-center font-bold">Action</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {standings.map((row) => (
+                                                <tr
+                                                    key={`${row.position}-${row.team_name}`}
+                                                    className={`border-b border-white/[0.06] ${
+                                                        row.is_our_club ? "bg-white/[0.09]" : ""
+                                                    }`}
+                                                    style={
+                                                        row.is_our_club
+                                                            ? { borderLeft: `4px solid ${palette.buttonBgHex}` }
+                                                            : undefined
+                                                    }
+                                                >
+                                                    <td className="px-3 sm:px-4 py-2.5 font-bold text-neutral-300">
+                                                        {row.position}
+                                                    </td>
+                                                    <td className="px-3 sm:px-4 py-2.5 font-semibold text-white">
+                                                        <div className="flex items-center gap-2 flex-wrap">
+                                                            <span className={row.is_our_club ? "font-black" : ""}>
+                                                                {row.team_name}
+                                                            </span>
+                                                            {row.is_our_club && (
+                                                                <span
+                                                                    style={{
+                                                                        backgroundColor: palette.buttonBgHex,
+                                                                        color: palette.buttonTextHex,
+                                                                    }}
+                                                                    className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase"
+                                                                >
+                                                                    Your Club
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    </td>
+                                                    <td className="px-2.5 py-2.5 text-center text-neutral-300">{row.played}</td>
+                                                    <td className="hidden sm:table-cell px-2.5 py-2.5 text-center text-neutral-300">{row.won}</td>
+                                                    <td className="hidden sm:table-cell px-2.5 py-2.5 text-center text-neutral-300">{row.drawn}</td>
+                                                    <td className="hidden sm:table-cell px-2.5 py-2.5 text-center text-neutral-300">{row.lost}</td>
+                                                    {hasGoals && (
+                                                        <>
+                                                            <td className="hidden md:table-cell px-2.5 py-2.5 text-center text-neutral-400">{row.goals_for}</td>
+                                                            <td className="hidden md:table-cell px-2.5 py-2.5 text-center text-neutral-400">{row.goals_against}</td>
+                                                        </>
+                                                    )}
+                                                    <td
+                                                        className={`px-2.5 py-2.5 text-center font-mono text-xs font-bold ${
+                                                            row.goal_difference > 0
+                                                                ? "text-emerald-400"
+                                                                : row.goal_difference < 0
+                                                                  ? "text-rose-400"
+                                                                  : "text-neutral-400"
+                                                        }`}
+                                                    >
+                                                        {row.goal_difference > 0 ? `+${row.goal_difference}` : row.goal_difference}
+                                                    </td>
+                                                    <td className="px-3 py-2.5 text-center font-black text-white">{row.points}</td>
+                                                    <td className="px-3 py-2.5 text-center">
+                                                        {!row.is_our_club ? (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setSelectedRivalName(row.team_name);
+                                                                    setActiveTab("scout");
+                                                                    trackPreviewEvent("viewed_scout");
+                                                                }}
+                                                                className="text-xs font-bold text-red-400 hover:text-red-300 cursor-pointer"
+                                                            >
+                                                                Scout →
+                                                            </button>
+                                                        ) : (
+                                                            <span className="text-xs text-neutral-500">—</span>
+                                                        )}
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        ) : (
+                            <div className="rounded-2xl border border-white/10 bg-[#0d1323] p-8 text-center space-y-3">
+                                <Trophy className="w-8 h-8 text-neutral-400 mx-auto" />
+                                <p className="text-sm font-bold text-white">
+                                    Reserve {preview.clubName}&apos;s workspace to auto-sync your live FA Full-Time, Mitoo, or Pitching In standings.
+                                </p>
+                            </div>
+                        )}
+                    </div>
+                )}
+
+                {/* TAB 3: FIXTURES & WHATSAPP POLL */}
                 {activeTab === "fixtures" && (
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                         <div className="rounded-2xl border border-white/10 bg-[#0d1323] p-5 space-y-4">
@@ -622,7 +911,7 @@ export default function ClaimClubPreviewPage() {
                             </h3>
                             {upcomingFixtures.length === 0 && recentResults.length === 0 ? (
                                 <p className="text-xs text-neutral-400">
-                                    Once claimed, ClubFlow keeps your full league and cup fixture list synced automatically.
+                                    ClubFlow keeps your full league and cup fixture list synced automatically — including postponements and rescheduled dates.
                                 </p>
                             ) : (
                                 <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
@@ -674,55 +963,91 @@ export default function ClaimClubPreviewPage() {
                     </div>
                 )}
 
-                {/* TAB 3: MATCHDAY XI PITCH IN CLUB COLOURS */}
-                {activeTab === "matchday" && (
-                    <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 items-center">
-                        <div className="lg:col-span-3 rounded-2xl border border-white/15 bg-gradient-to-b from-emerald-900 to-emerald-950 p-4 shadow-xl">
-                            <div className="relative w-full aspect-[4/3] rounded-xl border-2 border-white/30 overflow-hidden">
-                                <div className="absolute inset-x-0 top-1/2 h-0.5 bg-white/25" />
-                                <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-24 h-24 rounded-full border-2 border-white/25" />
-                                <div className="absolute left-1/2 top-0 -translate-x-1/2 w-40 h-14 border-2 border-t-0 border-white/25" />
-                                <div className="absolute left-1/2 bottom-0 -translate-x-1/2 w-40 h-14 border-2 border-b-0 border-white/25" />
+                {/* TAB 4: PLAYING & STAFF BUDGET + BONUSES */}
+                {activeTab === "budget" && (
+                    <div className="rounded-2xl border border-white/15 bg-[#0d1323] p-5 sm:p-6 space-y-5 shadow-xl">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-white/10">
+                            <div>
+                                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[10px] font-black uppercase">
+                                    <Banknote className="w-3 h-3" /> Optional Playing &amp; Staff Budget Tab
+                                </div>
+                                <h3 className="text-xl font-black text-white mt-1.5">
+                                    Track Weekly Wages, Matchday Bonuses &amp; Remaining Budget
+                                </h3>
+                                <p className="text-xs text-neutral-400 mt-0.5">
+                                    Pay players or coaching staff? Turn on the Budget tab during setup (or keep it hidden for volunteer grassroots squads).
+                                </p>
+                            </div>
 
-                                {PITCH_433_SLOTS.map((slot, idx) => (
-                                    <div
-                                        key={idx}
-                                        style={{ left: `${slot.x}%`, top: `${slot.y}%` }}
-                                        className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1"
-                                    >
-                                        <div
-                                            style={{
-                                                backgroundColor: slot.isGk ? "#10b981" : palette.buttonBgHex,
-                                                color: slot.isGk ? "#ffffff" : palette.buttonTextHex,
-                                            }}
-                                            className="w-9 h-9 sm:w-10 sm:h-10 rounded-full border-2 border-white shadow-lg flex items-center justify-center font-black text-[11px]"
-                                        >
-                                            {slot.role}
-                                        </div>
-                                    </div>
-                                ))}
+                            <div className="flex flex-wrap items-center gap-2 shrink-0 text-xs">
+                                <div className="px-3 py-2 rounded-xl bg-white/[0.04] border border-white/10">
+                                    <div className="text-[10px] text-neutral-400 font-bold">Left This Week</div>
+                                    <div className="text-base font-black text-emerald-400">£115.00/wk</div>
+                                </div>
+                                <div className="px-3 py-2 rounded-xl bg-white/[0.04] border border-white/10">
+                                    <div className="text-[10px] text-neutral-400 font-bold">Season Pot Left</div>
+                                    <div className="text-base font-black text-white">£13,720.00</div>
+                                </div>
                             </div>
                         </div>
 
-                        <div className="lg:col-span-2 rounded-2xl border border-white/10 bg-[#0d1323] p-6 space-y-4">
-                            <h3 className="text-xl font-black text-white">
-                                Styled in {preview.clubName}&apos;s Kit Colours
-                            </h3>
-                            <p className="text-xs sm:text-sm text-neutral-300 leading-relaxed">
-                                Claim this workspace to paste your squad list from WhatsApp or FA Full-Time, pick from 18+ formations, track training attendance &amp; yellow-card ban risks, and collect match subs via Apple Pay / Google Pay.
-                            </p>
-                            <button
-                                type="button"
-                                onClick={handleClaimWorkspace}
-                                style={{
-                                    backgroundColor: palette.buttonBgHex,
-                                    color: palette.buttonTextHex,
-                                }}
-                                className="w-full py-3.5 rounded-xl font-black text-sm inline-flex items-center justify-center gap-2 shadow-lg cursor-pointer"
-                            >
-                                <span>Claim {preview.clubName} Now</span>
-                                <ArrowRight className="w-4 h-4" />
-                            </button>
+                        <div className="divide-y divide-white/10 rounded-xl border border-white/10 bg-[#080c17] overflow-hidden">
+                            {[
+                                {
+                                    name: "Centre Forward (#9)",
+                                    role: "ST",
+                                    rate: "£60.00 / week",
+                                    bonuses: ["+£15 Goal", "+£10 Win"],
+                                    paid: "£585.00 paid",
+                                    sub: "incl. £105 bonuses",
+                                },
+                                {
+                                    name: "First-Choice Keeper (#1)",
+                                    role: "GK",
+                                    rate: "£50.00 / week",
+                                    bonuses: ["+£15 Clean Sheet", "+£10 Win"],
+                                    paid: "£475.00 paid",
+                                    sub: "incl. £75 bonuses",
+                                },
+                                {
+                                    name: "Matchday Physio",
+                                    role: "Staff • Physio",
+                                    rate: "£45.00 / match",
+                                    bonuses: [],
+                                    paid: "£360.00 paid",
+                                    sub: "8 matchdays logged",
+                                },
+                            ].map((row) => (
+                                <div
+                                    key={row.name}
+                                    className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                                >
+                                    <div>
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            <span className="font-bold text-white">{row.name}</span>
+                                            <span className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-bold text-neutral-300">
+                                                {row.role}
+                                            </span>
+                                        </div>
+                                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                            <span className="text-neutral-300 font-semibold">{row.rate}</span>
+                                            {row.bonuses.map((b) => (
+                                                <span
+                                                    key={b}
+                                                    className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-bold text-emerald-300"
+                                                >
+                                                    {b}
+                                                </span>
+                                            ))}
+                                        </div>
+                                    </div>
+
+                                    <div className="sm:text-right">
+                                        <div className="font-black text-white">{row.paid}</div>
+                                        <div className="text-[11px] text-neutral-400">{row.sub}</div>
+                                    </div>
+                                </div>
+                            ))}
                         </div>
                     </div>
                 )}
