@@ -1490,3 +1490,415 @@ export function extractUniversalClubFixtures(
 
     return Array.from(fixtureMap.values()).sort((a, b) => a.date.localeCompare(b.date));
 }
+
+export interface PitchingInSplitStat {
+    played: number;
+    won: number;
+    drawn: number;
+    lost: number;
+    goalsFor: number;
+    goalsAgainst: number;
+    ppg: number;
+    goalsPerGame: number;
+    concededPerGame: number;
+    cleanSheets: number;
+}
+
+export interface PitchingInTeamMeta {
+    teamName: string;
+    teamId: string;
+    teamUrl: string | null;
+    home: PitchingInSplitStat;
+    away: PitchingInSplitStat;
+}
+
+export interface PitchingInParsedLeague {
+    tenantId: string;
+    apiUrl: string;
+    leagueName: string;
+    divisionName: string;
+    tableUrl: string;
+    detectedClubName: string | null;
+    rows: UniversalStandingRow[];
+    teamLinks: Array<{ name: string; url: string }>;
+    teamMeta: PitchingInTeamMeta[];
+}
+
+export interface PitchingInPlayerAggregate {
+    name: string;
+    appearances: number;
+    goals: number;
+    yellowCards: number;
+    redCards: number;
+    goalsPerGame: number;
+}
+
+function buildPitchingInSplit(raw: any): PitchingInSplitStat {
+    const played = Number(raw?.played) || 0;
+    const won = Number(raw?.wins) || 0;
+    const drawn = Number(raw?.draws) || 0;
+    const lost = Number(raw?.losses) || 0;
+    const goalsFor = Number(raw?.scored) || 0;
+    const goalsAgainst = Number(raw?.conceded) || 0;
+    const pts = won * 3 + drawn;
+    return {
+        played,
+        won,
+        drawn,
+        lost,
+        goalsFor,
+        goalsAgainst,
+        ppg: played > 0 ? Math.round((pts / played) * 100) / 100 : 0,
+        goalsPerGame: played > 0 ? Math.round((goalsFor / played) * 100) / 100 : 0,
+        concededPerGame: played > 0 ? Math.round((goalsAgainst / played) * 100) / 100 : 0,
+        cleanSheets: 0,
+    };
+}
+
+/**
+ * Parses SSR `window.__REACT_QUERY_STATE__` embedded on Pitching In / Trident League websites
+ * (e.g. `isthmian.co.uk`, `thenpl.co.uk`, `southern-football-league.co.uk`), extracting exact
+ * division standings, Last 5 chronological form (`W`/`D`/`L`), Home & Away splits, and club IDs.
+ */
+export function parsePitchingInReactQueryHtml(
+    html: string,
+    pageUrl: string,
+    clubName = ''
+): PitchingInParsedLeague | null {
+    if (!html || !html.includes('__REACT_QUERY_STATE__')) return null;
+    const marker = 'window.__REACT_QUERY_STATE__=';
+    const startIdx = html.indexOf(marker);
+    if (startIdx < 0) return null;
+
+    const jsonStart = startIdx + marker.length;
+    const scriptEnd = html.indexOf('</script>', jsonStart);
+    if (scriptEnd < 0) return null;
+
+    const rawJson = html
+        .slice(jsonStart, scriptEnd)
+        .trim()
+        .replace(/;\s*$/, '');
+
+    let rq: any = null;
+    try {
+        rq = JSON.parse(rawJson);
+    } catch {
+        return null;
+    }
+
+    const queries: any[] = Array.isArray(rq?.queries) ? rq.queries : [];
+    if (queries.length === 0) return null;
+
+    const tenantConfig = queries.find(q => Array.isArray(q?.queryKey) && q.queryKey[0] === 'tenant-config')?.state?.data;
+    const clubPageData = queries.find(q => Array.isArray(q?.queryKey) && q.queryKey[0] === 'club')?.state?.data;
+    const tableQuery = queries.find(
+        q =>
+            Array.isArray(q?.queryKey) &&
+            q.queryKey[0] === 'league-table' &&
+            Array.isArray(q?.state?.data?.data) &&
+            q.state.data.data.length >= 4
+    );
+    if (!tableQuery) return null;
+
+    const tableState = tableQuery.state.data;
+    const tenantId = String(tenantConfig?.tenantId || '').trim();
+    const apiUrl = String(tenantConfig?.env?.apiUrl || '').trim().replace(/\/+$/, '');
+    const orgName = String(tenantConfig?.name || '').trim();
+    const divisionName = String(
+        tableState?.competition?.name || tableState?.competition?.shortName || ''
+    ).trim();
+
+    let leagueName = orgName && divisionName
+        ? orgName.toLowerCase().includes(divisionName.toLowerCase())
+            ? orgName
+            : `${orgName} — ${divisionName}`
+        : divisionName || orgName || 'League Division';
+
+    let origin = 'https://www.isthmian.co.uk';
+    try {
+        origin = new URL(pageUrl).origin;
+    } catch {}
+
+    const compSlug = String(tableState?.competition?.slug || '').trim();
+    const tableUrl = compSlug.startsWith('/') ? `${origin}${compSlug}` : pageUrl;
+    const detectedClubName = clubPageData?.fullName ? String(clubPageData.fullName).trim() : null;
+    const targetForFlag = clubName || detectedClubName || '';
+
+    const rows: UniversalStandingRow[] = [];
+    const teamLinks: Array<{ name: string; url: string }> = [];
+    const teamMeta: PitchingInTeamMeta[] = [];
+
+    for (let i = 0; i < tableState.data.length; i++) {
+        const entry = tableState.data[i];
+        const rawTeamName = String(
+            entry?.team?.fullName ||
+                entry?.team?.club?.fullName ||
+                entry?.team?.shortName ||
+                ''
+        )
+            .replace(/\*+$/, '')
+            .trim();
+        if (!rawTeamName) continue;
+
+        const pos = Number(entry?.position) || i + 1;
+        const tot = entry?.total || {};
+        const played = Number(tot.played) || 0;
+        const won = Number(tot.wins) || 0;
+        const drawn = Number(tot.draws) || 0;
+        const lost = Number(tot.losses) || 0;
+        const goalsFor = Number(tot.scored) || 0;
+        const goalsAgainst = Number(tot.conceded) || 0;
+        const goalDiff =
+            typeof tot.goalDifference === 'number' ? tot.goalDifference : goalsFor - goalsAgainst;
+        const points = typeof entry?.points === 'number' ? entry.points : won * 3 + drawn;
+
+        // `entry.form` is ordered newest -> oldest on Pitching In; reverse to chronological oldest -> newest
+        const rawFormArr: any[] = Array.isArray(entry?.form) ? entry.form : [];
+        const chronForm: FormLetter[] = [...rawFormArr]
+            .reverse()
+            .map(f => String(f?.result || '').toUpperCase().trim())
+            .filter((ch): ch is FormLetter => ch === 'W' || ch === 'D' || ch === 'L');
+
+        const isOur = Boolean(targetForFlag && isUniversalClubMatch(rawTeamName, targetForFlag));
+
+        rows.push({
+            position: pos,
+            team_name: rawTeamName,
+            played,
+            won,
+            drawn,
+            lost,
+            goals_for: goalsFor,
+            goals_against: goalsAgainst,
+            goal_difference: goalDiff,
+            points,
+            form: chronForm,
+            is_our_club: isOur,
+        });
+
+        const clubSlug = String(entry?.team?.club?.slug || '').trim();
+        const teamUrl = clubSlug ? `${origin}/clubs/${clubSlug}` : null;
+        if (teamUrl) {
+            teamLinks.push({ name: rawTeamName, url: teamUrl });
+        }
+
+        const teamId = String(entry?.team?.id || entry?.team?._id || '').trim();
+        if (teamId) {
+            teamMeta.push({
+                teamName: rawTeamName,
+                teamId,
+                teamUrl,
+                home: buildPitchingInSplit(entry?.home),
+                away: buildPitchingInSplit(entry?.away),
+            });
+        }
+    }
+
+    if (rows.length < 4) return null;
+
+    return {
+        tenantId,
+        apiUrl,
+        leagueName,
+        divisionName,
+        tableUrl,
+        detectedClubName,
+        rows,
+        teamLinks,
+        teamMeta,
+    };
+}
+
+/**
+ * Fetches full-season completed results, upcoming fixtures, and aggregated goalscorers/bookings
+ * directly from a Pitching In league's public JSON API (`api.isthmian.co.uk`, `api.thenpl.co.uk`, etc.).
+ */
+export async function fetchPitchingInTeamSeasonData(
+    apiUrl: string,
+    tenantId: string,
+    teamId: string,
+    targetTeamName: string
+): Promise<{
+    matches: UniversalClubFixture[];
+    players: PitchingInPlayerAggregate[];
+}> {
+    if (!apiUrl || !tenantId || !teamId) {
+        return { matches: [], players: [] };
+    }
+
+    const fetchJson = async (url: string) => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 6000);
+        try {
+            const res = await fetch(url, {
+                signal: controller.signal,
+                cache: 'no-store',
+                headers: {
+                    'User-Agent':
+                        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+                    Accept: 'application/json',
+                    'X-TENANT-ID': tenantId,
+                },
+            });
+            if (!res.ok) return null;
+            return await res.json();
+        } catch {
+            return null;
+        } finally {
+            clearTimeout(timer);
+        }
+    };
+
+    const now = new Date();
+    const nowYear = now.getUTCFullYear();
+    const nowMonth = now.getUTCMonth() + 1; // 1..12
+    const seasonStartYear = nowMonth >= 7 ? nowYear : nowYear - 1;
+    const seasonStartIso = `${seasonStartYear}-07-01`;
+    const daysSinceSeasonStart = Math.max(
+        30,
+        Math.min(350, Math.ceil((now.getTime() - Date.parse(`${seasonStartIso}T00:00:00Z`)) / 86400000) + 5)
+    );
+
+    const [resultsJson, fixturesJson] = await Promise.all([
+        fetchJson(
+            `${apiUrl}/matches?teamId=${encodeURIComponent(teamId)}&status=result&limit=70&sort=desc&period=Days&periodLimit=-${daysSinceSeasonStart}`
+        ),
+        fetchJson(
+            `${apiUrl}/matches?teamId=${encodeURIComponent(teamId)}&status=fixture&limit=25&period=Days&periodLimit=180`
+        ),
+    ]);
+
+    const matches: UniversalClubFixture[] = [];
+    const seenMatchIds = new Set<string>();
+    const playerMap = new Map<
+        string,
+        { name: string; goals: number; yellowCards: number; redCards: number }
+    >();
+
+    const bumpPlayer = (
+        rawName: any,
+        field: 'goals' | 'yellowCards' | 'redCards'
+    ) => {
+        const clean = String(rawName || '').replace(/\s+/g, ' ').trim();
+        if (!clean || clean.length < 2) return;
+        const key = clean.toLowerCase();
+        const existing = playerMap.get(key) || {
+            name: clean,
+            goals: 0,
+            yellowCards: 0,
+            redCards: 0,
+        };
+        existing[field] += 1;
+        playerMap.set(key, existing);
+    };
+
+    const processItem = (item: any, isResult: boolean) => {
+        const id = String(item?.id || item?._id || '');
+        if (id && seenMatchIds.has(id)) return;
+        if (id) seenMatchIds.add(id);
+
+        const dateStr = String(
+            item?.date || (typeof item?.dateTime === 'string' ? item.dateTime.slice(0, 10) : '')
+        ).trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return;
+        if (isResult && dateStr < seasonStartIso) return;
+
+        const homeId = String(item?.homeTeam?.id || '');
+        const awayId = String(item?.awayTeam?.id || '');
+        const homeName = String(
+            item?.homeTeam?.fullName || item?.homeTeamName || item?.homeTeam?.club?.fullName || ''
+        ).trim();
+        const awayName = String(
+            item?.awayTeam?.fullName || item?.awayTeamName || item?.awayTeam?.club?.fullName || ''
+        ).trim();
+        if (!homeName || !awayName) return;
+
+        const isHome =
+            homeId === teamId
+                ? true
+                : awayId === teamId
+                  ? false
+                  : isUniversalClubMatch(homeName, targetTeamName);
+        const opponent = isHome ? awayName : homeName;
+        const timeStr = String(item?.time || '15:00').slice(0, 5);
+        const compTypeRaw = String(item?.competition?.type || '').toLowerCase();
+        const compName = String(item?.competition?.name || item?.competition?.shortName || '').trim();
+        const isCup =
+            compTypeRaw === 'cup' ||
+            (compTypeRaw !== 'league' &&
+                /\b(cup|trophy|vase|shield|plate|play[\-\s]?off)\b/i.test(compName));
+        const competition = isCup ? 'Cup' : 'League';
+        const compTag = compName ? `[CompLabel: ${compName}]` : '';
+
+        if (isResult) {
+            const hs = Number(item?.score?.current?.home);
+            const as = Number(item?.score?.current?.away);
+            if (Number.isNaN(hs) || Number.isNaN(as)) return;
+            const gf = isHome ? hs : as;
+            const ga = isHome ? as : hs;
+            const outcome: 'Win' | 'Draw' | 'Loss' =
+                gf > ga ? 'Win' : gf < ga ? 'Loss' : 'Draw';
+
+            matches.push({
+                date: dateStr,
+                time: timeStr,
+                opponent,
+                is_home: isHome,
+                competition,
+                notes: `[Location: ${isHome ? 'Home' : 'Away'}][Surface: Grass]${compTag}`,
+                result: outcome,
+                scoreline: `${hs}-${as}`,
+            });
+
+            const ourTeamSide = isHome ? item?.homeTeam : item?.awayTeam;
+            if (Array.isArray(ourTeamSide?.goals)) {
+                for (const g of ourTeamSide.goals) {
+                    const gType = String(g?.goalType || '').toLowerCase();
+                    if (gType.includes('own')) continue;
+                    bumpPlayer(g?.player?.name, 'goals');
+                }
+            }
+            if (Array.isArray(ourTeamSide?.yellowCards)) {
+                for (const yc of ourTeamSide.yellowCards) {
+                    bumpPlayer(yc?.player?.name, 'yellowCards');
+                }
+            }
+            if (Array.isArray(ourTeamSide?.redCards)) {
+                for (const rc of ourTeamSide.redCards) {
+                    bumpPlayer(rc?.player?.name, 'redCards');
+                }
+            }
+        } else {
+            matches.push({
+                date: dateStr,
+                time: timeStr,
+                opponent,
+                is_home: isHome,
+                competition,
+                notes: `[Location: ${isHome ? 'Home' : 'Away'}][Surface: Grass]${compTag}`,
+                result: 'Pending',
+                scoreline: null,
+            });
+        }
+    };
+
+    for (const item of Array.isArray(resultsJson?.items) ? resultsJson.items : []) {
+        processItem(item, true);
+    }
+    for (const item of Array.isArray(fixturesJson?.items) ? fixturesJson.items : []) {
+        processItem(item, false);
+    }
+
+    matches.sort((a, b) => a.date.localeCompare(b.date));
+
+    const players: PitchingInPlayerAggregate[] = Array.from(playerMap.values()).map(p => ({
+        name: p.name,
+        appearances: 0,
+        goals: p.goals,
+        yellowCards: p.yellowCards,
+        redCards: p.redCards,
+        goalsPerGame: 0,
+    }));
+
+    return { matches, players };
+}

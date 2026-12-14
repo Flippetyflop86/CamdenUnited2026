@@ -6,7 +6,7 @@ import { useRouter, useParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { ArrowLeft, CalendarDays, MapPin, Clock, Download, Share2, Link2, MessageCircle, Bell, Pencil, Trash2, AlertTriangle, CheckCheck } from "lucide-react";
+import { ArrowLeft, CalendarDays, MapPin, Clock, Download, Share2, Link2, MessageCircle, Bell, Pencil, Trash2, AlertTriangle, CheckCheck, RotateCcw, Check } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
@@ -50,8 +50,14 @@ export default function TrainingSessionPage() {
     const [players, setPlayers] = useState<Player[]>([]);
     const [loading, setLoading] = useState(true);
     const [unsavedChanges, setUnsavedChanges] = useState(false);
+    const [bulkUndoSnapshot, setBulkUndoSnapshot] = useState<{
+        attendance: AttendanceRecord[];
+        wasUnsaved: boolean;
+        action: "mark" | "clear";
+    } | null>(null);
     const [attendanceStats, setAttendanceStats] = useState<Record<string, { present: number; total: number }>>({});
     const [guestName, setGuestName] = useState("");
+    const [copiedWaPoll, setCopiedWaPoll] = useState(false);
     const [isReminding, setIsReminding] = useState(false);
     const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
     const [deleteConfirmChecked, setDeleteConfirmChecked] = useState(false);
@@ -252,6 +258,11 @@ export default function TrainingSessionPage() {
     // #16 4-Second Pitchside Register: Mark all fit squad players Present in 1 tap (coach then taps only absentees)
     const handleMarkAllFitPresent = (targetIds: string[]) => {
         if (!session || targetIds.length === 0) return;
+        setBulkUndoSnapshot({
+            attendance: session.attendance.map((a) => ({ ...a })),
+            wasUnsaved: unsavedChanges,
+            action: "mark",
+        });
         const playerLookup = new Map(players.map((p) => [p.id, p]));
         const updated = [...session.attendance];
 
@@ -271,6 +282,33 @@ export default function TrainingSessionPage() {
             }
         });
 
+        setSession({ ...session, attendance: updated });
+        setUnsavedChanges(true);
+    };
+
+    const handleUndoBulkAttendance = () => {
+        if (!session || !bulkUndoSnapshot) return;
+        setSession({
+            ...session,
+            attendance: bulkUndoSnapshot.attendance.map((a) => ({ ...a })),
+        });
+        setUnsavedChanges(bulkUndoSnapshot.wasUnsaved);
+        setBulkUndoSnapshot(null);
+    };
+
+    const handleClearAllPresent = (targetIds: string[]) => {
+        if (!session || targetIds.length === 0) return;
+        setBulkUndoSnapshot({
+            attendance: session.attendance.map((a) => ({ ...a })),
+            wasUnsaved: unsavedChanges,
+            action: "clear",
+        });
+        const targetSet = new Set(targetIds);
+        const updated = session.attendance.map((a) =>
+            targetSet.has(a.playerId) && (a.status === "Present" || a.status === "Late")
+                ? { ...a, status: "Absent" as const }
+                : a
+        );
         setSession({ ...session, attendance: updated });
         setUnsavedChanges(true);
     };
@@ -387,7 +425,32 @@ export default function TrainingSessionPage() {
             alert("Error saving attendance: " + error.message);
         } else {
             setUnsavedChanges(false);
+            setBulkUndoSnapshot(null);
         }
+    };
+
+    const handleCopySessionWhatsAppPoll = async () => {
+        if (!session) return;
+        const origin = typeof window !== "undefined" ? window.location.origin : "https://clubflow.org.uk";
+        const token = (session as any).event_token || session.id;
+        const text = [
+            `⚽ *TRAINING AVAILABILITY — ${(settings.name || "CLUBFLOW").toUpperCase()}*`,
+            ``,
+            `📅 ${formatFriendlyDate(session.date)}`,
+            `🕗 ${session.time || "TBC"}`,
+            session.location ? `📍 ${session.location}` : "",
+            session.topic ? `📋 Topic: ${session.topic}` : "",
+            ``,
+            `👇 *Tap to confirm attendance (no login):*`,
+            `${origin}/respond/${token}`,
+        ]
+            .filter((line, idx, arr) => line !== "" || (idx > 0 && arr[idx - 1] !== ""))
+            .join("\n");
+        try {
+            await navigator.clipboard.writeText(text);
+            setCopiedWaPoll(true);
+            setTimeout(() => setCopiedWaPoll(false), 2500);
+        } catch {}
     };
 
     const downloadSessionCSV = () => {
@@ -588,6 +651,16 @@ export default function TrainingSessionPage() {
     const absentCount = session.attendance.filter(a => a.status === 'Absent').length;
     const injuredCount = session.attendance.filter(a => a.status === 'Injured').length;
 
+    const fitEligibleIds = eligiblePlayers
+        .filter((p) => p.medicalStatus !== "Injured" && p.medicalStatus !== "Holiday")
+        .map((p) => p.id);
+    const areAllFitPresent =
+        fitEligibleIds.length > 0 &&
+        fitEligibleIds.every((pid) => {
+            const rec = session.attendance.find((a) => a.playerId === pid);
+            return rec?.status === "Present" || rec?.status === "Late" || rec?.status === "Injured";
+        });
+
     return (
         <div className="space-y-6 pb-20 md:pb-0">
             {/* =====================================================================
@@ -620,6 +693,23 @@ export default function TrainingSessionPage() {
                             className="h-8 w-8 border-border bg-surface-1 text-muted-foreground hover:text-rose-600 hover:border-rose-500/40"
                         >
                             <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={handleCopySessionWhatsAppPoll}
+                            className="h-8 px-2.5 text-xs border-border bg-surface-1"
+                        >
+                            {copiedWaPoll ? (
+                                <>
+                                    <Check className="h-3.5 w-3.5 mr-1 text-emerald-500" /> Copied
+                                </>
+                            ) : (
+                                <>
+                                    <MessageCircle className="h-3.5 w-3.5 mr-1 text-emerald-500" /> Poll
+                                </>
+                            )}
                         </Button>
                         <Button variant="outline" size="sm" onClick={downloadSessionCSV} className="h-8 px-2.5 text-xs border-border bg-surface-1">
                             <Download className="h-3.5 w-3.5 mr-1" /> Export
@@ -701,16 +791,43 @@ export default function TrainingSessionPage() {
                             <p className="text-[10px] text-muted-foreground">Tap again for Absent • Tap 🚑 for Injured</p>
                         </div>
                         {eligiblePlayers.length > 0 && (
-                            <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                onClick={() => handleMarkAllFitPresent(eligiblePlayers.map((p) => p.id))}
-                                className="h-8 px-2.5 text-xs font-extrabold border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20"
-                            >
-                                <CheckCheck className="h-3.5 w-3.5 mr-1" />
-                                All Fit Present
-                            </Button>
+                            <div className="flex items-center gap-1.5">
+                                {bulkUndoSnapshot && (
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={handleUndoBulkAttendance}
+                                        className="h-8 px-2.5 text-xs font-extrabold border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20"
+                                    >
+                                        <RotateCcw className="h-3.5 w-3.5 mr-1" />
+                                        Undo
+                                    </Button>
+                                )}
+                                {!areAllFitPresent ? (
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => handleMarkAllFitPresent(eligiblePlayers.map((p) => p.id))}
+                                        className="h-8 px-2.5 text-xs font-extrabold border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20"
+                                    >
+                                        <CheckCheck className="h-3.5 w-3.5 mr-1" />
+                                        All Fit Present
+                                    </Button>
+                                ) : !bulkUndoSnapshot ? (
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => handleClearAllPresent(eligiblePlayers.map((p) => p.id))}
+                                        className="h-8 px-2.5 text-xs font-extrabold border-border bg-surface-2 text-muted-foreground hover:text-foreground"
+                                    >
+                                        <RotateCcw className="h-3.5 w-3.5 mr-1" />
+                                        Clear All
+                                    </Button>
+                                ) : null}
+                            </div>
                         )}
                     </div>
 
@@ -1014,17 +1131,61 @@ export default function TrainingSessionPage() {
                     </div>
                     <div className="flex flex-wrap gap-2">
                         {eligiblePlayers.length > 0 && (
-                            <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => handleMarkAllFitPresent(eligiblePlayers.map((p) => p.id))}
-                                className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 font-bold"
-                            >
-                                <CheckCheck className="h-4 w-4 mr-1.5" />
-                                Mark All Fit Present
-                            </Button>
+                            <>
+                                {bulkUndoSnapshot && (
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={handleUndoBulkAttendance}
+                                        className="border-amber-500/40 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 font-bold"
+                                    >
+                                        <RotateCcw className="h-4 w-4 mr-1.5" />
+                                        {bulkUndoSnapshot.action === "clear" ? "Undo Clear All" : "Undo Mark All"}
+                                    </Button>
+                                )}
+                                {!areAllFitPresent ? (
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={() => handleMarkAllFitPresent(eligiblePlayers.map((p) => p.id))}
+                                        className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 font-bold"
+                                    >
+                                        <CheckCheck className="h-4 w-4 mr-1.5" />
+                                        Mark All Fit Present
+                                    </Button>
+                                ) : !bulkUndoSnapshot ? (
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={() => handleClearAllPresent(eligiblePlayers.map((p) => p.id))}
+                                        className="border-slate-300 bg-white text-slate-700 hover:bg-slate-100 font-bold"
+                                    >
+                                        <RotateCcw className="h-4 w-4 mr-1.5" />
+                                        Clear All Present
+                                    </Button>
+                                ) : null}
+                            </>
                         )}
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={handleCopySessionWhatsAppPoll}
+                            className="border-emerald-500/40 text-emerald-700 hover:bg-emerald-500/10 font-semibold"
+                        >
+                            {copiedWaPoll ? (
+                                <>
+                                    <Check className="h-4 w-4 mr-1.5 text-emerald-600" /> Copied Poll!
+                                </>
+                            ) : (
+                                <>
+                                    <MessageCircle className="h-4 w-4 mr-1.5 text-emerald-600" /> Copy WhatsApp Poll
+                                </>
+                            )}
+                        </Button>
                         <Button variant="outline" size="sm" onClick={downloadSessionCSV}>
                             <Download className="h-4 w-4 mr-2" /> Export
                         </Button>

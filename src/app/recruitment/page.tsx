@@ -39,6 +39,7 @@ import {
     ArrowUpDown,
     ArrowUp,
     ArrowDown,
+    MoreHorizontal,
 } from "lucide-react";
 import {
     Dialog,
@@ -141,26 +142,41 @@ export default function RecruitmentPage() {
     const fileInputRef = useRef<HTMLInputElement | null>(null);
 
     // Side-by-Side Comparison State (#24)
+    const [isCompareMode, setIsCompareMode] = useState(false);
     const [compareIds, setCompareIds] = useState<string[]>([]);
     const [isCompareModalOpen, setIsCompareModalOpen] = useState(false);
     const [compareSlotA, setCompareSlotA] = useState<string>("");
     const [compareSlotB, setCompareSlotB] = useState<string>(""); // Can be recruit ID or "squad:<id>"
 
-    // Mobile-Specific States (Pitchside Quick-Scout, Filter Drawer, Tools Bar, Speed-Dial vs Cards)
+    // Menus, Popovers & Progressive Form Disclosure
+    const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+    const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
+    const [showMoreFormDetails, setShowMoreFormDetails] = useState(false);
+    const headerMenuRef = useRef<HTMLDivElement | null>(null);
+    const mobileHeaderMenuRef = useRef<HTMLDivElement | null>(null);
+    const filterPopoverRef = useRef<HTMLDivElement | null>(null);
+
+    // Mobile-Specific States
     const [mobileViewMode, setMobileViewMode] = useState<"speed-dial" | "cards">("speed-dial");
-    const [showMobileQuickScout, setShowMobileQuickScout] = useState(false);
     const [showMobileFilters, setShowMobileFilters] = useState(false);
-    const [showMobileExportBar, setShowMobileExportBar] = useState(false);
-    const [isSavingQuickScout, setIsSavingQuickScout] = useState(false);
-    const [mobileQuickForm, setMobileQuickForm] = useState({
-        name: "",
-        primaryPosition: "ST",
-        preferredFoot: "Right" as "Right" | "Left" | "Both",
-        currentClub: "",
-        phone: "",
-        starRating: 4,
-        notes: "",
-    });
+
+    useEffect(() => {
+        const handleOutsideClick = (e: MouseEvent) => {
+            const target = e.target as Node;
+            const inDesktopMenu = headerMenuRef.current?.contains(target);
+            const inMobileMenu = mobileHeaderMenuRef.current?.contains(target);
+            if (!inDesktopMenu && !inMobileMenu) {
+                setHeaderMenuOpen(false);
+            }
+            if (filterPopoverRef.current && !filterPopoverRef.current.contains(target)) {
+                setFilterPopoverOpen(false);
+            }
+        };
+        if (headerMenuOpen || filterPopoverOpen) {
+            document.addEventListener("mousedown", handleOutsideClick);
+        }
+        return () => document.removeEventListener("mousedown", handleOutsideClick);
+    }, [headerMenuOpen, filterPopoverOpen]);
 
     const [formData, setFormData] = useState({
         name: "",
@@ -184,48 +200,6 @@ export default function RecruitmentPage() {
         pipelineStage: "Scouted" as RecruitPipelineStage,
         commutePracticality: "Easy / Local" as CommutePracticality,
     });
-
-    const handleMobileQuickScoutSave = async () => {
-        if (!mobileQuickForm.name.trim()) return;
-        setIsSavingQuickScout(true);
-        try {
-            const payload = serializeRecruitForDb({
-                name: mobileQuickForm.name.trim(),
-                primaryPosition: mobileQuickForm.primaryPosition,
-                secondaryPosition: "",
-                age: 22,
-                location: "London",
-                status: mobileQuickForm.currentClub.trim() ? "Attached" : "Unattached",
-                currentClub: mobileQuickForm.currentClub.trim(),
-                onTrial: false,
-                scoutedRole: mobileQuickForm.starRating === 5 ? "Star Player" : "1st Team Player",
-                preferredFoot: mobileQuickForm.preferredFoot,
-                phone: mobileQuickForm.phone.trim(),
-                starRating: mobileQuickForm.starRating,
-                pipelineStage: "Scouted",
-                commutePracticality: "Easy / Local",
-                notes: mobileQuickForm.notes.trim(),
-            });
-            const { error } = await supabase.from("recruits").insert([{ ...payload, ...(clubId ? { club_id: clubId } : {}) }]);
-            if (error) {
-                showRecruitFeedback("Could not save quick scout target: " + error.message, "error");
-                return;
-            }
-            setMobileQuickForm({
-                name: "",
-                primaryPosition: "ST",
-                preferredFoot: "Right",
-                currentClub: "",
-                phone: "",
-                starRating: 4,
-                notes: "",
-            });
-            setShowMobileQuickScout(false);
-            await fetchRecruits();
-        } finally {
-            setIsSavingQuickScout(false);
-        }
-    };
 
     useEffect(() => {
         fetchRecruits();
@@ -284,34 +258,34 @@ export default function RecruitmentPage() {
     const getPipelineBadgeStyle = (stage?: RecruitPipelineStage) => {
         switch (stage) {
             case "Scouted":
-                return "bg-slate-500/20 text-slate-300 border-slate-500/40";
+                return "bg-slate-500/15 text-slate-700 dark:text-slate-300 border-slate-500/30";
             case "Contacted":
-                return "bg-sky-500/20 text-sky-300 border-sky-500/40";
+                return "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/35";
             case "Invited to Training":
-                return "bg-indigo-500/20 text-indigo-300 border-indigo-500/40";
+                return "bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/35";
             case "On Trial":
-                return "bg-amber-500/20 text-amber-300 border-amber-500/40";
+                return "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35";
             case "Approach In (7-Day)":
-                return "bg-purple-500/20 text-purple-300 border-purple-500/40";
+                return "bg-purple-500/15 text-purple-700 dark:text-purple-300 border-purple-500/35";
             case "Keep Warm":
-                return "bg-orange-500/20 text-orange-300 border-orange-500/40";
+                return "bg-orange-500/15 text-orange-700 dark:text-orange-300 border-orange-500/35";
             case "Signed":
-                return "bg-emerald-500/20 text-emerald-300 border-emerald-500/40";
+                return "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35";
             default:
-                return "bg-slate-500/20 text-slate-300 border-slate-500/40";
+                return "bg-slate-500/15 text-slate-700 dark:text-slate-300 border-slate-500/30";
         }
     };
 
     const getCommuteBadgeStyle = (commute?: CommutePracticality) => {
         switch (commute) {
             case "Easy / Local":
-                return "bg-emerald-500/15 text-emerald-400 border-emerald-500/30";
+                return "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30";
             case "Moderate":
-                return "bg-amber-500/15 text-amber-400 border-amber-500/30";
+                return "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30";
             case "Long Commute":
-                return "bg-rose-500/15 text-rose-400 border-rose-500/30";
+                return "bg-rose-500/15 text-rose-700 dark:text-rose-400 border-rose-500/30";
             default:
-                return "bg-emerald-500/15 text-emerald-400 border-emerald-500/30";
+                return "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30";
         }
     };
 
@@ -397,6 +371,18 @@ export default function RecruitmentPage() {
             pipelineStage: recruit.pipelineStage || (recruit.onTrial ? "On Trial" : "Scouted"),
             commutePracticality: recruit.commutePracticality || "Easy / Local",
         });
+        setShowMoreFormDetails(
+            Boolean(
+                recruit.secondaryPosition ||
+                    recruit.age ||
+                    recruit.location ||
+                    recruit.clubConnection ||
+                    recruit.email ||
+                    recruit.instagram ||
+                    recruit.highestLevel ||
+                    recruit.previousClubs
+            )
+        );
         setIsDialogOpen(true);
     };
 
@@ -415,6 +401,7 @@ export default function RecruitmentPage() {
     const handleCloseDialog = () => {
         setIsDialogOpen(false);
         setEditingRecruit(null);
+        setShowMoreFormDetails(false);
         setFormData({
             name: "",
             primaryPosition: "MID",
@@ -695,10 +682,9 @@ export default function RecruitmentPage() {
         sortDirection,
     ]);
 
-    const activeFilterCount = useMemo(() => {
+    const popoverFilterCount = useMemo(() => {
         let count = 0;
-        if (searchTerm.trim()) count++;
-        if (positionFilter !== "ALL") count++;
+        if (!["ALL", "GK", "DEF", "MID", "FWD"].includes(positionFilter)) count++;
         if (stageFilter !== "ALL") count++;
         if (statusFilter !== "ALL") count++;
         if (footFilter !== "ALL") count++;
@@ -708,7 +694,6 @@ export default function RecruitmentPage() {
         if (onlyTrialists) count++;
         return count;
     }, [
-        searchTerm,
         positionFilter,
         stageFilter,
         statusFilter,
@@ -740,6 +725,11 @@ export default function RecruitmentPage() {
         });
         return counts;
     }, [recruits]);
+
+    const visiblePipelineStages = useMemo(
+        () => PIPELINE_STAGES.filter((st) => (stageCounts[st] || 0) > 0 || stageFilter === st),
+        [stageCounts, stageFilter]
+    );
 
     const positionCounts = useMemo(() => {
         const counts: Record<string, number> = {
@@ -964,389 +954,190 @@ export default function RecruitmentPage() {
                 </div>
             )}
             {/* ================================================================= */}
-            {/* MOBILE RECRUITMENT & PITCHSIDE BLACK BOOK (< 768px)               */}
+            {/* MOBILE RECRUITMENT (< 768px)                                      */}
             {/* ================================================================= */}
             <div className="md:hidden space-y-3">
-                {/* 1. Mobile Header & Action Bar */}
-                <div className="rounded-2xl bg-surface-1 border border-border p-3.5 space-y-3 shadow-xs">
-                    <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                                <h2 className="text-lg font-black tracking-tight text-foreground truncate">
-                                    Player Recruitment
-                                </h2>
-                                <span className="px-2 py-0.5 rounded-full bg-brand/15 text-brand border border-brand/30 text-[11px] font-black shrink-0">
-                                    {recruits.length}
+                {/* 1. Slim Mobile Header: Title + 1-Line Pipeline Summary + Add & ⋯ Menu */}
+                <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                        <h1 className="text-xl font-black tracking-tight text-foreground">Recruitment</h1>
+                        <div className="flex items-center gap-1.5 flex-wrap text-xs text-muted-foreground mt-0.5">
+                            <button
+                                type="button"
+                                onClick={() => setStageFilter("ALL")}
+                                className={`font-semibold transition-colors ${
+                                    stageFilter === "ALL" ? "text-foreground font-bold" : "hover:text-foreground"
+                                }`}
+                            >
+                                {recruits.length} {recruits.length === 1 ? "target" : "targets"}
+                            </button>
+                            {visiblePipelineStages.map((st) => (
+                                <span key={st} className="inline-flex items-center gap-1.5">
+                                    <span>•</span>
+                                    <button
+                                        type="button"
+                                        onClick={() => setStageFilter(stageFilter === st ? "ALL" : st)}
+                                        className={`transition-colors ${
+                                            stageFilter === st
+                                                ? "text-brand font-extrabold underline underline-offset-2"
+                                                : "hover:text-foreground font-medium"
+                                        }`}
+                                    >
+                                        {stageCounts[st] || 0} {st.toLowerCase()}
+                                    </button>
                                 </span>
-                            </div>
-                            <p className="text-[11px] text-muted-foreground truncate">
-                                Scouting targets, trialists &amp; player comparisons
-                            </p>
+                            ))}
                         </div>
-
-                        <button
-                            type="button"
-                            onClick={() => setShowMobileExportBar((v) => !v)}
-                            className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-extrabold flex items-center gap-1 transition-colors shrink-0 ${
-                                showMobileExportBar
-                                    ? "bg-brand/15 text-brand border-brand/30"
-                                    : "bg-surface-2 text-foreground border-border"
-                            }`}
-                        >
-                            <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-500" />
-                            Export
-                        </button>
                     </div>
 
-                    {/* Primary Mobile Action Buttons: Quick Add + Full Dossier + Compare */}
-                    <div className="grid grid-cols-3 gap-2">
-                        <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() => setShowMobileQuickScout((v) => !v)}
-                            className={`h-9 text-xs font-bold border ${
-                                showMobileQuickScout
-                                    ? "bg-brand/15 text-brand border-brand/40"
-                                    : "bg-surface-2 hover:bg-surface-2/80 text-foreground border-border"
-                            }`}
-                        >
-                            <Plus className="h-3.5 w-3.5 mr-1 text-brand" />
-                            Quick Add
-                        </Button>
+                    <div className="flex items-center gap-1.5 shrink-0">
                         <Button
                             type="button"
                             size="sm"
                             onClick={() => setIsDialogOpen(true)}
-                            className="h-9 text-xs font-extrabold bg-brand hover:bg-brand/90 text-white"
+                            className="h-8 px-3 text-xs font-extrabold bg-brand hover:bg-brand/90 text-white"
                         >
-                            <UserPlus className="h-3.5 w-3.5 mr-1" />
-                            Full Profile
+                            <Plus className="h-3.5 w-3.5 mr-1" />
+                            Add
                         </Button>
-                        <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() => openComparisonModal()}
-                            className="h-9 text-xs font-bold border-border bg-surface-2"
-                        >
-                            <GitCompare className="h-3.5 w-3.5 mr-1 text-brand" />
-                            Compare {compareIds.length > 0 ? `(${compareIds.length})` : ""}
-                        </Button>
-                    </div>
-
-                    {/* Expandable Mobile Excel / Import / PDF Toolbar */}
-                    {showMobileExportBar && (
-                        <div className="pt-2 border-t border-border grid grid-cols-2 gap-2">
+                        <div className="relative" ref={mobileHeaderMenuRef}>
                             <Button
+                                type="button"
                                 variant="outline"
-                                size="sm"
-                                onClick={() => exportRecruitsToExcelXLS(filteredRecruits, settings.name)}
-                                className="h-8 text-[11px] font-bold border-emerald-500/40 text-emerald-400 bg-emerald-500/10"
+                                size="icon"
+                                onClick={() => setHeaderMenuOpen((v) => !v)}
+                                className="h-8 w-8 border-border bg-surface-1"
+                                title="More recruitment options"
                             >
-                                <FileSpreadsheet className="h-3.5 w-3.5 mr-1.5" />
-                                Export Excel (.xls)
+                                <MoreHorizontal className="h-4 w-4" />
                             </Button>
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => exportRecruitsToCSV(filteredRecruits, settings.name)}
-                                className="h-8 text-[11px] font-bold border-border bg-surface-2"
-                            >
-                                <Download className="h-3.5 w-3.5 mr-1.5 text-sky-400" />
-                                Export CSV
-                            </Button>
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => setIsImportModalOpen(true)}
-                                className="h-8 text-[11px] font-bold border-border bg-surface-2"
-                            >
-                                <Upload className="h-3.5 w-3.5 mr-1.5 text-indigo-400" />
-                                Import Excel/CSV
-                            </Button>
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={handleExportPDF}
-                                className="h-8 text-[11px] font-bold border-border bg-surface-2"
-                            >
-                                <FileDown className="h-3.5 w-3.5 mr-1.5 text-rose-400" />
-                                PDF Report
-                            </Button>
+                            {headerMenuOpen && (
+                                <div className="absolute right-0 mt-1.5 w-52 rounded-xl border border-border bg-surface-1 shadow-xl p-1.5 z-50 space-y-0.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setHeaderMenuOpen(false);
+                                            setIsCompareMode((prev) => {
+                                                if (prev) setCompareIds([]);
+                                                return !prev;
+                                            });
+                                        }}
+                                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-foreground hover:bg-surface-2 text-left"
+                                    >
+                                        <GitCompare className="h-3.5 w-3.5 text-amber-500" />
+                                        {isCompareMode ? "Exit Compare Mode" : "Compare targets"}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setHeaderMenuOpen(false);
+                                            setIsImportModalOpen(true);
+                                        }}
+                                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-foreground hover:bg-surface-2 text-left"
+                                    >
+                                        <Upload className="h-3.5 w-3.5 text-indigo-500" />
+                                        Import Excel / CSV
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setHeaderMenuOpen(false);
+                                            exportRecruitsToExcelXLS(filteredRecruits, settings.name);
+                                        }}
+                                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-foreground hover:bg-surface-2 text-left"
+                                    >
+                                        <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-500" />
+                                        Export Excel (.xls)
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setHeaderMenuOpen(false);
+                                            exportRecruitsToCSV(filteredRecruits, settings.name);
+                                        }}
+                                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-foreground hover:bg-surface-2 text-left"
+                                    >
+                                        <Download className="h-3.5 w-3.5 text-sky-500" />
+                                        Export CSV
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setHeaderMenuOpen(false);
+                                            handleExportPDF();
+                                        }}
+                                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-foreground hover:bg-surface-2 text-left"
+                                    >
+                                        <FileDown className="h-3.5 w-3.5 text-rose-500" />
+                                        PDF Report
+                                    </button>
+                                </div>
+                            )}
                         </div>
-                    )}
+                    </div>
                 </div>
 
-                {/* 2. Clean Quick Add Target Card (Mobile) */}
-                {showMobileQuickScout && (
-                    <div className="rounded-2xl bg-surface-1 border border-border p-4 space-y-3 shadow-sm">
-                        <div className="flex items-center justify-between border-b border-border pb-2.5">
-                            <div>
-                                <h3 className="text-xs font-black uppercase tracking-wider text-foreground">
-                                    Quick Add Recruitment Target
-                                </h3>
-                                <p className="text-[11px] text-muted-foreground">
-                                    Log a player in seconds — add full notes later
-                                </p>
-                            </div>
+                {isCompareMode && (
+                    <div className="rounded-xl border border-brand/35 bg-brand/10 px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                        <span className="font-bold text-foreground">
+                            Compare ({compareIds.length}/2 selected)
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                            <Button
+                                type="button"
+                                size="sm"
+                                onClick={() => openComparisonModal()}
+                                className="h-7 px-2.5 text-[11px] font-extrabold bg-brand hover:bg-brand/90 text-white"
+                            >
+                                Compare
+                            </Button>
                             <button
                                 type="button"
-                                onClick={() => setShowMobileQuickScout(false)}
-                                className="h-7 w-7 rounded-lg bg-surface-2 flex items-center justify-center text-muted-foreground hover:text-foreground"
+                                onClick={() => {
+                                    setIsCompareMode(false);
+                                    setCompareIds([]);
+                                }}
+                                className="px-2 py-1 text-[11px] font-bold text-muted-foreground hover:text-foreground"
                             >
-                                <X className="h-3.5 w-3.5" />
+                                Done
                             </button>
-                        </div>
-
-                        <div className="space-y-2.5">
-                            <div>
-                                <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block mb-1">
-                                    Player Name
-                                </label>
-                                <Input
-                                    placeholder="e.g. Callum Mercer"
-                                    value={mobileQuickForm.name}
-                                    onChange={(e) =>
-                                        setMobileQuickForm({ ...mobileQuickForm, name: e.target.value })
-                                    }
-                                    className="h-9 text-xs bg-surface-2 border-border"
-                                />
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-2">
-                                <div>
-                                    <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block mb-1">
-                                        Primary Position
-                                    </label>
-                                    <select
-                                        value={mobileQuickForm.primaryPosition}
-                                        onChange={(e) =>
-                                            setMobileQuickForm({
-                                                ...mobileQuickForm,
-                                                primaryPosition: e.target.value,
-                                            })
-                                        }
-                                        className="w-full h-9 rounded-lg border border-border bg-surface-2 px-2.5 text-xs font-bold text-foreground"
-                                    >
-                                        {ALL_RECRUIT_POSITIONS.map((p) => (
-                                            <option key={p} value={p}>
-                                                {p}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
-
-                                <div>
-                                    <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block mb-1">
-                                        Preferred Foot
-                                    </label>
-                                    <select
-                                        value={mobileQuickForm.preferredFoot}
-                                        onChange={(e) =>
-                                            setMobileQuickForm({
-                                                ...mobileQuickForm,
-                                                preferredFoot: e.target.value as any,
-                                            })
-                                        }
-                                        className="w-full h-9 rounded-lg border border-border bg-surface-2 px-2.5 text-xs font-semibold text-foreground"
-                                    >
-                                        <option value="Right">Right Foot</option>
-                                        <option value="Left">Left Foot</option>
-                                        <option value="Both">Both Feet</option>
-                                    </select>
-                                </div>
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-2">
-                                <div>
-                                    <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block mb-1">
-                                        Current Club
-                                    </label>
-                                    <Input
-                                        placeholder="Optional"
-                                        value={mobileQuickForm.currentClub}
-                                        onChange={(e) =>
-                                            setMobileQuickForm({
-                                                ...mobileQuickForm,
-                                                currentClub: e.target.value,
-                                            })
-                                        }
-                                        className="h-9 text-xs bg-surface-2 border-border"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block mb-1">
-                                        Phone / WhatsApp
-                                    </label>
-                                    <Input
-                                        placeholder="Optional"
-                                        value={mobileQuickForm.phone}
-                                        onChange={(e) =>
-                                            setMobileQuickForm({ ...mobileQuickForm, phone: e.target.value })
-                                        }
-                                        className="h-9 text-xs bg-surface-2 border-border"
-                                    />
-                                </div>
-                            </div>
-
-                            <div>
-                                <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block mb-1">
-                                    Scouting Note
-                                </label>
-                                <div className="flex items-center gap-2">
-                                    <Input
-                                        placeholder="Key strengths, availability, or referral..."
-                                        value={mobileQuickForm.notes}
-                                        onChange={(e) =>
-                                            setMobileQuickForm({ ...mobileQuickForm, notes: e.target.value })
-                                        }
-                                        className="h-9 text-xs bg-surface-2 border-border flex-1"
-                                    />
-                                    <Button
-                                        type="button"
-                                        size="sm"
-                                        disabled={!mobileQuickForm.name.trim() || isSavingQuickScout}
-                                        onClick={handleMobileQuickScoutSave}
-                                        className="h-9 px-4 bg-brand hover:bg-brand/90 text-white font-extrabold text-xs shrink-0"
-                                    >
-                                        {isSavingQuickScout ? "Saving..." : "Save Target"}
-                                    </Button>
-                                </div>
-                            </div>
                         </div>
                     </div>
                 )}
 
-                {/* 3. Horizontal Swipeable Pipeline Funnel Strip (Mobile) */}
-                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                    <button
-                        type="button"
-                        onClick={() => setStageFilter("ALL")}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap border transition-colors shrink-0 ${
-                            stageFilter === "ALL"
-                                ? "bg-red-600 text-white border-red-500 shadow-xs"
-                                : "bg-surface-1 text-foreground border-border"
-                        }`}
-                    >
-                        All ({recruits.length})
-                    </button>
-                    {PIPELINE_STAGES.map((stage) => {
-                        const isSelected = stageFilter === stage;
-                        return (
-                            <button
-                                key={stage}
-                                type="button"
-                                onClick={() => setStageFilter(isSelected ? "ALL" : stage)}
-                                className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap border transition-colors shrink-0 ${
-                                    isSelected
-                                        ? "bg-red-600 text-white border-red-500 shadow-xs"
-                                        : "bg-surface-1 text-muted-foreground border-border"
-                                }`}
-                            >
-                                {stage} ({stageCounts[stage] || 0})
-                            </button>
-                        );
-                    })}
+                {/* 2. Mobile 5-Segment Position Bar */}
+                <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-surface-1 border border-border">
+                    {(
+                        [
+                            { id: "ALL", label: "All" },
+                            { id: "GK", label: "GK" },
+                            { id: "DEF", label: "DEF" },
+                            { id: "MID", label: "MID" },
+                            { id: "FWD", label: "FWD" },
+                        ] as const
+                    ).map((posTab) => (
+                        <button
+                            key={posTab.id}
+                            type="button"
+                            onClick={() => setPositionFilter(posTab.id)}
+                            className={`py-1.5 rounded-lg text-xs font-extrabold transition-colors ${
+                                positionFilter === posTab.id
+                                    ? "bg-brand text-white shadow-xs"
+                                    : "text-muted-foreground hover:text-foreground"
+                            }`}
+                        >
+                            {posTab.label}
+                        </button>
+                    ))}
                 </div>
 
-                {/* 4. Mobile 5-Segment Position Selector Bar + Exact Position & Quick-Sort Strip */}
-                <div className="space-y-1.5">
-                    <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-surface-1 border border-border">
-                        {(
-                            [
-                                { id: "ALL", label: "All" },
-                                { id: "GK", label: "GK" },
-                                { id: "DEF", label: "DEF" },
-                                { id: "MID", label: "MID" },
-                                { id: "FWD", label: "FWD" },
-                            ] as const
-                        ).map((posTab) => (
-                            <button
-                                key={posTab.id}
-                                type="button"
-                                onClick={() => setPositionFilter(posTab.id)}
-                                className={`py-1.5 rounded-lg text-xs font-extrabold transition-colors ${
-                                    positionFilter === posTab.id
-                                        ? "bg-red-600 text-white shadow-xs"
-                                        : "text-muted-foreground hover:text-foreground"
-                                }`}
-                            >
-                                {posTab.label} ({positionCounts[posTab.id] || 0})
-                            </button>
-                        ))}
-                    </div>
-
-                    {/* Exact Sub-Position Chips (Mobile Swipeable) */}
-                    <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pb-0.5">
-                        {["RB", "CB", "LB", "CDM", "CM", "CAM", "RW", "LW", "CF", "ST"].map((exactPos) => {
-                            const isSelected = positionFilter === exactPos;
-                            return (
-                                <button
-                                    key={exactPos}
-                                    type="button"
-                                    onClick={() => setPositionFilter(isSelected ? "ALL" : exactPos)}
-                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border whitespace-nowrap shrink-0 transition-colors ${
-                                        isSelected
-                                            ? "bg-brand text-white border-brand shadow-xs"
-                                            : "bg-surface-1 text-muted-foreground border-border hover:text-foreground"
-                                    }`}
-                                >
-                                    {exactPos}
-                                    {positionCounts[exactPos] ? ` (${positionCounts[exactPos]})` : ""}
-                                </button>
-                            );
-                        })}
-                    </div>
-
-                    {/* Mobile Quick-Click Sort Strip */}
-                    <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pb-0.5">
-                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground px-1 shrink-0">
-                            Sort:
-                        </span>
-                        {(
-                            [
-                                { id: "position", label: "Position" },
-                                { id: "rating", label: "★ Rating" },
-                                { id: "name", label: "Name" },
-                                { id: "age", label: "Age" },
-                                { id: "stage", label: "Stage" },
-                                { id: "club", label: "Club" },
-                                { id: "commute", label: "Commute" },
-                            ] as { id: RecruitSortField; label: string }[]
-                        ).map((sOpt) => {
-                            const isActive = sortBy === sOpt.id;
-                            return (
-                                <button
-                                    key={sOpt.id}
-                                    type="button"
-                                    onClick={() => handleSortSelect(sOpt.id)}
-                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border whitespace-nowrap shrink-0 flex items-center gap-1 transition-colors ${
-                                        isActive
-                                            ? "bg-red-600/15 text-red-400 border-red-500/40"
-                                            : "bg-surface-1 text-muted-foreground border-border hover:text-foreground"
-                                    }`}
-                                >
-                                    <span>{sOpt.label}</span>
-                                    {isActive &&
-                                        (sortDirection === "asc" ? (
-                                            <ArrowUp className="h-3 w-3" />
-                                        ) : (
-                                            <ArrowDown className="h-3 w-3" />
-                                        ))}
-                                </button>
-                            );
-                        })}
-                    </div>
-                </div>
-
-                {/* 5. Mobile Search + Filter Drawer Toggle + Speed-Dial / Cards Switcher */}
+                {/* 3. Mobile Single Search + Filter + View Row */}
                 <div className="space-y-2">
                     <div className="flex items-center gap-1.5">
                         <div className="relative flex-1">
                             <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
                             <Input
-                                placeholder="Search player, club, step, foot..."
+                                placeholder="Search targets..."
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
                                 className="pl-8 h-9 text-xs bg-surface-1 border-border"
@@ -1356,13 +1147,13 @@ export default function RecruitmentPage() {
                             type="button"
                             onClick={() => setShowMobileFilters((v) => !v)}
                             className={`h-9 px-2.5 rounded-xl border text-xs font-bold flex items-center gap-1 shrink-0 ${
-                                showMobileFilters || activeFilterCount > 0
-                                    ? "bg-red-600/15 text-red-400 border-red-500/40"
+                                showMobileFilters || popoverFilterCount > 0
+                                    ? "bg-brand/15 text-brand border-brand/40"
                                     : "bg-surface-1 text-foreground border-border"
                             }`}
                         >
                             <Filter className="h-3.5 w-3.5" />
-                            <span>Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}</span>
+                            <span>Filter{popoverFilterCount > 0 ? ` (${popoverFilterCount})` : ""}</span>
                         </button>
                         <div className="inline-flex rounded-xl border border-border bg-surface-1 p-0.5 shrink-0">
                             <button
@@ -1370,10 +1161,9 @@ export default function RecruitmentPage() {
                                 onClick={() => setMobileViewMode("speed-dial")}
                                 className={`px-2 py-1.5 rounded-lg text-[11px] font-bold ${
                                     mobileViewMode === "speed-dial"
-                                        ? "bg-red-600 text-white"
+                                        ? "bg-brand text-white"
                                         : "text-muted-foreground"
                                 }`}
-                                title="Compact Speed-Dial List"
                             >
                                 List
                             </button>
@@ -1382,19 +1172,45 @@ export default function RecruitmentPage() {
                                 onClick={() => setMobileViewMode("cards")}
                                 className={`px-2 py-1.5 rounded-lg text-[11px] font-bold ${
                                     mobileViewMode === "cards"
-                                        ? "bg-red-600 text-white"
+                                        ? "bg-brand text-white"
                                         : "text-muted-foreground"
                                 }`}
-                                title="Full Scouting Cards"
                             >
                                 Cards
                             </button>
                         </div>
                     </div>
 
-                    {/* Collapsible Mobile Filter Drawer */}
                     {showMobileFilters && (
                         <div className="p-3 rounded-2xl bg-surface-1 border border-border grid grid-cols-2 gap-2">
+                            <select
+                                value={stageFilter}
+                                onChange={(e) => setStageFilter(e.target.value)}
+                                className="h-8 rounded-lg border border-border bg-surface-2 px-2 text-xs font-semibold"
+                            >
+                                <option value="ALL">All Stages</option>
+                                {PIPELINE_STAGES.map((s) => (
+                                    <option key={s} value={s}>
+                                        {s} ({stageCounts[s] || 0})
+                                    </option>
+                                ))}
+                            </select>
+                            <select
+                                value={positionFilter}
+                                onChange={(e) => setPositionFilter(e.target.value)}
+                                className="h-8 rounded-lg border border-border bg-surface-2 px-2 text-xs font-semibold"
+                            >
+                                <option value="ALL">All Positions</option>
+                                <option value="GK">GK</option>
+                                <option value="DEF">DEF</option>
+                                <option value="MID">MID</option>
+                                <option value="FWD">FWD</option>
+                                {ALL_RECRUIT_POSITIONS.map((pos) => (
+                                    <option key={pos} value={pos}>
+                                        Exact: {pos}
+                                    </option>
+                                ))}
+                            </select>
                             <select
                                 value={statusFilter}
                                 onChange={(e) => setStatusFilter(e.target.value)}
@@ -1456,17 +1272,17 @@ export default function RecruitmentPage() {
                                     onClick={() => setOnlyTrialists((v) => !v)}
                                     className={`flex-1 h-8 rounded-lg border text-xs font-bold ${
                                         onlyTrialists
-                                            ? "bg-amber-500/20 text-amber-400 border-amber-500/40"
+                                            ? "bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-500/40"
                                             : "bg-surface-2 text-muted-foreground border-border"
                                     }`}
                                 >
                                     {onlyTrialists ? "✓ On Trial" : "Trialists"}
                                 </button>
-                                {activeFilterCount > 0 && (
+                                {popoverFilterCount > 0 && (
                                     <button
                                         type="button"
                                         onClick={resetAllFilters}
-                                        className="h-8 px-2.5 rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-400 text-xs font-bold"
+                                        className="h-8 px-2.5 rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400 text-xs font-bold"
                                     >
                                         Reset
                                     </button>
@@ -1476,7 +1292,7 @@ export default function RecruitmentPage() {
                     )}
                 </div>
 
-                {/* 6. Mobile Speed-Dial List View (Tailored for one-handed phone browsing) */}
+                {/* 4. Mobile Speed-Dial List View */}
                 {mobileViewMode === "speed-dial" && (
                     <div className="space-y-2">
                         {filteredRecruits.length === 0 ? (
@@ -1605,18 +1421,20 @@ export default function RecruitmentPage() {
                                                         <Phone className="h-3 w-3" />
                                                     </a>
                                                 )}
-                                                <button
-                                                    type="button"
-                                                    onClick={() => toggleCompareRecruit(recruit.id)}
-                                                    className={`h-7 px-2 rounded-lg border text-[10px] font-bold flex items-center gap-1 ${
-                                                        isCompared
-                                                            ? "bg-brand text-white border-brand"
-                                                            : "bg-surface-2 text-foreground border-border"
-                                                    }`}
-                                                >
-                                                    <GitCompare className="h-3 w-3" />
-                                                    {isCompared ? "✓" : "Cmp"}
-                                                </button>
+                                                {isCompareMode && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => toggleCompareRecruit(recruit.id)}
+                                                        className={`h-7 px-2 rounded-lg border text-[10px] font-bold flex items-center gap-1 ${
+                                                            isCompared
+                                                                ? "bg-brand text-white border-brand"
+                                                                : "bg-surface-2 text-foreground border-border"
+                                                        }`}
+                                                    >
+                                                        <GitCompare className="h-3 w-3" />
+                                                        {isCompared ? "Selected ✓" : "Select"}
+                                                    </button>
+                                                )}
                                             </div>
 
                                             <div className="flex items-center gap-1">
@@ -1651,7 +1469,7 @@ export default function RecruitmentPage() {
                 )}
 
                 {/* 7. Floating Mobile Comparison Bar when targets are selected */}
-                {compareIds.length > 0 && (
+                {isCompareMode && compareIds.length > 0 && (
                     <div className="fixed bottom-16 left-3 right-3 z-40 rounded-2xl bg-surface-1/95 backdrop-blur-md border border-brand/40 p-2.5 shadow-2xl flex items-center justify-between gap-2">
                         <span className="text-xs font-extrabold text-brand pl-1">
                             {compareIds.length} {compareIds.length === 1 ? "Target" : "Targets"} Selected
@@ -1679,447 +1497,419 @@ export default function RecruitmentPage() {
             </div>
 
             {/* ================================================================= */}
-            {/* DESKTOP HEADER, PIPELINE STRIP & MULTI-FILTER BAR (>= 768px)      */}
+            {/* DESKTOP HEADER, 1-LINE PIPELINE SUMMARY & SINGLE TOOLBAR ROW      */}
             {/* ================================================================= */}
-            <div className="hidden md:block space-y-5">
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="hidden md:block space-y-4">
+                <div className="flex items-start justify-between gap-4">
                     <div>
-                        <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">
-                            Player Recruitment
-                        </h2>
-                        <p className="text-xs sm:text-sm text-muted-foreground">
-                            Track scouting targets, manage trialists, compare players &amp; export to Excel
-                        </p>
+                        <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">
+                            Recruitment
+                        </h1>
+                        <div className="flex items-center gap-1.5 flex-wrap text-xs sm:text-sm text-muted-foreground mt-1">
+                            <button
+                                type="button"
+                                onClick={() => setStageFilter("ALL")}
+                                className={`transition-colors ${
+                                    stageFilter === "ALL"
+                                        ? "font-bold text-foreground"
+                                        : "font-medium hover:text-foreground"
+                                }`}
+                            >
+                                {recruits.length} {recruits.length === 1 ? "target" : "targets"}
+                            </button>
+                            {visiblePipelineStages.map((stage) => {
+                                const isSelected = stageFilter === stage;
+                                return (
+                                    <span key={stage} className="inline-flex items-center gap-1.5">
+                                        <span className="text-border">•</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => setStageFilter(isSelected ? "ALL" : stage)}
+                                            className={`transition-colors ${
+                                                isSelected
+                                                    ? "text-brand font-extrabold underline underline-offset-4"
+                                                    : "font-medium hover:text-foreground"
+                                            }`}
+                                        >
+                                            {stageCounts[stage] || 0} {stage.toLowerCase()}
+                                        </button>
+                                    </span>
+                                );
+                            })}
+                        </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
-                        {/* #1: Export to Excel (.xls) & CSV */}
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => exportRecruitsToExcelXLS(filteredRecruits, settings.name)}
-                            className="h-9 text-xs font-bold border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10"
-                            title="Export filtered recruitment list to a styled Microsoft Excel (.xls) spreadsheet"
-                        >
-                            <FileSpreadsheet className="h-3.5 w-3.5 mr-1.5" />
-                            Export Excel (.xls)
-                        </Button>
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => exportRecruitsToCSV(filteredRecruits, settings.name)}
-                            className="h-9 text-xs font-bold border-border bg-surface-1 hover:bg-surface-2"
-                            title="Export filtered recruitment list to CSV"
-                        >
-                            <Download className="h-3.5 w-3.5 mr-1.5 text-sky-500" />
-                            CSV
-                        </Button>
-
-                        {/* #2: Bulk Import from Excel / CSV */}
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setIsImportModalOpen(true)}
-                            className="h-9 text-xs font-bold border-border bg-surface-1 hover:bg-surface-2"
-                        >
-                            <Upload className="h-3.5 w-3.5 mr-1.5 text-indigo-500" />
-                            Import Excel/CSV
-                        </Button>
-
-                        {/* #24: Side-by-Side Comparison Trigger */}
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => openComparisonModal()}
-                            className="h-9 text-xs font-bold border-border bg-surface-1 hover:bg-surface-2"
-                        >
-                            <GitCompare className="h-3.5 w-3.5 mr-1.5 text-amber-500" />
-                            Compare {compareIds.length > 0 ? `(${compareIds.length})` : "Targets"}
-                        </Button>
-
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={handleExportPDF}
-                            className="h-9 text-xs font-bold border-border bg-surface-1 hover:bg-surface-2"
-                        >
-                            <FileDown className="h-3.5 w-3.5 mr-1.5 text-rose-500" />
-                            PDF Report
-                        </Button>
-
+                    <div className="flex items-center gap-2 shrink-0">
                         <Button
                             size="sm"
                             onClick={() => setIsDialogOpen(true)}
-                            className="h-9 text-xs font-extrabold bg-brand hover:bg-brand/90 text-white"
+                            className="h-9 px-3.5 text-xs font-extrabold bg-brand hover:bg-brand/90 text-white"
                         >
                             <Plus className="h-4 w-4 mr-1.5" />
                             Add Target
                         </Button>
-                    </div>
-                </div>
 
-                {/* #11: INTERACTIVE PIPELINE FUNNEL STRIP (Desktop) */}
-                <div className="grid grid-cols-4 lg:grid-cols-8 gap-2">
-                    <button
-                        type="button"
-                        onClick={() => setStageFilter("ALL")}
-                        className={`p-2.5 rounded-xl border text-left transition-all ${
-                            stageFilter === "ALL"
-                                ? "bg-brand/15 text-brand border-brand/40 shadow-xs"
-                                : "bg-surface-1 border-border hover:border-brand/40"
-                        }`}
-                    >
-                        <div className="text-[10px] font-bold uppercase tracking-wider opacity-80">Total Targets</div>
-                        <div className="text-lg font-black mt-0.5 text-foreground">{recruits.length}</div>
-                    </button>
-                    {PIPELINE_STAGES.map((stage) => {
-                        const isSelected = stageFilter === stage;
-                        return (
-                            <button
-                                key={stage}
+                        <div className="relative" ref={headerMenuRef}>
+                            <Button
                                 type="button"
-                                onClick={() => setStageFilter(isSelected ? "ALL" : stage)}
-                                className={`p-2.5 rounded-xl border text-left transition-all ${
-                                    isSelected
-                                        ? "bg-brand/15 text-brand border-brand/40 shadow-xs"
-                                        : "bg-surface-1 border-border hover:border-brand/40"
-                                }`}
+                                variant="outline"
+                                size="icon"
+                                onClick={() => setHeaderMenuOpen((v) => !v)}
+                                className="h-9 w-9 border-border bg-surface-1 hover:bg-surface-2"
+                                title="More options"
                             >
-                                <div className="text-[10px] font-bold uppercase tracking-wider truncate opacity-80">
-                                    {stage}
-                                </div>
-                                <div className="text-lg font-black mt-0.5 text-foreground">{stageCounts[stage] || 0}</div>
-                            </button>
-                        );
-                    })}
-                </div>
+                                <MoreHorizontal className="h-4 w-4" />
+                            </Button>
 
-                {/* #23 & #21: MULTI-FILTER BAR + VIEW SWITCHER (Desktop) */}
-                <Card className="bg-surface-1 border-border">
-                    <CardContent className="p-4 space-y-3">
-                        <div className="flex items-center justify-between gap-2.5">
-                            <div className="relative flex-1">
-                                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                                <Input
-                                    placeholder="Search by name, club, step/level, previous clubs, location, connection, phone or notes..."
-                                    className="pl-9 h-9 text-sm bg-surface-2 border-border"
-                                    value={searchTerm}
-                                    onChange={(e) => setSearchTerm(e.target.value)}
-                                />
-                            </div>
-
-                            <div className="flex items-center gap-2 shrink-0">
-                                <select
-                                    value={sortBy}
-                                    onChange={(e) => handleSortSelect(e.target.value as RecruitSortField)}
-                                    className="h-9 rounded-lg border border-border bg-surface-2 px-2.5 text-xs font-bold text-foreground"
-                                    title="Sort targets by"
-                                >
-                                    <option value="position">Sort: Position Order (GK → ST)</option>
-                                    <option value="rating">Sort: Highest ★ Rating</option>
-                                    <option value="name">Sort: Name (A–Z)</option>
-                                    <option value="age">Sort: Age</option>
-                                    <option value="stage">Sort: Pipeline Stage</option>
-                                    <option value="club">Sort: Club / Status</option>
-                                    <option value="commute">Sort: Commute</option>
-                                    <option value="recent">Sort: Recently Updated</option>
-                                </select>
-                                <button
-                                    type="button"
-                                    onClick={() => setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))}
-                                    className="h-9 px-2.5 rounded-lg border border-border bg-surface-2 text-xs font-bold text-foreground hover:bg-surface-1 flex items-center gap-1"
-                                    title={`Toggle sort direction (currently ${
-                                        sortDirection === "asc" ? "Ascending" : "Descending"
-                                    })`}
-                                >
-                                    {sortDirection === "asc" ? (
-                                        <ArrowUp className="h-3.5 w-3.5 text-brand" />
-                                    ) : (
-                                        <ArrowDown className="h-3.5 w-3.5 text-brand" />
-                                    )}
-                                    <span className="uppercase text-[10px]">
-                                        {sortDirection === "asc" ? "Asc" : "Desc"}
-                                    </span>
-                                </button>
-
-                                <div className="inline-flex rounded-lg border border-border bg-surface-2 p-0.5">
+                            {headerMenuOpen && (
+                                <div className="absolute right-0 mt-1.5 w-52 rounded-xl border border-border bg-surface-1 shadow-xl p-1.5 z-50 space-y-0.5">
                                     <button
                                         type="button"
-                                        onClick={() => setViewMode("table")}
-                                        className={`px-2.5 py-1.5 rounded-md text-xs font-bold flex items-center gap-1.5 transition-colors ${
-                                            viewMode === "table"
-                                                ? "bg-brand text-white shadow-xs"
-                                                : "text-muted-foreground hover:text-foreground"
-                                        }`}
+                                        onClick={() => {
+                                            setHeaderMenuOpen(false);
+                                            setIsCompareMode((prev) => {
+                                                if (prev) setCompareIds([]);
+                                                return !prev;
+                                            });
+                                        }}
+                                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-foreground hover:bg-surface-2 text-left cursor-pointer"
                                     >
-                                        <TableIcon className="h-3.5 w-3.5" />
-                                        <span>Spreadsheet</span>
+                                        <GitCompare className="h-3.5 w-3.5 text-amber-500" />
+                                        {isCompareMode ? "Exit Compare Mode" : "Compare targets"}
                                     </button>
                                     <button
                                         type="button"
-                                        onClick={() => setViewMode("cards")}
-                                        className={`px-2.5 py-1.5 rounded-md text-xs font-bold flex items-center gap-1.5 transition-colors ${
-                                            viewMode === "cards"
-                                                ? "bg-brand text-white shadow-xs"
-                                                : "text-muted-foreground hover:text-foreground"
-                                        }`}
+                                        onClick={() => {
+                                            setHeaderMenuOpen(false);
+                                            setIsImportModalOpen(true);
+                                        }}
+                                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-foreground hover:bg-surface-2 text-left cursor-pointer"
                                     >
-                                        <LayoutGrid className="h-3.5 w-3.5" />
-                                        <span>Cards</span>
+                                        <Upload className="h-3.5 w-3.5 text-indigo-500" />
+                                        Import Excel / CSV
                                     </button>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div className="grid grid-cols-7 gap-2">
-                            <select
-                                value={positionFilter}
-                                onChange={(e) => setPositionFilter(e.target.value)}
-                                className="h-8 rounded-lg border border-border bg-surface-2 px-2 text-xs font-semibold text-foreground"
-                            >
-                                <option value="ALL">All Positions</option>
-                                <option value="GK">Goalkeepers (GK)</option>
-                                <option value="DEF">Defenders (DEF)</option>
-                                <option value="MID">Midfielders (MID)</option>
-                                <option value="FWD">Forwards (FWD)</option>
-                                {ALL_RECRUIT_POSITIONS.map((pos) => (
-                                    <option key={pos} value={pos}>
-                                        Exact: {pos}
-                                    </option>
-                                ))}
-                            </select>
-
-                            <select
-                                value={stageFilter}
-                                onChange={(e) => setStageFilter(e.target.value)}
-                                className="h-8 rounded-lg border border-border bg-surface-2 px-2 text-xs font-semibold text-foreground"
-                            >
-                                <option value="ALL">All Pipeline Stages</option>
-                                {PIPELINE_STAGES.map((s) => (
-                                    <option key={s} value={s}>
-                                        {s}
-                                    </option>
-                                ))}
-                            </select>
-
-                            <select
-                                value={statusFilter}
-                                onChange={(e) => setStatusFilter(e.target.value)}
-                                className="h-8 rounded-lg border border-border bg-surface-2 px-2 text-xs font-semibold text-foreground"
-                            >
-                                <option value="ALL">Free Agent &amp; Attached</option>
-                                <option value="Unattached">Free Agents Only</option>
-                                <option value="Attached">Attached Only</option>
-                            </select>
-
-                            <select
-                                value={footFilter}
-                                onChange={(e) => setFootFilter(e.target.value)}
-                                className="h-8 rounded-lg border border-border bg-surface-2 px-2 text-xs font-semibold text-foreground"
-                            >
-                                <option value="ALL">Any Preferred Foot</option>
-                                <option value="Left">Left Footed</option>
-                                <option value="Right">Right Footed</option>
-                                <option value="Both">Both Feet</option>
-                            </select>
-
-                            <select
-                                value={minRatingFilter}
-                                onChange={(e) => setMinRatingFilter(Number(e.target.value))}
-                                className="h-8 rounded-lg border border-border bg-surface-2 px-2 text-xs font-semibold text-foreground"
-                            >
-                                <option value={0}>Any ★ Rating</option>
-                                <option value={5}>★★★★★ (5★ Only)</option>
-                                <option value={4}>★★★★☆ (4★ &amp; Up)</option>
-                                <option value={3}>★★★☆☆ (3★ &amp; Up)</option>
-                            </select>
-
-                            <select
-                                value={commuteFilter}
-                                onChange={(e) => setCommuteFilter(e.target.value)}
-                                className="h-8 rounded-lg border border-border bg-surface-2 px-2 text-xs font-semibold text-foreground"
-                            >
-                                <option value="ALL">Any Commute</option>
-                                {COMMUTE_OPTIONS.map((c) => (
-                                    <option key={c} value={c}>
-                                        {c}
-                                    </option>
-                                ))}
-                            </select>
-
-                            <div className="flex items-center gap-1.5">
-                                <button
-                                    type="button"
-                                    onClick={() => setOnlyTrialists((v) => !v)}
-                                    className={`flex-1 h-8 px-2 rounded-lg border text-xs font-bold transition-colors truncate ${
-                                        onlyTrialists
-                                            ? "bg-amber-500/20 text-amber-400 border-amber-500/40"
-                                            : "bg-surface-2 text-muted-foreground border-border hover:text-foreground"
-                                    }`}
-                                >
-                                    {onlyTrialists ? "✓ On Trial" : "Trialists"}
-                                </button>
-                                {activeFilterCount > 0 && (
+                                    <div className="my-1 border-t border-border" />
                                     <button
                                         type="button"
-                                        onClick={resetAllFilters}
-                                        className="h-8 px-2 rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-400 text-xs font-bold hover:bg-rose-500/20"
-                                        title="Clear all active filters"
+                                        onClick={() => {
+                                            setHeaderMenuOpen(false);
+                                            exportRecruitsToExcelXLS(filteredRecruits, settings.name);
+                                        }}
+                                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-foreground hover:bg-surface-2 text-left cursor-pointer"
                                     >
-                                        <X className="h-3.5 w-3.5" />
+                                        <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-500" />
+                                        Export Excel (.xls)
                                     </button>
-                                )}
-                            </div>
-                        </div>
-
-                        {/* Clickable Position Filter Chips & Quick-Sort Bar */}
-                        <div className="pt-2 border-t border-border/60 flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
-                            {/* Quick-Click Position Pills */}
-                            <div className="flex items-center gap-1 flex-wrap">
-                                <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground mr-1">
-                                    Position:
-                                </span>
-                                {(
-                                    [
-                                        { id: "ALL", label: "All", activeCls: "bg-brand text-white border-brand" },
-                                        {
-                                            id: "GK",
-                                            label: "GK",
-                                            activeCls: "bg-amber-500 text-slate-950 border-amber-400",
-                                        },
-                                        {
-                                            id: "DEF",
-                                            label: "DEF",
-                                            activeCls: "bg-sky-500 text-slate-950 border-sky-400",
-                                        },
-                                        {
-                                            id: "MID",
-                                            label: "MID",
-                                            activeCls: "bg-emerald-500 text-slate-950 border-emerald-400",
-                                        },
-                                        {
-                                            id: "FWD",
-                                            label: "FWD",
-                                            activeCls: "bg-rose-500 text-white border-rose-400",
-                                        },
-                                    ] as const
-                                ).map((u) => {
-                                    const isSel = positionFilter === u.id;
-                                    return (
-                                        <button
-                                            key={u.id}
-                                            type="button"
-                                            onClick={() =>
-                                                setPositionFilter(isSel && u.id !== "ALL" ? "ALL" : u.id)
-                                            }
-                                            className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border transition-all ${
-                                                isSel
-                                                    ? `${u.activeCls} shadow-xs`
-                                                    : "bg-surface-2 text-muted-foreground border-border hover:text-foreground"
-                                            }`}
-                                        >
-                                            {u.label} ({positionCounts[u.id] || 0})
-                                        </button>
-                                    );
-                                })}
-
-                                <span className="text-border mx-0.5">|</span>
-
-                                {["RB", "CB", "LB", "CDM", "CM", "CAM", "RW", "LW", "CF", "ST"].map((exactPos) => {
-                                    const isSel = positionFilter === exactPos;
-                                    return (
-                                        <button
-                                            key={exactPos}
-                                            type="button"
-                                            onClick={() => setPositionFilter(isSel ? "ALL" : exactPos)}
-                                            className={`px-2 py-1 rounded-md text-[10px] font-bold border transition-all ${
-                                                isSel
-                                                    ? "bg-brand/20 text-brand border-brand/50"
-                                                    : "bg-surface-2/70 text-muted-foreground border-border hover:text-foreground"
-                                            }`}
-                                            title={`Filter by ${exactPos}`}
-                                        >
-                                            {exactPos}
-                                            {positionCounts[exactPos] ? ` (${positionCounts[exactPos]})` : ""}
-                                        </button>
-                                    );
-                                })}
-                            </div>
-
-                            {/* Quick-Click Sort Pills */}
-                            <div className="flex items-center gap-1 flex-wrap">
-                                <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground mr-1">
-                                    Click to Sort:
-                                </span>
-                                {(
-                                    [
-                                        { id: "position", label: "Position" },
-                                        { id: "rating", label: "★ Rating" },
-                                        { id: "name", label: "Player" },
-                                        { id: "age", label: "Age" },
-                                        { id: "stage", label: "Stage" },
-                                        { id: "club", label: "Club" },
-                                        { id: "commute", label: "Commute" },
-                                    ] as { id: RecruitSortField; label: string }[]
-                                ).map((sOpt) => {
-                                    const isActive = sortBy === sOpt.id;
-                                    return (
-                                        <button
-                                            key={sOpt.id}
-                                            type="button"
-                                            onClick={() => handleSortSelect(sOpt.id)}
-                                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border flex items-center gap-1 transition-all ${
-                                                isActive
-                                                    ? "bg-brand/15 text-brand border-brand/40 shadow-xs"
-                                                    : "bg-surface-2 text-muted-foreground border-border hover:text-foreground"
-                                            }`}
-                                        >
-                                            <span>{sOpt.label}</span>
-                                            {isActive ? (
-                                                sortDirection === "asc" ? (
-                                                    <ArrowUp className="h-3 w-3" />
-                                                ) : (
-                                                    <ArrowDown className="h-3 w-3" />
-                                                )
-                                            ) : (
-                                                <ArrowUpDown className="h-2.5 w-2.5 opacity-40" />
-                                            )}
-                                        </button>
-                                    );
-                                })}
-                            </div>
-                        </div>
-
-                        <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-0.5">
-                            <span>
-                                Showing <strong className="text-foreground">{filteredRecruits.length}</strong> of{" "}
-                                <strong className="text-foreground">{recruits.length}</strong> recruitment targets
-                            </span>
-                            {compareIds.length > 0 && (
-                                <div className="flex items-center gap-2">
-                                    <span className="text-amber-400 font-bold">
-                                        {compareIds.length} selected for comparison
-                                    </span>
-                                    <Button
-                                        size="sm"
-                                        variant="secondary"
-                                        onClick={() => openComparisonModal()}
-                                        className="h-6 px-2 text-[10px] font-bold"
-                                    >
-                                        Open Comparison
-                                    </Button>
                                     <button
                                         type="button"
-                                        onClick={() => setCompareIds([])}
-                                        className="text-[10px] text-muted-foreground hover:text-foreground underline"
+                                        onClick={() => {
+                                            setHeaderMenuOpen(false);
+                                            exportRecruitsToCSV(filteredRecruits, settings.name);
+                                        }}
+                                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-foreground hover:bg-surface-2 text-left cursor-pointer"
                                     >
-                                        Clear
+                                        <Download className="h-3.5 w-3.5 text-sky-500" />
+                                        Export CSV
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setHeaderMenuOpen(false);
+                                            handleExportPDF();
+                                        }}
+                                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-foreground hover:bg-surface-2 text-left cursor-pointer"
+                                    >
+                                        <FileDown className="h-3.5 w-3.5 text-rose-500" />
+                                        PDF Report
                                     </button>
                                 </div>
                             )}
                         </div>
-                    </CardContent>
-                </Card>
+                    </div>
+                </div>
+
+                {isCompareMode && (
+                    <div className="rounded-xl border border-brand/35 bg-brand/10 px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
+                        <span className="font-semibold text-foreground">
+                            <strong>Compare Mode:</strong> Tick up to 2 targets below ({compareIds.length}/2 selected), or open the comparison view directly.
+                        </span>
+                        <div className="flex items-center gap-2 shrink-0">
+                            <Button
+                                type="button"
+                                size="sm"
+                                onClick={() => openComparisonModal()}
+                                className="h-8 px-3 text-xs font-extrabold bg-brand hover:bg-brand/90 text-white"
+                            >
+                                <GitCompare className="h-3.5 w-3.5 mr-1.5" />
+                                Compare Side-by-Side
+                            </Button>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => {
+                                    setIsCompareMode(false);
+                                    setCompareIds([]);
+                                }}
+                                className="h-8 px-2.5 text-xs font-bold border-border bg-surface-1"
+                            >
+                                Done
+                            </Button>
+                        </div>
+                    </div>
+                )}
+
+                {/* Single Clean Toolbar Row: Position Pills + Search + Filter Popover + View Toggle */}
+                <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2 border-b border-border">
+                    <div className="inline-flex items-center gap-1 bg-surface-1 p-1 rounded-xl border border-border">
+                        {(
+                            [
+                                { id: "ALL", label: "All" },
+                                { id: "GK", label: "GK" },
+                                { id: "DEF", label: "DEF" },
+                                { id: "MID", label: "MID" },
+                                { id: "FWD", label: "FWD" },
+                            ] as const
+                        ).map((u) => {
+                            const isSel = positionFilter === u.id;
+                            return (
+                                <button
+                                    key={u.id}
+                                    type="button"
+                                    onClick={() => setPositionFilter(isSel && u.id !== "ALL" ? "ALL" : u.id)}
+                                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                                        isSel
+                                            ? "bg-brand text-white shadow-xs"
+                                            : "text-muted-foreground hover:text-foreground"
+                                    }`}
+                                >
+                                    {u.label}
+                                </button>
+                            );
+                        })}
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-1 sm:justify-end">
+                        <div className="relative flex-1 sm:max-w-[250px]">
+                            <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground pointer-events-none" />
+                            <Input
+                                placeholder="Search targets..."
+                                className="pl-9 pr-7 h-9 text-xs bg-surface-1 border-border"
+                                value={searchTerm}
+                                onChange={(e) => setSearchTerm(e.target.value)}
+                            />
+                            {searchTerm && (
+                                <button
+                                    type="button"
+                                    onClick={() => setSearchTerm("")}
+                                    className="absolute right-2.5 top-2.5 text-xs text-muted-foreground hover:text-foreground font-bold"
+                                >
+                                    ✕
+                                </button>
+                            )}
+                        </div>
+
+                        <div className="relative" ref={filterPopoverRef}>
+                            <button
+                                type="button"
+                                onClick={() => setFilterPopoverOpen((v) => !v)}
+                                className={`h-9 px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+                                    filterPopoverOpen || popoverFilterCount > 0
+                                        ? "bg-brand/15 text-brand border-brand/40"
+                                        : "bg-surface-1 text-foreground border-border hover:bg-surface-2"
+                                }`}
+                            >
+                                <Filter className="h-3.5 w-3.5" />
+                                <span>Filter{popoverFilterCount > 0 ? ` (${popoverFilterCount})` : ""}</span>
+                                <ChevronDown className="h-3.5 w-3.5 opacity-70" />
+                            </button>
+
+                            {filterPopoverOpen && (
+                                <div className="absolute right-0 mt-1.5 w-80 rounded-2xl border border-border bg-surface-1 shadow-xl p-3.5 z-50 space-y-3 text-xs">
+                                    <div className="flex items-center justify-between">
+                                        <span className="font-extrabold text-foreground">Filter &amp; Sort</span>
+                                        {popoverFilterCount > 0 && (
+                                            <button
+                                                type="button"
+                                                onClick={resetAllFilters}
+                                                className="text-[11px] font-bold text-brand hover:underline"
+                                            >
+                                                Reset all
+                                            </button>
+                                        )}
+                                    </div>
+
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <div className="space-y-1">
+                                            <label className="text-[10px] font-bold uppercase text-muted-foreground">Stage</label>
+                                            <select
+                                                value={stageFilter}
+                                                onChange={(e) => setStageFilter(e.target.value)}
+                                                className="w-full h-8 rounded-lg border border-border bg-surface-2 px-2 text-xs font-semibold text-foreground"
+                                            >
+                                                <option value="ALL">All Stages</option>
+                                                {PIPELINE_STAGES.map((s) => (
+                                                    <option key={s} value={s}>
+                                                        {s} ({stageCounts[s] || 0})
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+
+                                        <div className="space-y-1">
+                                            <label className="text-[10px] font-bold uppercase text-muted-foreground">Exact Position</label>
+                                            <select
+                                                value={positionFilter}
+                                                onChange={(e) => setPositionFilter(e.target.value)}
+                                                className="w-full h-8 rounded-lg border border-border bg-surface-2 px-2 text-xs font-semibold text-foreground"
+                                            >
+                                                <option value="ALL">All Positions</option>
+                                                <option value="GK">Goalkeepers (GK)</option>
+                                                <option value="DEF">Defenders (DEF)</option>
+                                                <option value="MID">Midfielders (MID)</option>
+                                                <option value="FWD">Forwards (FWD)</option>
+                                                {ALL_RECRUIT_POSITIONS.map((pos) => (
+                                                    <option key={pos} value={pos}>
+                                                        {pos}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+
+                                        <div className="space-y-1">
+                                            <label className="text-[10px] font-bold uppercase text-muted-foreground">Status</label>
+                                            <select
+                                                value={statusFilter}
+                                                onChange={(e) => setStatusFilter(e.target.value)}
+                                                className="w-full h-8 rounded-lg border border-border bg-surface-2 px-2 text-xs font-semibold text-foreground"
+                                            >
+                                                <option value="ALL">All</option>
+                                                <option value="Unattached">Free Agents</option>
+                                                <option value="Attached">Attached</option>
+                                            </select>
+                                        </div>
+
+                                        <div className="space-y-1">
+                                            <label className="text-[10px] font-bold uppercase text-muted-foreground">Foot</label>
+                                            <select
+                                                value={footFilter}
+                                                onChange={(e) => setFootFilter(e.target.value)}
+                                                className="w-full h-8 rounded-lg border border-border bg-surface-2 px-2 text-xs font-semibold text-foreground"
+                                            >
+                                                <option value="ALL">Any Foot</option>
+                                                <option value="Right">Right</option>
+                                                <option value="Left">Left</option>
+                                                <option value="Both">Both</option>
+                                            </select>
+                                        </div>
+
+                                        <div className="space-y-1">
+                                            <label className="text-[10px] font-bold uppercase text-muted-foreground">Min Rating</label>
+                                            <select
+                                                value={minRatingFilter}
+                                                onChange={(e) => setMinRatingFilter(Number(e.target.value))}
+                                                className="w-full h-8 rounded-lg border border-border bg-surface-2 px-2 text-xs font-semibold text-foreground"
+                                            >
+                                                <option value={0}>Any ★</option>
+                                                <option value={5}>5★ Only</option>
+                                                <option value={4}>4★ &amp; Up</option>
+                                                <option value={3}>3★ &amp; Up</option>
+                                            </select>
+                                        </div>
+
+                                        <div className="space-y-1">
+                                            <label className="text-[10px] font-bold uppercase text-muted-foreground">Commute</label>
+                                            <select
+                                                value={commuteFilter}
+                                                onChange={(e) => setCommuteFilter(e.target.value)}
+                                                className="w-full h-8 rounded-lg border border-border bg-surface-2 px-2 text-xs font-semibold text-foreground"
+                                            >
+                                                <option value="ALL">Any</option>
+                                                {COMMUTE_OPTIONS.map((c) => (
+                                                    <option key={c} value={c}>
+                                                        {c}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                    </div>
+
+                                    <div className="pt-2 border-t border-border space-y-2">
+                                        <div className="flex items-center gap-1.5">
+                                            <select
+                                                value={sortBy}
+                                                onChange={(e) => handleSortSelect(e.target.value as RecruitSortField)}
+                                                className="flex-1 h-8 rounded-lg border border-border bg-surface-2 px-2 text-xs font-semibold text-foreground"
+                                            >
+                                                <option value="position">Sort: Position (GK → ST)</option>
+                                                <option value="rating">Sort: Highest ★ Rating</option>
+                                                <option value="name">Sort: Name (A–Z)</option>
+                                                <option value="age">Sort: Age</option>
+                                                <option value="stage">Sort: Pipeline Stage</option>
+                                                <option value="club">Sort: Club / Status</option>
+                                                <option value="commute">Sort: Commute</option>
+                                                <option value="recent">Sort: Recently Updated</option>
+                                            </select>
+                                            <button
+                                                type="button"
+                                                onClick={() => setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"))}
+                                                className="h-8 px-2.5 rounded-lg border border-border bg-surface-2 text-xs font-bold text-foreground hover:bg-surface-1 flex items-center gap-1"
+                                            >
+                                                {sortDirection === "asc" ? (
+                                                    <ArrowUp className="h-3.5 w-3.5 text-brand" />
+                                                ) : (
+                                                    <ArrowDown className="h-3.5 w-3.5 text-brand" />
+                                                )}
+                                                <span>{sortDirection === "asc" ? "Asc" : "Desc"}</span>
+                                            </button>
+                                        </div>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => setOnlyTrialists((v) => !v)}
+                                            className={`w-full h-8 rounded-lg border text-xs font-bold transition-colors ${
+                                                onlyTrialists
+                                                    ? "bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-500/40"
+                                                    : "bg-surface-2 text-muted-foreground border-border hover:text-foreground"
+                                            }`}
+                                        >
+                                            {onlyTrialists ? "✓ Showing Active Trialists Only" : "Filter: Active Trialists Only"}
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="inline-flex rounded-xl border border-border bg-surface-1 p-1 shrink-0">
+                            <button
+                                type="button"
+                                onClick={() => setViewMode("table")}
+                                className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                                    viewMode === "table"
+                                        ? "bg-brand text-white shadow-xs"
+                                        : "text-muted-foreground hover:text-foreground"
+                                }`}
+                                title="Table view"
+                            >
+                                <TableIcon className="h-3.5 w-3.5" />
+                                <span>Table</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setViewMode("cards")}
+                                className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                                    viewMode === "cards"
+                                        ? "bg-brand text-white shadow-xs"
+                                        : "text-muted-foreground hover:text-foreground"
+                                }`}
+                                title="Cards view"
+                            >
+                                <LayoutGrid className="h-3.5 w-3.5" />
+                                <span>Cards</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
             </div>
 
             {/* ================================================================= */}
@@ -2131,7 +1921,7 @@ export default function RecruitmentPage() {
                         <table className="w-full text-left border-collapse text-xs">
                             <thead>
                                 <tr className="border-b border-border bg-surface-2/80 text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground select-none">
-                                    <th className="p-3 w-8 text-center">Cmp</th>
+                                    {isCompareMode && <th className="p-3 w-8 text-center">Cmp</th>}
                                     <th className="p-3">
                                         <button
                                             type="button"
@@ -2265,7 +2055,7 @@ export default function RecruitmentPage() {
                             <tbody className="divide-y divide-border">
                                 {filteredRecruits.length === 0 ? (
                                     <tr>
-                                        <td colSpan={9} className="p-8 text-center text-muted-foreground">
+                                        <td colSpan={isCompareMode ? 9 : 8} className="p-8 text-center text-muted-foreground">
                                             No recruitment targets match your current filters.
                                         </td>
                                     </tr>
@@ -2276,26 +2066,28 @@ export default function RecruitmentPage() {
                                         const unitOrder = getPositionUnitOrder(recruit.primaryPosition);
                                         const posBadgeClass =
                                             unitOrder === 1
-                                                ? "bg-amber-500/15 text-amber-400 border-amber-500/30"
+                                                ? "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30"
                                                 : unitOrder === 2
-                                                ? "bg-sky-500/15 text-sky-400 border-sky-500/30"
+                                                ? "bg-sky-500/15 text-sky-700 dark:text-sky-400 border-sky-500/30"
                                                 : unitOrder === 3
-                                                ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
-                                                : "bg-rose-500/15 text-rose-400 border-rose-500/30";
+                                                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30"
+                                                : "bg-rose-500/15 text-rose-700 dark:text-rose-400 border-rose-500/30";
                                         return (
                                             <tr
                                                 key={recruit.id}
                                                 className="hover:bg-surface-2/40 transition-colors"
                                             >
-                                                <td className="p-3 text-center">
-                                                    <input
-                                                        type="checkbox"
-                                                        checked={isCompared}
-                                                        onChange={() => toggleCompareRecruit(recruit.id)}
-                                                        title="Select for side-by-side comparison"
-                                                        className="h-3.5 w-3.5 rounded border-border accent-red-600 cursor-pointer"
-                                                    />
-                                                </td>
+                                                {isCompareMode && (
+                                                    <td className="p-3 text-center">
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={isCompared}
+                                                            onChange={() => toggleCompareRecruit(recruit.id)}
+                                                            title="Select for side-by-side comparison"
+                                                            className="h-3.5 w-3.5 rounded border-border accent-red-600 cursor-pointer"
+                                                        />
+                                                    </td>
+                                                )}
                                                 <td className="p-3">
                                                     <button
                                                         type="button"
@@ -2373,12 +2165,12 @@ export default function RecruitmentPage() {
                                                                 pipelineStage: e.target.value as RecruitPipelineStage,
                                                             })
                                                         }
-                                                        className={`rounded-md border px-2 py-1 text-[10px] font-bold bg-slate-900 ${getPipelineBadgeStyle(
+                                                        className={`rounded-lg border px-2 py-1 text-[11px] font-bold bg-surface-1 ${getPipelineBadgeStyle(
                                                             recruit.pipelineStage
                                                         )}`}
                                                     >
                                                         {PIPELINE_STAGES.map((st) => (
-                                                            <option key={st} value={st} className="bg-slate-900 text-white">
+                                                            <option key={st} value={st} className="bg-surface-1 text-foreground">
                                                                 {st}
                                                             </option>
                                                         ))}
@@ -2566,22 +2358,24 @@ export default function RecruitmentPage() {
                                                                             </div>
 
                                                                             <div className="flex items-center gap-1 shrink-0">
-                                                                                <button
-                                                                                    type="button"
-                                                                                    onClick={(e) => {
-                                                                                        e.stopPropagation();
-                                                                                        toggleCompareRecruit(recruit.id);
-                                                                                    }}
-                                                                                    className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition-colors flex items-center gap-1 ${
-                                                                                        isCompared
-                                                                                            ? "bg-brand text-white border-brand"
-                                                                                            : "bg-surface-2 text-muted-foreground border-border hover:text-foreground"
-                                                                                    }`}
-                                                                                    title="Compare player side-by-side"
-                                                                                >
-                                                                                    <GitCompare className="h-3 w-3" />
-                                                                                    {isCompared ? "Comparing" : "Compare"}
-                                                                                </button>
+                                                                                {isCompareMode && (
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={(e) => {
+                                                                                            e.stopPropagation();
+                                                                                            toggleCompareRecruit(recruit.id);
+                                                                                        }}
+                                                                                        className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition-colors flex items-center gap-1 ${
+                                                                                            isCompared
+                                                                                                ? "bg-brand text-white border-brand"
+                                                                                                : "bg-surface-2 text-muted-foreground border-border hover:text-foreground"
+                                                                                        }`}
+                                                                                        title="Compare player side-by-side"
+                                                                                    >
+                                                                                        <GitCompare className="h-3 w-3" />
+                                                                                        {isCompared ? "Comparing" : "Compare"}
+                                                                                    </button>
+                                                                                )}
                                                                                 <button
                                                                                     type="button"
                                                                                     onClick={(e) => {
@@ -2807,44 +2601,32 @@ export default function RecruitmentPage() {
             )}
 
             {/* ================================================================= */}
-            {/* ADD / EDIT RECRUITMENT TARGET DIALOG (#5, #6, #7, #10, #11, #15)  */}
+            {/* UNIFIED ADD / EDIT TARGET DIALOG (Core Fields + More Details)     */}
             {/* ================================================================= */}
             <Dialog open={isDialogOpen} onOpenChange={(open) => !open && handleCloseDialog()}>
-                <DialogContent className="sm:max-w-[580px] max-h-[90vh] flex flex-col p-0 overflow-hidden bg-surface-1 border-border text-foreground">
-                    <DialogHeader className="p-5 pb-3 border-b border-border">
-                        <DialogTitle className="text-lg font-black">
-                            {editingRecruit ? `Edit Black Book Target: ${editingRecruit.name}` : "Add Player to Recruitment Black Book"}
+                <DialogContent className="sm:max-w-[560px] max-h-[90vh] flex flex-col p-0 overflow-hidden bg-surface-1 border-border text-foreground">
+                    <DialogHeader className="p-4 sm:p-5 pb-3 border-b border-border">
+                        <DialogTitle className="text-base sm:text-lg font-black">
+                            {editingRecruit ? `Edit Target: ${editingRecruit.name}` : "Add Recruitment Target"}
                         </DialogTitle>
                     </DialogHeader>
 
-                    <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
-                        {/* Row 1: Name & Age */}
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                            <div className="sm:col-span-2 space-y-1">
-                                <Label className="text-xs font-bold">Player Full Name *</Label>
-                                <Input
-                                    placeholder="e.g. Marcus Sterling"
-                                    value={formData.name}
-                                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                                    className="h-9 text-xs"
-                                />
-                            </div>
-                            <div className="space-y-1">
-                                <Label className="text-xs font-bold">Age</Label>
-                                <Input
-                                    type="number"
-                                    placeholder="22"
-                                    value={formData.age}
-                                    onChange={(e) => setFormData({ ...formData, age: e.target.value })}
-                                    className="h-9 text-xs"
-                                />
-                            </div>
+                    <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3.5 text-xs">
+                        {/* Core Row 1: Full Name */}
+                        <div className="space-y-1">
+                            <Label className="text-xs font-bold">Player Full Name *</Label>
+                            <Input
+                                placeholder="e.g. Marcus Sterling"
+                                value={formData.name}
+                                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                                className="h-9 text-xs"
+                            />
                         </div>
 
-                        {/* Row 2: Primary Pos, Secondary Pos, Preferred Foot (#5) */}
+                        {/* Core Row 2: Position, Foot, Star Rating */}
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                             <div className="space-y-1">
-                                <Label className="text-xs font-bold">Primary Position</Label>
+                                <Label className="text-xs font-bold">Position</Label>
                                 <select
                                     className="w-full h-9 rounded-md border border-border bg-surface-2 px-2.5 text-xs font-semibold"
                                     value={formData.primaryPosition}
@@ -2856,15 +2638,6 @@ export default function RecruitmentPage() {
                                         </option>
                                     ))}
                                 </select>
-                            </div>
-                            <div className="space-y-1">
-                                <Label className="text-xs font-bold">Secondary Position(s)</Label>
-                                <Input
-                                    placeholder="e.g. LW, CAM"
-                                    value={formData.secondaryPosition}
-                                    onChange={(e) => setFormData({ ...formData, secondaryPosition: e.target.value })}
-                                    className="h-9 text-xs"
-                                />
                             </div>
                             <div className="space-y-1">
                                 <Label className="text-xs font-bold">Preferred Foot</Label>
@@ -2883,12 +2656,8 @@ export default function RecruitmentPage() {
                                     <option value="Both">Both Feet</option>
                                 </select>
                             </div>
-                        </div>
-
-                        {/* Row 3: 5-Star Scout Rating (#10), Role, Pipeline Stage (#11) */}
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                             <div className="space-y-1">
-                                <Label className="text-xs font-bold">Scout Star Rating (1–5)</Label>
+                                <Label className="text-xs font-bold">Scout Rating</Label>
                                 <div className="h-9 px-2.5 rounded-md border border-border bg-surface-2 flex items-center gap-1">
                                     {[1, 2, 3, 4, 5].map((star) => (
                                         <button
@@ -2906,60 +2675,17 @@ export default function RecruitmentPage() {
                                             />
                                         </button>
                                     ))}
-                                    <span className="ml-auto text-[11px] font-bold text-amber-400">
+                                    <span className="ml-auto text-[11px] font-bold text-amber-500">
                                         {formData.starRating}/5
                                     </span>
                                 </div>
                             </div>
-
-                            <div className="space-y-1">
-                                <Label className="text-xs font-bold">Projected Squad Role</Label>
-                                <select
-                                    className="w-full h-9 rounded-md border border-border bg-surface-2 px-2.5 text-xs font-semibold"
-                                    value={formData.scoutedRole}
-                                    onChange={(e) =>
-                                        setFormData({
-                                            ...formData,
-                                            scoutedRole: e.target.value as Recruit["scoutedRole"],
-                                        })
-                                    }
-                                >
-                                    {RECRUIT_ROLES.map((role) => (
-                                        <option key={role} value={role}>
-                                            {role === "Star Player" ? "⭐ " : ""}
-                                            {role}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
-
-                            <div className="space-y-1">
-                                <Label className="text-xs font-bold">Pipeline Stage</Label>
-                                <select
-                                    className="w-full h-9 rounded-md border border-border bg-surface-2 px-2.5 text-xs font-semibold"
-                                    value={formData.pipelineStage}
-                                    onChange={(e) => {
-                                        const nextStage = e.target.value as RecruitPipelineStage;
-                                        setFormData({
-                                            ...formData,
-                                            pipelineStage: nextStage,
-                                            onTrial: nextStage === "On Trial" ? true : formData.onTrial,
-                                        });
-                                    }}
-                                >
-                                    {PIPELINE_STAGES.map((st) => (
-                                        <option key={st} value={st}>
-                                            {st}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
                         </div>
 
-                        {/* Row 4: Status, Current Club, Highest Level / Step (#7) */}
+                        {/* Core Row 3: Status, Current Club, Phone / WhatsApp */}
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                             <div className="space-y-1">
-                                <Label className="text-xs font-bold">Contract Status</Label>
+                                <Label className="text-xs font-bold">Status</Label>
                                 <select
                                     className="w-full h-9 rounded-md border border-border bg-surface-2 px-2.5 text-xs font-semibold"
                                     value={formData.status}
@@ -2970,11 +2696,10 @@ export default function RecruitmentPage() {
                                         })
                                     }
                                 >
-                                    <option value="Attached">Attached to Club</option>
-                                    <option value="Unattached">Unattached (Free Agent)</option>
+                                    <option value="Attached">Attached</option>
+                                    <option value="Unattached">Free Agent</option>
                                 </select>
                             </div>
-
                             <div className="space-y-1">
                                 <Label className="text-xs font-bold">Current Club</Label>
                                 <Input
@@ -2985,69 +2710,6 @@ export default function RecruitmentPage() {
                                     className="h-9 text-xs"
                                 />
                             </div>
-
-                            <div className="space-y-1">
-                                <Label className="text-xs font-bold">Highest Level / Step</Label>
-                                <Input
-                                    list="step-level-options"
-                                    placeholder="e.g. Step 5 / County Prem"
-                                    value={formData.highestLevel}
-                                    onChange={(e) => setFormData({ ...formData, highestLevel: e.target.value })}
-                                    className="h-9 text-xs"
-                                />
-                                <datalist id="step-level-options">
-                                    {STEP_LEVEL_OPTIONS.map((lvl) => (
-                                        <option key={lvl} value={lvl} />
-                                    ))}
-                                </datalist>
-                            </div>
-                        </div>
-
-                        {/* Row 5: Previous Clubs History (#7) */}
-                        <div className="space-y-1">
-                            <Label className="text-xs font-bold">Previous Clubs History</Label>
-                            <Input
-                                placeholder="e.g. Hendon U23, Wingate & Finchley, Edgware Town"
-                                value={formData.previousClubs}
-                                onChange={(e) => setFormData({ ...formData, previousClubs: e.target.value })}
-                                className="h-9 text-xs"
-                            />
-                        </div>
-
-                        {/* Row 6: Location & Commute Practicality (#15) */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div className="space-y-1">
-                                <Label className="text-xs font-bold">Location / Area</Label>
-                                <Input
-                                    placeholder="e.g. Camden, NW London"
-                                    value={formData.location}
-                                    onChange={(e) => setFormData({ ...formData, location: e.target.value })}
-                                    className="h-9 text-xs"
-                                />
-                            </div>
-                            <div className="space-y-1">
-                                <Label className="text-xs font-bold">Travel / Commute Practicality</Label>
-                                <select
-                                    className="w-full h-9 rounded-md border border-border bg-surface-2 px-2.5 text-xs font-semibold"
-                                    value={formData.commutePracticality}
-                                    onChange={(e) =>
-                                        setFormData({
-                                            ...formData,
-                                            commutePracticality: e.target.value as CommutePracticality,
-                                        })
-                                    }
-                                >
-                                    {COMMUTE_OPTIONS.map((c) => (
-                                        <option key={c} value={c}>
-                                            {c}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
-                        </div>
-
-                        {/* Row 7: Direct Contact Details & Socials (#6) */}
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 rounded-xl bg-surface-2/60 border border-border">
                             <div className="space-y-1">
                                 <Label className="text-xs font-bold flex items-center gap-1">
                                     <Phone className="h-3 w-3 text-emerald-500" /> Phone / WhatsApp
@@ -3056,53 +2718,210 @@ export default function RecruitmentPage() {
                                     placeholder="07700 900123"
                                     value={formData.phone}
                                     onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                                    className="h-8 text-xs"
-                                />
-                            </div>
-                            <div className="space-y-1">
-                                <Label className="text-xs font-bold flex items-center gap-1">
-                                    <Instagram className="h-3 w-3 text-pink-500" /> Instagram
-                                </Label>
-                                <Input
-                                    placeholder="@playerhandle"
-                                    value={formData.instagram}
-                                    onChange={(e) => setFormData({ ...formData, instagram: e.target.value })}
-                                    className="h-8 text-xs"
-                                />
-                            </div>
-                            <div className="space-y-1">
-                                <Label className="text-xs font-bold flex items-center gap-1">
-                                    <Mail className="h-3 w-3 text-sky-500" /> Email
-                                </Label>
-                                <Input
-                                    placeholder="player@email.com"
-                                    value={formData.email}
-                                    onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                                    className="h-8 text-xs"
+                                    className="h-9 text-xs"
                                 />
                             </div>
                         </div>
 
-                        {/* Row 8: Connection & Notes */}
+                        {/* Core Row 4: Scouting Notes */}
                         <div className="space-y-1">
-                            <Label className="text-xs font-bold">Connection to Club / Referral</Label>
-                            <Input
-                                placeholder="e.g. Friend of Kieran Ali, scouted vs Stonewall, former academy teammate..."
-                                value={formData.clubConnection}
-                                onChange={(e) => setFormData({ ...formData, clubConnection: e.target.value })}
-                                className="h-9 text-xs"
-                            />
-                        </div>
-
-                        <div className="space-y-1">
-                            <Label className="text-xs font-bold">Scouting Report &amp; Manager Notes</Label>
+                            <Label className="text-xs font-bold">Scouting Notes</Label>
                             <Textarea
                                 value={formData.notes}
                                 onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-                                className="h-24 text-xs"
-                                placeholder="Strengths, weaknesses, character, wage/expenses expectations, availability..."
+                                className="h-20 text-xs"
+                                placeholder="Strengths, weaknesses, availability, or referral..."
                             />
                         </div>
+
+                        {/* Progressive Disclosure Toggle */}
+                        <div className="pt-1">
+                            <button
+                                type="button"
+                                onClick={() => setShowMoreFormDetails((v) => !v)}
+                                className="inline-flex items-center gap-1.5 text-xs font-bold text-brand hover:underline"
+                            >
+                                <ChevronDown
+                                    className={`h-3.5 w-3.5 transition-transform ${showMoreFormDetails ? "rotate-180" : ""}`}
+                                />
+                                {showMoreFormDetails
+                                    ? "Hide extra details"
+                                    : "More details (age, secondary pos, step/level, previous clubs, location, socials)"}
+                            </button>
+                        </div>
+
+                        {showMoreFormDetails && (
+                            <div className="space-y-3.5 pt-2 border-t border-border">
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                    <div className="space-y-1">
+                                        <Label className="text-xs font-bold">Age</Label>
+                                        <Input
+                                            type="number"
+                                            placeholder="22"
+                                            value={formData.age}
+                                            onChange={(e) => setFormData({ ...formData, age: e.target.value })}
+                                            className="h-9 text-xs"
+                                        />
+                                    </div>
+                                    <div className="space-y-1">
+                                        <Label className="text-xs font-bold">Secondary Pos</Label>
+                                        <Input
+                                            placeholder="e.g. LW, CAM"
+                                            value={formData.secondaryPosition}
+                                            onChange={(e) =>
+                                                setFormData({ ...formData, secondaryPosition: e.target.value })
+                                            }
+                                            className="h-9 text-xs"
+                                        />
+                                    </div>
+                                    <div className="space-y-1">
+                                        <Label className="text-xs font-bold">Pipeline Stage</Label>
+                                        <select
+                                            className="w-full h-9 rounded-md border border-border bg-surface-2 px-2.5 text-xs font-semibold"
+                                            value={formData.pipelineStage}
+                                            onChange={(e) => {
+                                                const nextStage = e.target.value as RecruitPipelineStage;
+                                                setFormData({
+                                                    ...formData,
+                                                    pipelineStage: nextStage,
+                                                    onTrial: nextStage === "On Trial" ? true : formData.onTrial,
+                                                });
+                                            }}
+                                        >
+                                            {PIPELINE_STAGES.map((st) => (
+                                                <option key={st} value={st}>
+                                                    {st}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div className="space-y-1">
+                                        <Label className="text-xs font-bold">Projected Squad Role</Label>
+                                        <select
+                                            className="w-full h-9 rounded-md border border-border bg-surface-2 px-2.5 text-xs font-semibold"
+                                            value={formData.scoutedRole}
+                                            onChange={(e) =>
+                                                setFormData({
+                                                    ...formData,
+                                                    scoutedRole: e.target.value as Recruit["scoutedRole"],
+                                                })
+                                            }
+                                        >
+                                            {RECRUIT_ROLES.map((role) => (
+                                                <option key={role} value={role}>
+                                                    {role === "Star Player" ? "⭐ " : ""}
+                                                    {role}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                    <div className="space-y-1">
+                                        <Label className="text-xs font-bold">Highest Level / Step</Label>
+                                        <Input
+                                            list="step-level-options"
+                                            placeholder="e.g. Step 5 / County Prem"
+                                            value={formData.highestLevel}
+                                            onChange={(e) =>
+                                                setFormData({ ...formData, highestLevel: e.target.value })
+                                            }
+                                            className="h-9 text-xs"
+                                        />
+                                        <datalist id="step-level-options">
+                                            {STEP_LEVEL_OPTIONS.map((lvl) => (
+                                                <option key={lvl} value={lvl} />
+                                            ))}
+                                        </datalist>
+                                    </div>
+                                </div>
+
+                                <div className="space-y-1">
+                                    <Label className="text-xs font-bold">Previous Clubs</Label>
+                                    <Input
+                                        placeholder="e.g. Hendon U23, Wingate & Finchley"
+                                        value={formData.previousClubs}
+                                        onChange={(e) =>
+                                            setFormData({ ...formData, previousClubs: e.target.value })
+                                        }
+                                        className="h-9 text-xs"
+                                    />
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div className="space-y-1">
+                                        <Label className="text-xs font-bold">Location / Area</Label>
+                                        <Input
+                                            placeholder="e.g. Camden, NW London"
+                                            value={formData.location}
+                                            onChange={(e) =>
+                                                setFormData({ ...formData, location: e.target.value })
+                                            }
+                                            className="h-9 text-xs"
+                                        />
+                                    </div>
+                                    <div className="space-y-1">
+                                        <Label className="text-xs font-bold">Commute</Label>
+                                        <select
+                                            className="w-full h-9 rounded-md border border-border bg-surface-2 px-2.5 text-xs font-semibold"
+                                            value={formData.commutePracticality}
+                                            onChange={(e) =>
+                                                setFormData({
+                                                    ...formData,
+                                                    commutePracticality: e.target.value as CommutePracticality,
+                                                })
+                                            }
+                                        >
+                                            {COMMUTE_OPTIONS.map((c) => (
+                                                <option key={c} value={c}>
+                                                    {c}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div className="space-y-1">
+                                        <Label className="text-xs font-bold flex items-center gap-1">
+                                            <Instagram className="h-3 w-3 text-pink-500" /> Instagram
+                                        </Label>
+                                        <Input
+                                            placeholder="@playerhandle"
+                                            value={formData.instagram}
+                                            onChange={(e) =>
+                                                setFormData({ ...formData, instagram: e.target.value })
+                                            }
+                                            className="h-9 text-xs"
+                                        />
+                                    </div>
+                                    <div className="space-y-1">
+                                        <Label className="text-xs font-bold flex items-center gap-1">
+                                            <Mail className="h-3 w-3 text-sky-500" /> Email
+                                        </Label>
+                                        <Input
+                                            placeholder="player@email.com"
+                                            value={formData.email}
+                                            onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                                            className="h-9 text-xs"
+                                        />
+                                    </div>
+                                </div>
+
+                                <div className="space-y-1">
+                                    <Label className="text-xs font-bold">Club Connection / Referral</Label>
+                                    <Input
+                                        placeholder="e.g. Friend of Kieran Ali, scouted vs Stonewall..."
+                                        value={formData.clubConnection}
+                                        onChange={(e) =>
+                                            setFormData({ ...formData, clubConnection: e.target.value })
+                                        }
+                                        className="h-9 text-xs"
+                                    />
+                                </div>
+                            </div>
+                        )}
                     </div>
 
                     <DialogFooter className="p-4 border-t border-border bg-surface-2/40 flex justify-end gap-2">
@@ -3113,9 +2932,9 @@ export default function RecruitmentPage() {
                             type="button"
                             size="sm"
                             onClick={handleAddOrEdit}
-                            className="bg-red-600 hover:bg-red-700 text-white font-bold"
+                            className="bg-brand hover:bg-brand/90 text-white font-bold"
                         >
-                            {editingRecruit ? "Save Changes" : "Save to Black Book"}
+                            {editingRecruit ? "Save Changes" : "Save Target"}
                         </Button>
                     </DialogFooter>
                 </DialogContent>

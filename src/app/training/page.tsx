@@ -165,9 +165,11 @@ export default function TrainingPage() {
     const [activeShareSession, setActiveShareSession] = useState<TrainingSession | null>(null);
     const [includeVenue, setIncludeVenue] = useState(true);
     const [includeTopic, setIncludeTopic] = useState(true);
+    const [includeRsvpLink, setIncludeRsvpLink] = useState(true);
     const [includeNotes, setIncludeNotes] = useState(true);
     const [additionalNotes, setAdditionalNotes] = useState("");
     const [copyStatus, setCopyStatus] = useState<"idle" | "copied">("idle");
+    const [quickCopiedNextWa, setQuickCopiedNextWa] = useState(false);
 
     // Amend Player Start Date & Backfill Sessions State
     const [editingStartDatePlayer, setEditingStartDatePlayer] = useState<any | null>(null);
@@ -216,6 +218,7 @@ export default function TrainingPage() {
         if (!error && data) {
             setSessions(data.map((s: any) => ({
                 id: s.id,
+                event_token: s.event_token,
                 date: s.date,
                 time: s.time,
                 location: s.location,
@@ -223,7 +226,7 @@ export default function TrainingPage() {
                 topic: s.topic,
                 attendance: s.attendance || [],
                 notes: s.notes
-            })));
+            } as any)));
         }
     };
 
@@ -614,39 +617,78 @@ export default function TrainingPage() {
         setActiveShareSession(session);
         setIncludeVenue(true);
         setIncludeTopic(true);
+        setIncludeRsvpLink(true);
         setIncludeNotes(true);
         setAdditionalNotes("");
         setCopyStatus("idle");
     };
 
-    const getTrainingGeneratedPollText = () => {
-        if (!activeShareSession) return "";
+    const buildTrainingPollMessage = (
+        targetSession: TrainingSession,
+        opts?: { venue?: boolean; topic?: boolean; rsvpLink?: boolean; notes?: string }
+    ) => {
+        const showVenue = opts?.venue ?? true;
+        const showTopic = opts?.topic ?? true;
+        const showRsvp = opts?.rsvpLink ?? true;
+        const customNotes = (opts?.notes ?? "").trim();
 
-        let parts: string[] = [];
-        parts.push("\u26BD TRAINING AVAILABILITY");
+        const parts: string[] = [];
+        parts.push(`\u26BD *TRAINING AVAILABILITY — ${(settings.name || "CLUBFLOW").toUpperCase()}*`);
 
-        let details: string[] = [];
-        const dateFormatted = formatTrainingDate(activeShareSession.date);
+        const details: string[] = [];
+        const dateFormatted = formatTrainingDate(targetSession.date);
         details.push(`\ud83d\udcc5 ${dateFormatted}`);
 
-        const timeInfo = formatTime12h(activeShareSession.time);
+        const timeInfo = formatTime12h(targetSession.time);
         details.push(`${timeInfo.emoji} ${timeInfo.time}`);
 
-        if (includeVenue && activeShareSession.location) {
-            details.push(`\ud83d\udccd ${activeShareSession.location}`);
+        if (showVenue && targetSession.location) {
+            details.push(`\ud83d\udccd ${targetSession.location}`);
         }
 
-        if (includeTopic && activeShareSession.topic) {
-            details.push(`\ud83d\udccb Topic: ${activeShareSession.topic}`);
+        if (showTopic && targetSession.topic) {
+            details.push(`\ud83d\udccb Topic: ${targetSession.topic}`);
         }
 
         parts.push(details.join("\n"));
 
-        if (includeNotes && additionalNotes.trim()) {
-            parts.push(additionalNotes.trim());
+        if (customNotes) {
+            parts.push(customNotes);
+        }
+
+        if (showRsvp) {
+            const origin = typeof window !== "undefined" ? window.location.origin : "https://clubflow.org.uk";
+            const token = (targetSession as any).event_token || targetSession.id;
+            parts.push(`\ud83d\udc47 *Tap to confirm attendance (no login):*\n${origin}/respond/${token}`);
         }
 
         return parts.join("\n\n");
+    };
+
+    const getTrainingGeneratedPollText = () => {
+        if (!activeShareSession) return "";
+        return buildTrainingPollMessage(activeShareSession, {
+            venue: includeVenue,
+            topic: includeTopic,
+            rsvpLink: includeRsvpLink,
+            notes: includeNotes ? additionalNotes : "",
+        });
+    };
+
+    const handleQuickCopyNextSessionWa = async (targetSession: TrainingSession) => {
+        const text = buildTrainingPollMessage(targetSession);
+        try {
+            await navigator.clipboard.writeText(text);
+            setQuickCopiedNextWa(true);
+            setTimeout(() => setQuickCopiedNextWa(false), 2500);
+        } catch (err) {
+            console.error("Failed to copy text:", err);
+        }
+    };
+
+    const handleQuickOpenNextSessionWa = (targetSession: TrainingSession) => {
+        const text = buildTrainingPollMessage(targetSession);
+        window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`, "_blank");
     };
 
     const handleCopyTrainingShareText = () => {
@@ -1914,12 +1956,70 @@ export default function TrainingPage() {
                                                     </div>
                                                 </div>
                                                 
-                                                <div className="flex gap-3 pt-2">
+                                                <div className="flex flex-wrap gap-3 pt-2">
                                                     <Button className="bg-brand hover:bg-brand/90" asChild>
                                                         <Link href={`/training/${trueUpcomingSessions[0].id}`}>Manage Session</Link>
                                                     </Button>
                                                     <Button variant="outline" className="border-border text-foreground" onClick={() => handleEdit(trueUpcomingSessions[0])}>
                                                         <Pencil className="h-4 w-4 mr-2" /> Edit Session
+                                                    </Button>
+                                                </div>
+                                            </div>
+
+                                            {/* Right Col: Desktop Next Session WhatsApp Availability Card */}
+                                            <div className="md:w-[340px] lg:w-[380px] shrink-0 rounded-2xl border border-emerald-500/25 bg-surface-1 p-4 flex flex-col justify-between gap-3">
+                                                <div className="space-y-2.5">
+                                                    <div className="flex items-center justify-between gap-2">
+                                                        <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                                                            <MessageCircle className="h-4 w-4" />
+                                                            WhatsApp Availability Poll
+                                                        </span>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleOpenShare(trueUpcomingSessions[0])}
+                                                            className="text-xs font-bold text-muted-foreground hover:text-foreground underline underline-offset-2"
+                                                        >
+                                                            Customise
+                                                        </button>
+                                                    </div>
+
+                                                    <div className="rounded-xl border border-border bg-background px-3 py-2.5 text-[11px] leading-relaxed font-mono text-foreground whitespace-pre-wrap max-h-[155px] overflow-y-auto">
+                                                        {buildTrainingPollMessage(trueUpcomingSessions[0])}
+                                                    </div>
+                                                </div>
+
+                                                <div className="grid grid-cols-2 gap-2">
+                                                    <Button
+                                                        type="button"
+                                                        variant="outline"
+                                                        size="sm"
+                                                        onClick={() => handleQuickCopyNextSessionWa(trueUpcomingSessions[0])}
+                                                        className={`h-9 text-xs font-bold ${
+                                                            quickCopiedNextWa
+                                                                ? "border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                                                : "border-border bg-background text-foreground"
+                                                        }`}
+                                                    >
+                                                        {quickCopiedNextWa ? (
+                                                            <>
+                                                                <Check className="h-3.5 w-3.5 mr-1.5" />
+                                                                Copied!
+                                                            </>
+                                                        ) : (
+                                                            <>
+                                                                <Copy className="h-3.5 w-3.5 mr-1.5 text-emerald-500" />
+                                                                Copy Poll
+                                                            </>
+                                                        )}
+                                                    </Button>
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        onClick={() => handleQuickOpenNextSessionWa(trueUpcomingSessions[0])}
+                                                        className="h-9 text-xs font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white"
+                                                    >
+                                                        <ExternalLink className="h-3.5 w-3.5 mr-1.5" />
+                                                        Open WhatsApp
                                                     </Button>
                                                 </div>
                                             </div>
@@ -1941,6 +2041,9 @@ export default function TrainingPage() {
                                             className="hover:shadow-md transition-shadow cursor-pointer border-border group relative bg-card"
                                         >
                                             <div className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity z-10">
+                                                <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-emerald-600" onClick={(e) => { e.stopPropagation(); handleOpenShare(session); }} title="Share WhatsApp Poll">
+                                                    <MessageCircle className="h-4 w-4" />
+                                                </Button>
                                                 <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-brand" onClick={(e) => handleRepeatNextWeek(session, e)} title="Repeat Next Week">
                                                     <Repeat className="h-4 w-4" />
                                                 </Button>
@@ -2794,7 +2897,7 @@ export default function TrainingPage() {
                             {/* Toggle switches/checkboxes */}
                             <div className="space-y-2 border-b border-border pb-3">
                                 <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider block">Include Details:</Label>
-                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                                     <label className="flex items-center gap-2 text-sm font-medium text-foreground cursor-pointer p-1.5 hover:bg-surface-1 rounded transition-colors">
                                         <input
                                             type="checkbox"
@@ -2811,7 +2914,16 @@ export default function TrainingPage() {
                                             onChange={(e) => setIncludeTopic(e.target.checked)}
                                             className="h-4 w-4 rounded border-border text-brand focus:ring-brand cursor-pointer"
                                         />
-                                        <span>Coaching Objective</span>
+                                        <span>Objective</span>
+                                    </label>
+                                    <label className="flex items-center gap-2 text-sm font-medium text-foreground cursor-pointer p-1.5 hover:bg-surface-1 rounded transition-colors">
+                                        <input
+                                            type="checkbox"
+                                            checked={includeRsvpLink}
+                                            onChange={(e) => setIncludeRsvpLink(e.target.checked)}
+                                            className="h-4 w-4 rounded border-border text-brand focus:ring-brand cursor-pointer"
+                                        />
+                                        <span>RSVP Link</span>
                                     </label>
                                     <label className="flex items-center gap-2 text-sm font-medium text-foreground cursor-pointer p-1.5 hover:bg-surface-1 rounded transition-colors">
                                         <input

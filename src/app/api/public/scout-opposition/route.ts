@@ -13,6 +13,8 @@ import {
     findMatchingUniversalTeam,
     parseUniversalDateKey,
     UniversalClubFixture,
+    parsePitchingInReactQueryHtml,
+    fetchPitchingInTeamSeasonData,
 } from '@/lib/universal-league-parser';
 
 export const preferredRegion = ['lhr1'];
@@ -2604,6 +2606,91 @@ export async function POST(request: Request) {
             }
             if (meta.leagueName) resolvedLeagueName = meta.leagueName;
         } else {
+            // Fast-path check for Pitching In / Trident League websites (isthmian.co.uk, thenpl.co.uk, southern-football-league.co.uk)
+            // which embed SSR `window.__REACT_QUERY_STATE__` and expose a fast JSON API without needing Jina.
+            let handledByPitchingIn = false;
+            if (!isFaDomain) {
+                const directHtml = await fetchDirectHtml(inputUrl, 7000);
+                const pitchingIn = directHtml
+                    ? parsePitchingInReactQueryHtml(directHtml, inputUrl, resolvedTeamName)
+                    : null;
+                if (pitchingIn) {
+                    handledByPitchingIn = true;
+                    resolvedLeagueName = pitchingIn.leagueName;
+                    resolvedTableUrl = pitchingIn.tableUrl || inputUrl;
+                    preParsedMitooStandings = pitchingIn.rows;
+                    mitooTableLinks = pitchingIn.teamLinks;
+                    mitooTableSplits = pitchingIn.teamMeta.map(m => ({
+                        teamName: m.teamName,
+                        home: m.home,
+                        away: m.away,
+                    }));
+
+                    if (!resolvedTeamName && pitchingIn.detectedClubName) {
+                        resolvedTeamName = pitchingIn.detectedClubName;
+                        preParsedMitooStandings = pitchingIn.rows.map(r => ({
+                            ...r,
+                            is_our_club: isUniversalClubMatch(r.team_name, resolvedTeamName),
+                        }));
+                    }
+
+                    if (!resolvedTeamName) {
+                        const candidateTeams = buildDivisionTeamRoster(
+                            pitchingIn.rows,
+                            pitchingIn.teamLinks,
+                            new Map<string, string>()
+                        );
+                        if (candidateTeams.length > 1) {
+                            return NextResponse.json({
+                                success: true,
+                                mode: 'pick_team',
+                                leagueName: expandFullLeagueAndDivisionName(
+                                    resolvedLeagueName || 'League Division'
+                                ),
+                                sourceUrl: resolvedTableUrl || inputUrl,
+                                teams: candidateTeams,
+                            });
+                        } else if (candidateTeams.length === 1) {
+                            resolvedTeamName = candidateTeams[0].teamName;
+                            if (candidateTeams[0].teamUrl) resolvedTeamUrl = candidateTeams[0].teamUrl;
+                        }
+                    }
+
+                    if (resolvedTeamName) {
+                        const matchedMeta =
+                            pitchingIn.teamMeta.find(
+                                m =>
+                                    normalizeUniversalClubKey(m.teamName) ===
+                                    normalizeUniversalClubKey(resolvedTeamName)
+                            ) ||
+                            pitchingIn.teamMeta.find(m =>
+                                isUniversalClubMatch(m.teamName, resolvedTeamName)
+                            );
+                        if (matchedMeta) {
+                            resolvedTeamName = matchedMeta.teamName;
+                            if (matchedMeta.teamUrl) resolvedTeamUrl = matchedMeta.teamUrl;
+                            preParsedMitooStandings = pitchingIn.rows.map(r => ({
+                                ...r,
+                                is_our_club: isUniversalClubMatch(r.team_name, resolvedTeamName),
+                            }));
+                            const seasonData = await fetchPitchingInTeamSeasonData(
+                                pitchingIn.apiUrl,
+                                pitchingIn.tenantId,
+                                matchedMeta.teamId,
+                                resolvedTeamName
+                            );
+                            mitooParsedMatches = seasonData.matches;
+                            mitooParsedPlayers = seasonData.players.map(p => ({
+                                ...p,
+                                roleTag: '',
+                                tacticalNote: '',
+                            }));
+                        }
+                    }
+                }
+            }
+
+            if (!handledByPitchingIn) {
             // User pasted a division / league table / results URL
             const hasDivisionParam = /(?:selectedDivision|divisionseason)=/i.test(inputUrl);
             const normalizedTableInput =
@@ -2761,6 +2848,7 @@ export async function POST(request: Request) {
                         clubNameHint
                     );
                 }
+            }
             }
         }
 
@@ -3377,6 +3465,17 @@ export async function POST(request: Request) {
             }
         }
 
+        // Never return a bogus 0-played / 0-points empty report if the upstream site failed to return standings and results
+        if (!standingRow && standingsRows.length === 0 && completedMatches.length === 0) {
+            return NextResponse.json(
+                {
+                    success: false,
+                    error: `Could not load live standings or match results for ${resolvedTeamName} right now. Please try again in a moment.`,
+                },
+                { status: 502 }
+            );
+        }
+
         const played = standingRow?.played ?? leagueSample.length;
         const won = standingRow?.won ?? leagueSample.filter(m => m.outcome === 'W').length;
         const drawn = standingRow?.drawn ?? leagueSample.filter(m => m.outcome === 'D').length;
@@ -3447,7 +3546,9 @@ export async function POST(request: Request) {
                         : '';
                 const parts: string[] = [];
                 if (p.goals > 0) {
-                    parts.push(`${p.goalsPerGame.toFixed(2)} goals/game`);
+                    if (p.appearances > 0 && p.goalsPerGame > 0) {
+                        parts.push(`${p.goalsPerGame.toFixed(2)} goals/game`);
+                    }
                     if (sharePct > 0 && sharePct <= 100) {
                         parts.push(`${sharePct}% of team goals`);
                     }
@@ -3471,7 +3572,7 @@ export async function POST(request: Request) {
 
         // #15, #16, #18 — Squad Rotation, Ever-Present Spine & Team Discipline Totals
         let squadIntel: SquadIntelSummary | null = null;
-        if (playerStats.length > 0) {
+        if (playerStats.length > 0 && playerStats.some(p => p.appearances > 0)) {
             const totalPlayersUsed = playerStats.length;
             const rotationLabel =
                 totalPlayersUsed >= 28
@@ -3609,7 +3710,7 @@ export async function POST(request: Request) {
                 const sharePct =
                     allCompsTeamGoals > 0 ? Math.round((top.goals / allCompsTeamGoals) * 100) : 0;
                 strengths.push(
-                    `Leading scorer ${top.name} has ${top.goals} goals in ${top.appearances || '?'} appearances${sharePct >= 20 && sharePct <= 100 ? ` (${sharePct}% of team goals)` : ''}.`
+                    `Leading scorer ${top.name} has ${top.goals} goals${top.appearances > 0 ? ` in ${top.appearances} appearances` : ''}${sharePct >= 20 && sharePct <= 100 ? ` (${sharePct}% of team goals)` : ''}.`
                 );
             } else if (
                 matchSampleCount >= 5 &&

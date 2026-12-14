@@ -11,6 +11,8 @@ import {
     parseFormTokenList,
     findMatchingUniversalTeam,
     UniversalClubFixture,
+    parsePitchingInReactQueryHtml,
+    fetchPitchingInTeamSeasonData,
 } from '@/lib/universal-league-parser';
 
 // Run in London (UK) on Vercel so UK football websites (like Mitoo) don't geo-block US datacenter IPs
@@ -1266,6 +1268,40 @@ export async function POST(request: Request) {
                     errorType: 'BLOCKED',
                     error: 'FA Full-Time put up a temporary verification screen on that URL. Tip: open your division table page and copy-paste the table rows on the League page, or try your specific division table.html link.'
                 }, { status: 403 });
+            }
+        }
+
+        // Fast-path for Pitching In / Trident League websites (isthmian.co.uk, thenpl.co.uk, southern-football-league.co.uk)
+        // which embed SSR `window.__REACT_QUERY_STATE__` with full standings, chronological Last 5 form, and club IDs
+        if (html && html.includes('__REACT_QUERY_STATE__')) {
+            const pitchingIn = parsePitchingInReactQueryHtml(html, fetchUrl, clubName);
+            if (pitchingIn && pitchingIn.rows.length > 0) {
+                const ourRow = pitchingIn.rows.find(r => r.is_our_club) || null;
+                let pitchingInMatches: UniversalClubFixture[] = [];
+                if (ourRow && pitchingIn.apiUrl && pitchingIn.tenantId) {
+                    const ourMeta = pitchingIn.teamMeta.find(m =>
+                        isOurClubMatch(m.teamName, ourRow.team_name)
+                    );
+                    if (ourMeta) {
+                        const seasonData = await fetchPitchingInTeamSeasonData(
+                            pitchingIn.apiUrl,
+                            pitchingIn.tenantId,
+                            ourMeta.teamId,
+                            ourRow.team_name
+                        );
+                        pitchingInMatches = seasonData.matches;
+                    }
+                }
+                return NextResponse.json({
+                    success: true,
+                    position: ourRow?.position ?? null,
+                    foundName: ourRow?.team_name || '',
+                    leagueName: pitchingIn.leagueName,
+                    resolvedUrl: pitchingIn.tableUrl || fetchUrl,
+                    teams: pitchingIn.rows,
+                    standings: pitchingIn.rows,
+                    ...(pitchingInMatches.length > 0 ? { matches: pitchingInMatches } : {}),
+                });
             }
         }
 

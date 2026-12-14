@@ -115,6 +115,22 @@ function isMixedDivisionList(teams: Array<{ position: number }>): boolean {
     return segments >= 2 && lens.filter((n) => n >= 4).length >= 2;
 }
 
+function isSeoNoiseTitle(title: string): boolean {
+    return /\b(news,\s*fixtures,\s*scores|scores,\s*results\s*&|season\s+archives)\b/i.test(title || "");
+}
+
+function chooseBetterLeagueTitle(a: string, b: string): string {
+    const cleanA = (a || "").trim();
+    const cleanB = (b || "").trim();
+    if (!cleanA) return cleanB;
+    if (!cleanB) return cleanA;
+    const aNoise = isSeoNoiseTitle(cleanA);
+    const bNoise = isSeoNoiseTitle(cleanB);
+    if (aNoise && !bNoise) return cleanB;
+    if (bNoise && !aNoise) return cleanA;
+    return cleanB.length >= cleanA.length ? cleanB : cleanA;
+}
+
 /** Keeps the first (most recent) entry of each league and folds any duplicates into it */
 function dedupeLeagues(list: SavedLeagueEntry[]): SavedLeagueEntry[] {
     const kept: SavedLeagueEntry[] = [];
@@ -127,7 +143,7 @@ function dedupeLeagues(list: SavedLeagueEntry[]): SavedLeagueEntry[] {
         const k = kept[idx];
         kept[idx] = {
             ...k,
-            leagueName: entry.leagueName.length > k.leagueName.length ? entry.leagueName : k.leagueName,
+            leagueName: chooseBetterLeagueTitle(k.leagueName, entry.leagueName),
             teams: k.teams.length >= entry.teams.length ? k.teams : entry.teams,
         };
     }
@@ -328,11 +344,9 @@ export default function OppositionScoutPage() {
             const fullEntry: SavedLeagueEntry = {
                 ...entry,
                 id: existingEntry ? existingEntry.id : makeLeagueId(entry.sourceUrl, entry.leagueName),
-                // keep the fuller league name (e.g. "... — Premier Division") if the new one is shorter
-                leagueName:
-                    existingEntry && existingEntry.leagueName.length > entry.leagueName.length
-                        ? existingEntry.leagueName
-                        : entry.leagueName,
+                leagueName: existingEntry
+                    ? chooseBetterLeagueTitle(existingEntry.leagueName, entry.leagueName)
+                    : entry.leagueName,
             };
 
             const nextList = dedupeLeagues([
@@ -693,9 +707,10 @@ export default function OppositionScoutPage() {
                             updatedAt: new Date().toISOString(),
                             teams: data.division.teams,
                         });
-                    } else if (activeDivision) {
+                    } else if (activeDivision && (freshReport.played > 0 || freshReport.points > 0)) {
                         const updatedTeams = activeDivision.teams.map((item) =>
-                            isSameClubName(item.teamName, freshReport.teamName)
+                            isSameClubName(item.teamName, freshReport.teamName) &&
+                            (freshReport.played > 0 || item.played === 0)
                                 ? {
                                       ...item,
                                       position: freshReport.position ?? item.position,
@@ -713,11 +728,10 @@ export default function OppositionScoutPage() {
                                 : item
                         );
                         upsertSavedLeague({
-                            leagueName:
-                                freshReport.leagueName &&
-                                freshReport.leagueName.length > activeDivision.leagueName.length
-                                    ? freshReport.leagueName
-                                    : activeDivision.leagueName,
+                            leagueName: chooseBetterLeagueTitle(
+                                activeDivision.leagueName,
+                                freshReport.leagueName
+                            ),
                             sourceUrl: activeDivision.sourceUrl,
                             updatedAt: new Date().toISOString(),
                             teams: updatedTeams,
@@ -743,6 +757,8 @@ export default function OppositionScoutPage() {
         [activeDivision, settings.name, upsertSavedLeague, user]
     );
 
+    const healedLeagueIdsRef = useRef<Set<string>>(new Set());
+
     // 3. Auto-populate division on first visit if logged-in club already connected settings.leagueUrl during onboarding
     useEffect(() => {
         if (!clubLoaded || autoSyncedRef.current) return;
@@ -756,6 +772,48 @@ export default function OppositionScoutPage() {
             runScout(settings.leagueUrl);
         }
     }, [autoSeedOffKey, clubLoaded, runScout, savedLeagues.length, settings.leagueUrl, user]);
+
+    // 4. Silently self-heal any saved division where an earlier failed scout wiped a club to 0P mid-season or saved an SEO page title
+    useEffect(() => {
+        if (!activeDivision || !activeDivision.sourceUrl || isLoading) return;
+        if (healedLeagueIdsRef.current.has(activeDivision.id)) return;
+
+        const establishedTeams = activeDivision.teams.filter((t) => t.played >= 5).length;
+        const hasZeroedMidSeasonClub =
+            establishedTeams >= 4 && activeDivision.teams.some((t) => t.played === 0);
+        const hasSeoNoiseTitle = /\b(?:news,?\s*fixtures|scores\s*(?:&|and)\s*results)\b/i.test(
+            activeDivision.leagueName
+        );
+
+        if (!hasZeroedMidSeasonClub && !hasSeoNoiseTitle) return;
+        healedLeagueIdsRef.current.add(activeDivision.id);
+
+        let cancelled = false;
+        (async () => {
+            try {
+                const res = await fetch("/api/public/scout-opposition", {
+                    method: "POST",
+                    cache: "no-store",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ url: activeDivision.sourceUrl }),
+                });
+                const data = await res.json();
+                if (cancelled || !res.ok || !data?.success) return;
+                if (data.mode === "pick_team" && Array.isArray(data.teams) && data.teams.length > 1) {
+                    upsertSavedLeague({
+                        leagueName: data.leagueName || activeDivision.leagueName,
+                        sourceUrl: data.sourceUrl || activeDivision.sourceUrl,
+                        updatedAt: new Date().toISOString(),
+                        teams: data.teams,
+                    });
+                }
+            } catch {}
+        })();
+
+        return () => {
+            cancelled = true;
+        };
+    }, [activeDivision, isLoading, upsertSavedLeague]);
 
     // Compute PPG ranks client-side too if an older cached division lacked ppgRank
     const displayTeams = useMemo(() => {
@@ -788,8 +846,9 @@ export default function OppositionScoutPage() {
         const enriched = base.map((t) => ({
             ...t,
             ppgRank:
-                t.ppgRank ??
-                (t.played > 0 ? ppgRankByTeam.get(normalizeClubBadgeKey(t.teamName)) ?? null : null),
+                t.played > 0
+                    ? t.ppgRank ?? ppgRankByTeam.get(normalizeClubBadgeKey(t.teamName)) ?? null
+                    : null,
         }));
 
         if (sortBy === "ppg") {
