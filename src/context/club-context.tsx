@@ -308,6 +308,7 @@ function isMissingColumnError(err: any): boolean {
 
 export function ClubProvider({ children }: { children: React.ReactNode }) {
     const { user, clubId, isLoading: authLoading } = useAuth();
+    const userId = user?.id || null;
     const [isMounted, setIsMounted] = useState(false);
     const [settings, setSettings] = useState<ClubSettings>(defaultSettings);
     const [isLoaded, setIsLoaded] = useState(false);
@@ -366,7 +367,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
             return;
         }
 
-        if (!user || !clubId) {
+        if (!userId || !clubId) {
             setSettings(defaultSettings);
             setLoadedClubId(null);
             setIsLoaded(true);
@@ -604,11 +605,11 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         }
 
         fetchSettings();
-    }, [user, clubId, authLoading]);
+    }, [userId, clubId, authLoading]);
 
     // Automatic background League & Fixture Sync (#22) — ensures fresh Saturday 5:30 PM standings/results & clears expired injury return dates
     useEffect(() => {
-        if (!isLoaded || !user || !clubId || !settings.leagueUrl || typeof window === "undefined") {
+        if (!isLoaded || !userId || !clubId || !settings.leagueUrl || typeof window === "undefined") {
             return;
         }
 

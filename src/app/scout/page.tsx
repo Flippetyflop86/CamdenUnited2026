@@ -198,6 +198,8 @@ export default function OppositionScoutPage() {
 
     const cardAnchorRef = useRef<HTMLDivElement | null>(null);
     const dropdownRef = useRef<HTMLDivElement | null>(null);
+    const urlInputRef = useRef<HTMLInputElement | null>(null);
+    const userOpenedUrlBarRef = useRef(false);
     const autoSyncedRef = useRef(false);
     const hydratedCrestsSetRef = useRef<Set<string>>(new Set());
     const savedLeaguesRef = useRef<SavedLeagueEntry[]>([]);
@@ -208,6 +210,8 @@ export default function OppositionScoutPage() {
     const legacyDivisionStorageKey = `clubflow_scout_division_v1_${storageScope}`;
     const badgesStorageKey = `clubflow_club_badges_v2_${storageScope}`;
     const autoSeedOffKey = `clubflow_scout_autoseed_off_${storageScope}`;
+    const addOpenSessionKey = `clubflow_scout_add_open_${storageScope}`;
+    const urlDraftSessionKey = `clubflow_scout_url_draft_${storageScope}`;
 
     useEffect(() => {
         savedLeaguesRef.current = savedLeagues;
@@ -231,14 +235,43 @@ export default function OppositionScoutPage() {
         return () => document.removeEventListener("mousedown", handleOutside);
     }, [leagueMenuOpen]);
 
+    const closeAddLeagueBar = useCallback(() => {
+        userOpenedUrlBarRef.current = false;
+        setShowUrlBar(false);
+        if (typeof window !== "undefined") {
+            try {
+                sessionStorage.removeItem(addOpenSessionKey);
+                sessionStorage.removeItem(urlDraftSessionKey);
+            } catch {}
+        }
+    }, [addOpenSessionKey, urlDraftSessionKey]);
+
+    const openAddLeagueBar = useCallback(() => {
+        userOpenedUrlBarRef.current = true;
+        setUrlInput("");
+        setErrorMsg(null);
+        setShowUrlBar(true);
+        if (typeof window !== "undefined") {
+            try {
+                sessionStorage.setItem(addOpenSessionKey, "1");
+                sessionStorage.removeItem(urlDraftSessionKey);
+            } catch {}
+        }
+        setTimeout(() => {
+            urlInputRef.current?.focus();
+        }, 30);
+    }, [addOpenSessionKey, urlDraftSessionKey]);
+
     const persistLeaguesList = useCallback(
-        (nextList: SavedLeagueEntry[], nextActiveId: string | null) => {
+        (nextList: SavedLeagueEntry[], nextActiveId: string | null, options?: { keepUrlBarState?: boolean }) => {
             setSavedLeagues(nextList);
             setActiveLeagueId(nextActiveId);
-            if (nextList.length > 0) {
-                setShowUrlBar(false);
-            } else {
-                setShowUrlBar(true);
+            if (!options?.keepUrlBarState) {
+                if (nextList.length > 0) {
+                    closeAddLeagueBar();
+                } else {
+                    setShowUrlBar(true);
+                }
             }
 
             const activeObj =
@@ -277,6 +310,7 @@ export default function OppositionScoutPage() {
         },
         [
             activeLeagueStorageKey,
+            closeAddLeagueBar,
             clubId,
             leaguesStorageKey,
             legacyDivisionStorageKey,
@@ -485,12 +519,27 @@ export default function OppositionScoutPage() {
             const validActive =
                 loadedList.find((l) => l.id === storedActiveId)?.id || loadedList[0].id;
 
+            let wasAddOpen = userOpenedUrlBarRef.current;
+            if (!wasAddOpen) {
+                try {
+                    if (sessionStorage.getItem(addOpenSessionKey) === "1") {
+                        wasAddOpen = true;
+                        userOpenedUrlBarRef.current = true;
+                        const draft = sessionStorage.getItem(urlDraftSessionKey);
+                        if (draft) {
+                            setUrlInput((prev) => prev || draft);
+                        }
+                    }
+                } catch {}
+            }
+
             setSavedLeagues((prev) => (prev.length > 0 ? prev : loadedList));
             setActiveLeagueId((prev) => prev || validActive);
-            setShowUrlBar(false);
+            setShowUrlBar(wasAddOpen);
         }
     }, [
         activeLeagueStorageKey,
+        addOpenSessionKey,
         badgesStorageKey,
         leaguesStorageKey,
         legacyDivisionStorageKey,
@@ -500,6 +549,7 @@ export default function OppositionScoutPage() {
         settings.name,
         settings.savedScoutDivision,
         settings.savedScoutLeagues,
+        urlDraftSessionKey,
     ]);
 
     // Clean up leagues that were already saved more than once
@@ -511,7 +561,7 @@ export default function OppositionScoutPage() {
         const nextActive =
             (currentActive && cleaned.find((l) => isSameLeague(l, currentActive))?.id) || cleaned[0]?.id || null;
         savedLeaguesRef.current = cleaned;
-        persistLeaguesList(cleaned, nextActive);
+        persistLeaguesList(cleaned, nextActive, { keepUrlBarState: true });
     }, [activeLeagueId, persistLeaguesList, savedLeagues]);
 
     // 2. Background crest fetch intentionally disabled (badges omitted for clean IP & club privacy)
@@ -1130,10 +1180,7 @@ export default function OppositionScoutPage() {
                             </button>
                             <button
                                 type="button"
-                                onClick={() => {
-                                    setUrlInput("");
-                                    setShowUrlBar(true);
-                                }}
+                                onClick={openAddLeagueBar}
                                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brand hover:bg-brand-hover text-brand-foreground text-xs font-extrabold transition-all shadow-xs"
                             >
                                 <Plus className="h-3.5 w-3.5" />
@@ -1156,10 +1203,19 @@ export default function OppositionScoutPage() {
                             <div className="relative flex-1">
                                 <Search className="h-4 w-4 text-muted-foreground absolute left-3.5 top-1/2 -translate-y-1/2" />
                                 <input
+                                    ref={urlInputRef}
                                     type="text"
                                     inputMode="url"
                                     value={urlInput}
-                                    onChange={(e) => setUrlInput(e.target.value)}
+                                    onChange={(e) => {
+                                        const val = e.target.value;
+                                        setUrlInput(val);
+                                        if (typeof window !== "undefined" && userOpenedUrlBarRef.current) {
+                                            try {
+                                                sessionStorage.setItem(urlDraftSessionKey, val);
+                                            } catch {}
+                                        }
+                                    }}
                                     placeholder="Paste FA Full-Time or Football Mitoo league / division link..."
                                     className="w-full h-11 pl-10 pr-4 rounded-xl bg-background border border-border text-sm font-semibold text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-brand/40 focus:border-brand"
                                 />
@@ -1192,7 +1248,7 @@ export default function OppositionScoutPage() {
                                 {activeDivision && (
                                     <button
                                         type="button"
-                                        onClick={() => setShowUrlBar(false)}
+                                        onClick={closeAddLeagueBar}
                                         className="text-muted-foreground hover:text-foreground font-bold"
                                     >
                                         Hide URL Bar

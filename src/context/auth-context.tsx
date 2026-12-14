@@ -68,11 +68,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const [user, setUserState] = useState<User | null>(null);
     const userRef = useRef<User | null>(null);
     const setUser = (u: User | null) => {
+        const prev = userRef.current;
         userRef.current = u;
+        if (prev && u && prev.id === u.id && prev.email === u.email) {
+            return;
+        }
         setUserState(u);
     };
     const [session, setSession] = useState<Session | null>(null);
-    const [clubId, setClubId] = useState<string | null>(null);
+    const [clubId, setClubIdState] = useState<string | null>(null);
+    const clubIdRef = useRef<string | null>(null);
+    const setClubId = (id: string | null) => {
+        clubIdRef.current = id;
+        setClubIdState(id);
+    };
     const [role, setRole] = useState<string | null>(null);
     const [pagePermissions, setPagePermissions] = useState<string[]>([]);
     const [displayName, setDisplayName] = useState<string | null>(null);
@@ -123,7 +132,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const fetchClubMembership = async (userId: string, userEmail?: string, providedToken?: string) => {
         // Only set loading to true if we don't already have a cached club ID
-        if (!clubId) {
+        if (!clubIdRef.current) {
             setIsLoading(true);
         }
         
@@ -372,9 +381,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     } catch (e) {}
                 }
 
-                // Fetch membership outside GoTrueClient's synchronous lock
-                if (accountSwitched || isFirstSessionResolve || _event === 'SIGNED_IN') {
-                    setIsLoading(true);
+                // Fetch membership outside GoTrueClient's synchronous lock.
+                // Note: Supabase v2 emits SIGNED_IN again on browser tab focus for an already-authenticated user;
+                // skip re-loading when the same user already has an active clubId so in-progress UI state never resets.
+                if (accountSwitched || isFirstSessionResolve || (!clubIdRef.current && _event === 'SIGNED_IN')) {
+                    if (!clubIdRef.current) {
+                        setIsLoading(true);
+                    }
                     const token = session?.access_token;
                     setTimeout(() => {
                         fetchClubMembership(nextUser.id, nextUser.email, token);
