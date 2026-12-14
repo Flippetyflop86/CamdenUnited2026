@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getServerSupabase } from "@/lib/supabase";
-import { sendEmail, isEmailConfigured } from "@/lib/email-service";
+import { sendEmail } from "@/lib/email-service";
 
 export async function POST(request: Request) {
     try {
@@ -56,7 +56,7 @@ export async function POST(request: Request) {
             "leon_louis@hotmail.co.uk";
 
         let emailSent = false;
-        if (isEmailConfigured() && recipient) {
+        if (recipient) {
             emailSent = await sendEmail({
                 to: recipient,
                 subject: `[ClubFlow ${category}] ${clubName || "Tester"} — ${pageUrl || "/"}`,

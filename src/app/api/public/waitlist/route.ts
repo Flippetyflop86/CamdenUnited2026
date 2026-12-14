@@ -5,7 +5,12 @@ import os from "os";
 import path from "path";
 import { createClient } from "@supabase/supabase-js";
 import { getServerSupabase } from "@/lib/supabase";
-import { sendWaitlistEmails } from "@/lib/email-service";
+import {
+    getPublicEmailStatus,
+    saveFounderEmailConfig,
+    sendWaitlistEmails,
+    StoredFounderEmailConfig,
+} from "@/lib/email-service";
 import { isPlatformFounder } from "@/lib/feature-flags";
 import { validateExternalLeagueUrl } from "@/lib/safe-url";
 
@@ -279,7 +284,7 @@ export async function POST(request: Request) {
             process.env.NEXT_PUBLIC_SITE_URL ||
             "https://www.clubflow.org.uk";
 
-        await sendWaitlistEmails({
+        const mailResult = await sendWaitlistEmails({
             email,
             name,
             role,
@@ -291,10 +296,39 @@ export async function POST(request: Request) {
             siteOrigin: origin,
         });
 
+        // Stamp delivery status back onto the waitlist row so founder sees if confirmation went out
+        if (savedToDb && ownerClubId && mailResult.prospectSent) {
+            try {
+                const { data: docRow } = await supabase
+                    .from("documents")
+                    .select("id, url")
+                    .eq("club_id", ownerClubId)
+                    .eq("category", "CLUBFLOW_WAITLIST")
+                    .eq("name", email)
+                    .limit(1)
+                    .maybeSingle();
+                if (docRow?.id) {
+                    const parsed = JSON.parse(docRow.url || "{}");
+                    await supabase
+                        .from("documents")
+                        .update({
+                            url: JSON.stringify({
+                                ...parsed,
+                                emailSent: true,
+                                emailSentAt: new Date().toISOString(),
+                            }),
+                        })
+                        .eq("id", docRow.id);
+                }
+            } catch {}
+        }
+
         return NextResponse.json({
             success: true,
             clubName,
             email,
+            emailConfigured: mailResult.configured,
+            emailSent: mailResult.prospectSent,
         });
     } catch (err: any) {
         return NextResponse.json(
@@ -380,13 +414,193 @@ export async function GET(request: Request) {
 
         entries.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
 
+        const emailStatus = await getPublicEmailStatus();
+
         return NextResponse.json({
             success: true,
             entries,
+            emailStatus,
         });
     } catch (err: any) {
         return NextResponse.json(
             { error: err?.message || "Failed to load waitlist" },
+            { status: 500 }
+        );
+    }
+}
+
+export async function PUT(request: Request) {
+    try {
+        const token = request.headers.get("Authorization")?.split(" ")[1];
+        if (!token) {
+            return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+        }
+
+        const supabase = getAuthedOrServiceSupabase(token);
+        const {
+            data: { user },
+            error: authErr,
+        } = await supabase.auth.getUser(token);
+        if (authErr || !user) {
+            return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+        }
+        if (!isPlatformFounder(user.email)) {
+            return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+        }
+
+        const body = await request.json().catch(() => ({}));
+        const action = String(body?.action || "").trim();
+        const origin =
+            request.headers.get("origin") ||
+            new URL(request.url).origin ||
+            process.env.NEXT_PUBLIC_SITE_URL ||
+            "https://www.clubflow.org.uk";
+
+        if (action === "save_email_config") {
+            const provider = String(body?.provider || "gmail").trim() as StoredFounderEmailConfig["provider"];
+            const cfg: StoredFounderEmailConfig = {
+                provider,
+                smtpHost: body?.smtpHost ? String(body.smtpHost).trim() : undefined,
+                smtpPort: body?.smtpPort ? Number(body.smtpPort) : undefined,
+                smtpUser: body?.smtpUser ? String(body.smtpUser).trim() : undefined,
+                smtpPass: body?.smtpPass ? String(body.smtpPass).trim() : undefined,
+                smtpFrom: body?.smtpFrom ? String(body.smtpFrom).trim() : undefined,
+                resendApiKey: body?.resendApiKey ? String(body.resendApiKey).trim() : undefined,
+                resendFrom: body?.resendFrom ? String(body.resendFrom).trim() : undefined,
+                replyTo: body?.replyTo ? String(body.replyTo).trim() : undefined,
+            };
+
+            const res = await saveFounderEmailConfig(cfg);
+            if (!res.ok) {
+                return NextResponse.json({ error: res.error || "Could not save email settings." }, { status: 400 });
+            }
+            return NextResponse.json({ success: true, emailStatus: res.status });
+        }
+
+        if (action === "clear_email_config") {
+            const res = await saveFounderEmailConfig(null);
+            if (!res.ok) {
+                return NextResponse.json({ error: res.error || "Could not clear email settings." }, { status: 400 });
+            }
+            return NextResponse.json({ success: true, emailStatus: res.status });
+        }
+
+        if (action === "test_email") {
+            const targetEmail = String(body?.targetEmail || "leon_louis@hotmail.co.uk")
+                .trim()
+                .toLowerCase();
+            if (!targetEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
+                return NextResponse.json({ error: "Please enter a valid recipient email." }, { status: 400 });
+            }
+
+            const result = await sendWaitlistEmails({
+                email: targetEmail,
+                name: "Leon (Test Club)",
+                role: "Manager",
+                clubName: "Mock Waitlist FC",
+                channel: "Admin Test",
+                siteOrigin: origin,
+            });
+
+            if (!result.configured) {
+                return NextResponse.json(
+                    {
+                        error:
+                            "Email credentials are not configured yet. Connect a Gmail App Password or Resend API key first.",
+                    },
+                    { status: 400 }
+                );
+            }
+            if (!result.prospectSent) {
+                return NextResponse.json(
+                    {
+                        error: result.error || `Failed to deliver test email to ${targetEmail}.`,
+                    },
+                    { status: 500 }
+                );
+            }
+
+            return NextResponse.json({
+                success: true,
+                prospectSent: result.prospectSent,
+                ownerSent: result.ownerSent,
+                provider: result.provider,
+            });
+        }
+
+        if (action === "resend_entry") {
+            const targetEmail = String(body?.email || "").trim().toLowerCase();
+            if (!targetEmail) {
+                return NextResponse.json({ error: "Missing entry email." }, { status: 400 });
+            }
+
+            const { data: docRow } = await supabase
+                .from("documents")
+                .select("id, url")
+                .eq("category", "CLUBFLOW_WAITLIST")
+                .eq("name", targetEmail)
+                .limit(1)
+                .maybeSingle();
+
+            let entry: any = body?.entry || null;
+            if (docRow?.url) {
+                try {
+                    entry = JSON.parse(docRow.url);
+                } catch {}
+            }
+            if (!entry || !entry.email) {
+                return NextResponse.json({ error: "Waitlist entry not found." }, { status: 404 });
+            }
+
+            const result = await sendWaitlistEmails({
+                email: entry.email,
+                name: entry.name,
+                role: entry.role,
+                clubName: entry.clubName,
+                contactHandle: entry.contactHandle,
+                leagueUrl: entry.leagueUrl,
+                channel: entry.channel,
+                refTag: entry.refTag,
+                siteOrigin: origin,
+            });
+
+            if (!result.configured || !result.prospectSent) {
+                return NextResponse.json(
+                    {
+                        error:
+                            result.error ||
+                            "Could not send email. Please check your Email Delivery configuration above.",
+                    },
+                    { status: result.configured ? 500 : 400 }
+                );
+            }
+
+            if (docRow?.id) {
+                try {
+                    await supabase
+                        .from("documents")
+                        .update({
+                            url: JSON.stringify({
+                                ...entry,
+                                emailSent: true,
+                                emailSentAt: new Date().toISOString(),
+                            }),
+                        })
+                        .eq("id", docRow.id);
+                } catch {}
+            }
+
+            return NextResponse.json({
+                success: true,
+                prospectSent: result.prospectSent,
+                ownerSent: result.ownerSent,
+            });
+        }
+
+        return NextResponse.json({ error: "Unknown action." }, { status: 400 });
+    } catch (err: any) {
+        return NextResponse.json(
+            { error: err?.message || "Waitlist admin action failed." },
             { status: 500 }
         );
     }

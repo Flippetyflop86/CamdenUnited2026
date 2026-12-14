@@ -1,10 +1,52 @@
+import crypto from "crypto";
 import nodemailer from "nodemailer";
+import { getServerSupabase } from "@/lib/supabase";
 
 interface EmailPayload {
     to: string;
     subject: string;
     text: string;
     html?: string;
+    replyTo?: string;
+}
+
+export interface EmailSendResult {
+    sent: boolean;
+    configured: boolean;
+    provider: "resend" | "smtp" | "none";
+    source: "env" | "admin" | "none";
+    sender?: string;
+    error?: string;
+}
+
+export interface StoredFounderEmailConfig {
+    provider: "gmail" | "smtp" | "resend";
+    smtpHost?: string;
+    smtpPort?: number;
+    smtpUser?: string;
+    smtpPass?: string;
+    smtpFrom?: string;
+    resendApiKey?: string;
+    resendFrom?: string;
+    replyTo?: string;
+    updatedAt?: string;
+}
+
+export interface PublicEmailStatus {
+    configured: boolean;
+    provider: "resend" | "smtp" | "none";
+    mode?: "gmail" | "smtp" | "resend" | "none";
+    source: "env" | "admin" | "none";
+    senderLabel?: string;
+    notifyRecipient: string;
+}
+
+export interface WaitlistEmailDispatchResult {
+    configured: boolean;
+    provider: "resend" | "smtp" | "none";
+    prospectSent: boolean;
+    ownerSent: boolean;
+    error?: string;
 }
 
 export interface WelcomeEmailPayload {
@@ -16,7 +58,13 @@ export interface WelcomeEmailPayload {
     dedupeKey?: string | null;
 }
 
+const EMAIL_CONFIG_CATEGORY = "CLUBFLOW_EMAIL_CONFIG_V1";
+const EMAIL_CONFIG_DOC_NAME = "primary_transport";
+
 const sentWelcomeKeys = new Set<string>();
+let cachedAdminConfig: StoredFounderEmailConfig | null | undefined = undefined;
+let cachedAdminConfigAt = 0;
+const ADMIN_CONFIG_TTL_MS = 60_000;
 
 function escapeHtml(raw: string): string {
     return String(raw || "")
@@ -27,57 +75,491 @@ function escapeHtml(raw: string): string {
         .replace(/'/g, "&#39;");
 }
 
-export function isEmailConfigured(): boolean {
-    return Boolean(
-        process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS
-    );
+function getConfigEncryptionKey(): Buffer {
+    const secret =
+        process.env.SUPABASE_SERVICE_ROLE_KEY ||
+        process.env.FOUNDER_INVITE_SECRET ||
+        process.env.PLAYER_INVITE_SECRET ||
+        "clubflow-local-email-config-key-v1";
+    return crypto.createHash("sha256").update(`email-cfg:${secret}`).digest();
 }
 
-export async function sendEmail({ to, subject, text, html }: EmailPayload): Promise<boolean> {
-    const host = process.env.SMTP_HOST;
-    const port = process.env.SMTP_PORT ? parseInt(process.env.SMTP_PORT) : 587;
-    const user = process.env.SMTP_USER;
-    const pass = process.env.SMTP_PASS;
-    const from = process.env.SMTP_FROM || '"ClubFlow" <noreply@clubflow.org.uk>';
+function encryptEmailConfig(cfg: StoredFounderEmailConfig): string {
+    const key = getConfigEncryptionKey();
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+    const enc = Buffer.concat([cipher.update(JSON.stringify(cfg), "utf8"), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return JSON.stringify({
+        v: 1,
+        iv: iv.toString("base64"),
+        tag: tag.toString("base64"),
+        data: enc.toString("base64"),
+    });
+}
 
-    if (!host || !user || !pass) {
-        console.warn(
-            `[Email Service] SMTP credentials not configured (SMTP_HOST / SMTP_USER / SMTP_PASS missing). Skipping email to ${to} (${subject}).`
+function decryptEmailConfig(raw: string): StoredFounderEmailConfig | null {
+    try {
+        const parsed = JSON.parse(raw);
+        if (!parsed || parsed.v !== 1 || !parsed.iv || !parsed.tag || !parsed.data) return null;
+        const key = getConfigEncryptionKey();
+        const decipher = crypto.createDecipheriv(
+            "aes-256-gcm",
+            key,
+            Buffer.from(parsed.iv, "base64")
         );
-        return false;
+        decipher.setAuthTag(Buffer.from(parsed.tag, "base64"));
+        const dec = Buffer.concat([
+            decipher.update(Buffer.from(parsed.data, "base64")),
+            decipher.final(),
+        ]).toString("utf8");
+        const cfg = JSON.parse(dec);
+        return cfg && typeof cfg === "object" ? (cfg as StoredFounderEmailConfig) : null;
+    } catch {
+        return null;
+    }
+}
+
+async function resolveOwnerClubIdForEmailConfig(): Promise<string | null> {
+    try {
+        const supabase = getServerSupabase();
+        const { data: camden } = await supabase
+            .from("clubs")
+            .select("id")
+            .ilike("name", "%Camden United%")
+            .limit(1)
+            .maybeSingle();
+        if (camden?.id) return camden.id;
+
+        const { data: anyClub } = await supabase.from("clubs").select("id").limit(1).maybeSingle();
+        return anyClub?.id || null;
+    } catch {
+        return null;
+    }
+}
+
+async function loadStoredFounderEmailConfig(forceRefresh = false): Promise<StoredFounderEmailConfig | null> {
+    const now = Date.now();
+    if (!forceRefresh && cachedAdminConfig !== undefined && now - cachedAdminConfigAt < ADMIN_CONFIG_TTL_MS) {
+        return cachedAdminConfig;
+    }
+    try {
+        const supabase = getServerSupabase();
+        const { data: row } = await supabase
+            .from("documents")
+            .select("url")
+            .eq("category", EMAIL_CONFIG_CATEGORY)
+            .eq("name", EMAIL_CONFIG_DOC_NAME)
+            .order("created_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+
+        const cfg = row?.url ? decryptEmailConfig(row.url) : null;
+        cachedAdminConfig = cfg;
+        cachedAdminConfigAt = now;
+        return cfg;
+    } catch {
+        cachedAdminConfig = null;
+        cachedAdminConfigAt = now;
+        return null;
+    }
+}
+
+function inferSmtpHostAndPort(user: string, explicitHost?: string, explicitPort?: number): { host: string; port: number } {
+    const cleanHost = String(explicitHost || "").trim();
+    const lowerUser = String(user || "").trim().toLowerCase();
+    if (cleanHost) {
+        const defaultPort = cleanHost.includes("gmail.com") ? 465 : 587;
+        return { host: cleanHost, port: explicitPort && explicitPort > 0 ? explicitPort : defaultPort };
+    }
+    if (lowerUser.endsWith("@gmail.com") || lowerUser.endsWith("@googlemail.com")) {
+        return { host: "smtp.gmail.com", port: explicitPort && explicitPort > 0 ? explicitPort : 465 };
+    }
+    if (/@(hotmail\.|outlook\.|live\.|msn\.)/i.test(lowerUser)) {
+        return { host: "smtp-mail.outlook.com", port: explicitPort && explicitPort > 0 ? explicitPort : 587 };
+    }
+    return { host: "", port: explicitPort && explicitPort > 0 ? explicitPort : 587 };
+}
+
+type ResolvedTransport =
+    | {
+          configured: true;
+          provider: "resend";
+          mode: "resend";
+          source: "env" | "admin";
+          apiKey: string;
+          from: string;
+          replyTo?: string;
+      }
+    | {
+          configured: true;
+          provider: "smtp";
+          mode: "gmail" | "smtp";
+          source: "env" | "admin";
+          host: string;
+          port: number;
+          user: string;
+          pass: string;
+          from: string;
+          replyTo?: string;
+      }
+    | {
+          configured: false;
+          provider: "none";
+          mode: "none";
+          source: "none";
+      };
+
+async function resolveTransport(forceRefresh = false): Promise<ResolvedTransport> {
+    // 1. Check Vercel / Server Environment Variables first
+    const envResendKey = String(process.env.RESEND_API_KEY || "").trim();
+    if (envResendKey) {
+        const from =
+            String(process.env.RESEND_FROM || process.env.SMTP_FROM || "").trim() ||
+            "ClubFlow <noreply@clubflow.org.uk>";
+        return {
+            configured: true,
+            provider: "resend",
+            mode: "resend",
+            source: "env",
+            apiKey: envResendKey,
+            from,
+            replyTo: String(process.env.SMTP_REPLY_TO || "flippetyflopuk@gmail.com").trim(),
+        };
+    }
+
+    const envUser = String(process.env.SMTP_USER || "").trim();
+    const envPassRaw = String(process.env.SMTP_PASS || "").trim();
+    if (envUser && envPassRaw) {
+        const parsedPort = process.env.SMTP_PORT ? parseInt(process.env.SMTP_PORT, 10) : undefined;
+        const { host, port } = inferSmtpHostAndPort(envUser, process.env.SMTP_HOST, parsedPort);
+        if (host) {
+            const isGmail = host.toLowerCase().includes("gmail.com");
+            const pass = isGmail ? envPassRaw.replace(/\s+/g, "") : envPassRaw;
+            // Important for Hotmail/Outlook deliverability: never spoof @clubflow.org.uk over Gmail/Outlook SMTP
+            // unless SMTP_FROM was explicitly configured for a verified domain on that SMTP server.
+            const explicitFrom = String(process.env.SMTP_FROM || "").trim();
+            const from = explicitFrom || (envUser.includes("@") ? `"ClubFlow" <${envUser}>` : '"ClubFlow" <noreply@clubflow.org.uk>');
+            return {
+                configured: true,
+                provider: "smtp",
+                mode: isGmail ? "gmail" : "smtp",
+                source: "env",
+                host,
+                port,
+                user: envUser,
+                pass,
+                from,
+                replyTo: String(process.env.SMTP_REPLY_TO || (envUser.includes("@") ? envUser : "")).trim() || undefined,
+            };
+        }
+    }
+
+    // 2. Fall back to Founder Encrypted Email Config saved in Supabase Admin
+    const stored = await loadStoredFounderEmailConfig(forceRefresh);
+    if (stored) {
+        if (stored.provider === "resend" && stored.resendApiKey) {
+            const from =
+                String(stored.resendFrom || "").trim() ||
+                "ClubFlow <noreply@clubflow.org.uk>";
+            return {
+                configured: true,
+                provider: "resend",
+                mode: "resend",
+                source: "admin",
+                apiKey: stored.resendApiKey.trim(),
+                from,
+                replyTo: String(stored.replyTo || "flippetyflopuk@gmail.com").trim() || undefined,
+            };
+        }
+
+        if ((stored.provider === "gmail" || stored.provider === "smtp") && stored.smtpUser && stored.smtpPass) {
+            const { host, port } = inferSmtpHostAndPort(
+                stored.smtpUser,
+                stored.provider === "gmail" ? "smtp.gmail.com" : stored.smtpHost,
+                stored.provider === "gmail" ? 465 : stored.smtpPort
+            );
+            if (host) {
+                const isGmail = host.toLowerCase().includes("gmail.com");
+                const cleanUser = stored.smtpUser.trim();
+                const pass = isGmail ? stored.smtpPass.replace(/\s+/g, "") : stored.smtpPass.trim();
+                const explicitFrom = String(stored.smtpFrom || "").trim();
+                const from =
+                    explicitFrom ||
+                    (cleanUser.includes("@") ? `"ClubFlow" <${cleanUser}>` : '"ClubFlow" <noreply@clubflow.org.uk>');
+                return {
+                    configured: true,
+                    provider: "smtp",
+                    mode: isGmail ? "gmail" : "smtp",
+                    source: "admin",
+                    host,
+                    port,
+                    user: cleanUser,
+                    pass,
+                    from,
+                    replyTo: String(stored.replyTo || (cleanUser.includes("@") ? cleanUser : "")).trim() || undefined,
+                };
+            }
+        }
+    }
+
+    return { configured: false, provider: "none", mode: "none", source: "none" };
+}
+
+export function isEmailConfigured(): boolean {
+    if (process.env.RESEND_API_KEY) return true;
+    if (process.env.SMTP_USER && process.env.SMTP_PASS) {
+        const { host } = inferSmtpHostAndPort(process.env.SMTP_USER, process.env.SMTP_HOST);
+        if (host) return true;
+    }
+    return Boolean(cachedAdminConfig);
+}
+
+export async function getPublicEmailStatus(forceRefresh = false): Promise<PublicEmailStatus> {
+    const resolved = await resolveTransport(forceRefresh);
+    const notifyRecipient = (process.env.WAITLIST_NOTIFY_EMAIL || "flippetyflopuk@gmail.com").trim().toLowerCase();
+    if (!resolved.configured) {
+        return {
+            configured: false,
+            provider: "none",
+            mode: "none",
+            source: "none",
+            notifyRecipient,
+        };
+    }
+    return {
+        configured: true,
+        provider: resolved.provider,
+        mode: resolved.mode,
+        source: resolved.source,
+        senderLabel: resolved.from,
+        notifyRecipient,
+    };
+}
+
+export async function saveFounderEmailConfig(
+    input: StoredFounderEmailConfig | null
+): Promise<{ ok: boolean; error?: string; status?: PublicEmailStatus }> {
+    const supabase = getServerSupabase();
+    const ownerClubId = await resolveOwnerClubIdForEmailConfig();
+    if (!ownerClubId) {
+        return { ok: false, error: "Could not locate primary club record in Supabase (check SUPABASE_SERVICE_ROLE_KEY)." };
+    }
+
+    if (input === null) {
+        await supabase
+            .from("documents")
+            .delete()
+            .eq("category", EMAIL_CONFIG_CATEGORY)
+            .eq("name", EMAIL_CONFIG_DOC_NAME);
+        cachedAdminConfig = null;
+        cachedAdminConfigAt = Date.now();
+        return { ok: true, status: await getPublicEmailStatus(true) };
+    }
+
+    // Validate & verify credentials before saving so typos are caught immediately
+    if (input.provider === "gmail" || input.provider === "smtp") {
+        const cleanUser = String(input.smtpUser || "").trim();
+        const rawPass = String(input.smtpPass || "").trim();
+        if (!cleanUser || !rawPass) {
+            return { ok: false, error: "Please enter both your email/SMTP username and password (or 16-character Gmail App Password)." };
+        }
+        const { host, port } = inferSmtpHostAndPort(
+            cleanUser,
+            input.provider === "gmail" ? "smtp.gmail.com" : input.smtpHost,
+            input.provider === "gmail" ? 465 : input.smtpPort
+        );
+        if (!host) {
+            return { ok: false, error: "Please enter the SMTP host (e.g. smtp.gmail.com)." };
+        }
+        const isGmail = host.toLowerCase().includes("gmail.com");
+        const cleanPass = isGmail ? rawPass.replace(/\s+/g, "") : rawPass;
+
+        try {
+            const transporter = nodemailer.createTransport({
+                host,
+                port,
+                secure: port === 465,
+                auth: { user: cleanUser, pass: cleanPass },
+                connectionTimeout: 8000,
+                greetingTimeout: 8000,
+                socketTimeout: 10000,
+            });
+            await transporter.verify();
+        } catch (verifyErr: any) {
+            const rawMsg = String(verifyErr?.message || "SMTP verification failed");
+            const hint =
+                isGmail && /535|Username and Password not accepted|Invalid login|Application-specific password/i.test(rawMsg)
+                    ? "Google requires a 16-character Gmail App Password (not your normal Gmail login password). Create one at myaccount.google.com/apppasswords."
+                    : rawMsg;
+            return { ok: false, error: `SMTP login check failed: ${hint}` };
+        }
+    } else if (input.provider === "resend") {
+        const key = String(input.resendApiKey || "").trim();
+        if (!key.startsWith("re_")) {
+            return { ok: false, error: "Resend API keys start with 're_'. Paste your key from resend.com/api-keys." };
+        }
+    } else {
+        return { ok: false, error: "Unsupported email provider." };
+    }
+
+    const encrypted = encryptEmailConfig({
+        ...input,
+        updatedAt: new Date().toISOString(),
+    });
+
+    const { data: existing } = await supabase
+        .from("documents")
+        .select("id")
+        .eq("category", EMAIL_CONFIG_CATEGORY)
+        .eq("name", EMAIL_CONFIG_DOC_NAME)
+        .limit(1)
+        .maybeSingle();
+
+    if (existing?.id) {
+        const { error: upErr } = await supabase
+            .from("documents")
+            .update({ url: encrypted, club_id: ownerClubId })
+            .eq("id", existing.id);
+        if (upErr) return { ok: false, error: upErr.message };
+    } else {
+        const { error: insErr } = await supabase.from("documents").insert({
+            club_id: ownerClubId,
+            name: EMAIL_CONFIG_DOC_NAME,
+            type: "ENC_JSON",
+            category: EMAIL_CONFIG_CATEGORY,
+            url: encrypted,
+        });
+        if (insErr) return { ok: false, error: insErr.message };
+    }
+
+    cachedAdminConfig = input;
+    cachedAdminConfigAt = Date.now();
+    return { ok: true, status: await getPublicEmailStatus(true) };
+}
+
+export async function sendEmailDetailed({
+    to,
+    subject,
+    text,
+    html,
+    replyTo,
+}: EmailPayload): Promise<EmailSendResult> {
+    const transport = await resolveTransport();
+    if (!transport.configured) {
+        console.warn(
+            `[Email Service] Email credentials not configured (set RESEND_API_KEY, SMTP_USER/SMTP_PASS, or connect in Admin -> Waitlist). Skipping email to ${to} (${subject}).`
+        );
+        return {
+            sent: false,
+            configured: false,
+            provider: "none",
+            source: "none",
+            error: "Outbound email credentials are not configured yet.",
+        };
+    }
+
+    if (transport.provider === "resend") {
+        try {
+            const res = await fetch("https://api.resend.com/emails", {
+                method: "POST",
+                headers: {
+                    Authorization: `Bearer ${transport.apiKey}`,
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                    from: transport.from,
+                    to: [to],
+                    subject,
+                    text,
+                    html: html || text.replace(/\n/g, "<br>"),
+                    ...(replyTo || transport.replyTo ? { reply_to: replyTo || transport.replyTo } : {}),
+                }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                const errMsg =
+                    data?.message ||
+                    data?.error?.message ||
+                    `Resend HTTP ${res.status}`;
+                console.error("[Email Service] Resend API failed:", errMsg);
+                return {
+                    sent: false,
+                    configured: true,
+                    provider: "resend",
+                    source: transport.source,
+                    sender: transport.from,
+                    error: errMsg,
+                };
+            }
+            return {
+                sent: true,
+                configured: true,
+                provider: "resend",
+                source: transport.source,
+                sender: transport.from,
+            };
+        } catch (err: any) {
+            const errMsg = err?.message || "Resend network error";
+            console.error("[Email Service] Resend request error:", errMsg);
+            return {
+                sent: false,
+                configured: true,
+                provider: "resend",
+                source: transport.source,
+                sender: transport.from,
+                error: errMsg,
+            };
+        }
     }
 
     try {
         const transporter = nodemailer.createTransport({
-            host,
-            port,
-            secure: port === 465,
+            host: transport.host,
+            port: transport.port,
+            secure: transport.port === 465,
             auth: {
-                user,
-                pass,
+                user: transport.user,
+                pass: transport.pass,
             },
+            connectionTimeout: 8000,
+            greetingTimeout: 8000,
+            socketTimeout: 10000,
         });
 
         await transporter.sendMail({
-            from,
+            from: transport.from,
             to,
             subject,
             text,
             html: html || text.replace(/\n/g, "<br>"),
+            ...(replyTo || transport.replyTo ? { replyTo: replyTo || transport.replyTo } : {}),
         });
 
-        return true;
-    } catch (error) {
+        return {
+            sent: true,
+            configured: true,
+            provider: "smtp",
+            source: transport.source,
+            sender: transport.from,
+        };
+    } catch (error: any) {
+        const errMsg = String(error?.message || "SMTP send error");
         console.error("Failed to send email via SMTP:", error);
-        // Fallback to console in case of failure to not block test flow
-        console.log("\n=======================================================");
-        console.log(`[SMTP FAIL MOCK FALLBACK] EMAIL DETAILED BELOW`);
-        console.log(`To: ${to}`);
-        console.log(`Subject: ${subject}`);
-        console.log(`Body:\n${text}`);
-        console.log("=======================================================\n");
-        return false;
+        return {
+            sent: false,
+            configured: true,
+            provider: "smtp",
+            source: transport.source,
+            sender: transport.from,
+            error: errMsg,
+        };
     }
+}
+
+export async function sendEmail(payload: EmailPayload): Promise<boolean> {
+    const result = await sendEmailDetailed(payload);
+    return result.sent;
 }
 
 export async function sendWelcomeEmail({
@@ -491,7 +973,7 @@ export async function sendWaitlistEmails({
     channel?: string | null;
     refTag?: string | null;
     siteOrigin?: string | null;
-}): Promise<void> {
+}): Promise<WaitlistEmailDispatchResult> {
     const cleanEmail = String(email || "").trim().toLowerCase();
     const cleanClub = String(clubName || "").trim() || "Your Football Club";
     const cleanName = String(name || "").trim() || "Gaffer";
@@ -509,23 +991,31 @@ export async function sendWaitlistEmails({
         ? "https://www.clubflow.org.uk"
         : rawOrigin.replace(/\/$/, "");
 
-    // 1. Confirmation email to the prospective manager
-    if (cleanEmail && cleanEmail.includes("@")) {
-        const subject = `You're on the ClubFlow January Launch Waitlist — ${cleanClub}`;
-        const text = [
-            `Hi ${cleanName},`,
-            "",
-            `You're officially on the early access waitlist for ClubFlow's January 2027 launch with ${cleanClub}.`,
-            "",
-            cleanLeagueUrl
-                ? `We received your league link (${cleanLeagueUrl}) and will pre-load ${cleanClub}'s division table, fixtures, and first January opponent ahead of launch.`
-                : `When doors open in January, you'll get priority early access to set up ${cleanClub} for the second half of the season.`,
-            "",
-            `— Leon & The ClubFlow Team`,
-            baseUrl,
-        ].join("\n");
+    const ownerEmail = (
+        process.env.WAITLIST_NOTIFY_EMAIL || "flippetyflopuk@gmail.com"
+    )
+        .trim()
+        .toLowerCase();
 
-        const html = `
+    // 1. Confirmation email to the prospective manager (MUST be awaited on Vercel Serverless!)
+    const prospectPromise: Promise<EmailSendResult | null> =
+        cleanEmail && cleanEmail.includes("@")
+            ? (() => {
+                  const subject = `You're on the ClubFlow January Launch Waitlist — ${cleanClub}`;
+                  const text = [
+                      `Hi ${cleanName},`,
+                      "",
+                      `You're officially on the early access waitlist for ClubFlow's January 2027 launch with ${cleanClub}.`,
+                      "",
+                      cleanLeagueUrl
+                          ? `We received your league link (${cleanLeagueUrl}) and will pre-load ${cleanClub}'s division table, fixtures, and first January opponent ahead of launch.`
+                          : `When doors open in January, you'll get priority early access to set up ${cleanClub} for the second half of the season.`,
+                      "",
+                      `— Leon & The ClubFlow Team`,
+                      baseUrl,
+                  ].join("\n");
+
+                  const html = `
             <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; max-width: 540px; margin: 0 auto; background: #0b101d; color: #f8fafc; border-radius: 16px; overflow: hidden; border: 1px solid rgba(255,255,255,0.1);">
                 <div style="background: #dc2626; height: 6px;"></div>
                 <div style="padding: 26px 24px 24px;">
@@ -552,35 +1042,38 @@ export async function sendWaitlistEmails({
             </div>
         `;
 
-        sendEmail({ to: cleanEmail, subject, text, html }).catch(() => {});
-    }
+                  return sendEmailDetailed({
+                      to: cleanEmail,
+                      subject,
+                      text,
+                      html,
+                      replyTo: ownerEmail || undefined,
+                  });
+              })()
+            : Promise.resolve(null);
 
-    // 2. Instant lead alert to founder (flippetyflopuk@gmail.com)
-    const ownerEmail = (
-        process.env.WAITLIST_NOTIFY_EMAIL || "flippetyflopuk@gmail.com"
-    )
-        .trim()
-        .toLowerCase();
+    // 2. Instant lead alert to founder (flippetyflopuk@gmail.com) — also awaited before HTTP response closes
+    const ownerPromise: Promise<EmailSendResult | null> =
+        ownerEmail && ownerEmail.includes("@")
+            ? (() => {
+                  const adminUrl = `${baseUrl}/admin?tab=waitlist`;
+                  const subject = `🔥 New ClubFlow Waitlist Signup: ${cleanClub} (${cleanName})`;
+                  const text = [
+                      `New January Launch Waitlist Signup!`,
+                      "",
+                      `Club: ${cleanClub}`,
+                      `Contact: ${cleanName} (${cleanRole})`,
+                      `Email: ${cleanEmail}`,
+                      cleanHandle ? `X / WhatsApp: ${cleanHandle}` : "",
+                      cleanLeagueUrl ? `League URL: ${cleanLeagueUrl}` : "",
+                      `Source: ${cleanChannel}${cleanRef ? ` (ref=${cleanRef})` : ""}`,
+                      "",
+                      `View waitlist & build their preview: ${adminUrl}`,
+                  ]
+                      .filter(Boolean)
+                      .join("\n");
 
-    if (ownerEmail && ownerEmail.includes("@")) {
-        const adminUrl = `${baseUrl}/admin?tab=waitlist`;
-        const subject = `🔥 New ClubFlow Waitlist Signup: ${cleanClub} (${cleanName})`;
-        const text = [
-            `New January Launch Waitlist Signup!`,
-            "",
-            `Club: ${cleanClub}`,
-            `Contact: ${cleanName} (${cleanRole})`,
-            `Email: ${cleanEmail}`,
-            cleanHandle ? `X / WhatsApp: ${cleanHandle}` : "",
-            cleanLeagueUrl ? `League URL: ${cleanLeagueUrl}` : "",
-            `Source: ${cleanChannel}${cleanRef ? ` (ref=${cleanRef})` : ""}`,
-            "",
-            `View waitlist & build their preview: ${adminUrl}`,
-        ]
-            .filter(Boolean)
-            .join("\n");
-
-        const html = `
+                  const html = `
             <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; max-width: 540px; margin: 0 auto; background: #ffffff; color: #0f172a; border-radius: 16px; overflow: hidden; border: 1px solid #e2e8f0;">
                 <div style="background: #dc2626; height: 6px;"></div>
                 <div style="padding: 22px 24px;">
@@ -604,6 +1097,24 @@ export async function sendWaitlistEmails({
             </div>
         `;
 
-        sendEmail({ to: ownerEmail, subject, text, html }).catch(() => {});
-    }
+                  return sendEmailDetailed({
+                      to: ownerEmail,
+                      subject,
+                      text,
+                      html,
+                      replyTo: cleanEmail || undefined,
+                  });
+              })()
+            : Promise.resolve(null);
+
+    const [prospectRes, ownerRes] = await Promise.all([prospectPromise, ownerPromise]);
+    const ref = prospectRes || ownerRes;
+
+    return {
+        configured: ref?.configured ?? false,
+        provider: ref?.provider ?? "none",
+        prospectSent: Boolean(prospectRes?.sent),
+        ownerSent: Boolean(ownerRes?.sent),
+        error: prospectRes?.error || ownerRes?.error,
+    };
 }
