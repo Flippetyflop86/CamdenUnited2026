@@ -486,22 +486,25 @@ export default function ClaimClubPreviewPage() {
                     </div>
                 </div>
 
-                {/* Interactive Preview Switcher — Leading with Opposition Scout & Playing Budget */}
+                {/* Interactive Preview Switcher — Ordered to match the live ClubFlow sidebar */}
                 <div className="flex flex-wrap items-center gap-2">
                     <button
                         type="button"
                         onClick={() => {
-                            setActiveTab("scout");
-                            trackPreviewEvent("viewed_scout");
+                            setActiveTab("fixtures");
+                            trackPreviewEvent("viewed_fixtures");
                         }}
                         className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold border transition-all cursor-pointer ${
-                            activeTab === "scout"
+                            activeTab === "fixtures"
                                 ? "bg-white text-slate-950 border-white shadow-md"
                                 : "bg-[#0d1323] text-neutral-300 border-white/10 hover:text-white"
                         }`}
                     >
-                        <Sparkles className="w-4 h-4 text-red-500" />
-                        <span>Opposition Scout{rivalRows.length > 0 ? ` (${rivalRows.length})` : ""}</span>
+                        <Calendar className="w-4 h-4" />
+                        <span>
+                            Fixtures
+                            {preview.fixtures?.length ? ` (${preview.fixtures.length})` : ""}
+                        </span>
                     </button>
 
                     <button
@@ -520,20 +523,17 @@ export default function ClaimClubPreviewPage() {
                     <button
                         type="button"
                         onClick={() => {
-                            setActiveTab("fixtures");
-                            trackPreviewEvent("viewed_fixtures");
+                            setActiveTab("scout");
+                            trackPreviewEvent("viewed_scout");
                         }}
                         className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold border transition-all cursor-pointer ${
-                            activeTab === "fixtures"
+                            activeTab === "scout"
                                 ? "bg-white text-slate-950 border-white shadow-md"
                                 : "bg-[#0d1323] text-neutral-300 border-white/10 hover:text-white"
                         }`}
                     >
-                        <Calendar className="w-4 h-4" />
-                        <span>
-                            Fixtures &amp; WhatsApp Poll
-                            {preview.fixtures?.length ? ` (${preview.fixtures.length})` : ""}
-                        </span>
+                        <Sparkles className="w-4 h-4 text-red-500" />
+                        <span>Opposition Scout{rivalRows.length > 0 ? ` (${rivalRows.length})` : ""}</span>
                     </button>
 
                     <button
@@ -549,7 +549,7 @@ export default function ClaimClubPreviewPage() {
                         }`}
                     >
                         <Wallet className="w-4 h-4 text-emerald-400" />
-                        <span>Playing Budget &amp; Bonuses</span>
+                        <span>Budget</span>
                     </button>
                 </div>
 

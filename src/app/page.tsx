@@ -50,12 +50,12 @@ import {
 } from "lucide-react";
 
 type ShowcaseTabId =
-    | "scout"
     | "dashboard"
-    | "matchday-xi"
-    | "budget"
     | "squad"
-    | "training";
+    | "matchday-xi"
+    | "training"
+    | "scout"
+    | "budget";
 
 const SHOWCASE_TABS: {
     id: ShowcaseTabId;
@@ -65,32 +65,11 @@ const SHOWCASE_TABS: {
     headline: string;
 }[] = [
     {
-        id: "scout",
-        label: "Opposition Scout",
-        shortLabel: "Scout",
-        url: "app.clubflow.org.uk/scout",
-        headline: "Paste your FA Full-Time, Mitoo, or Pitching In league link once — tap any club for an instant scouting card, PPG rank, danger men & where they drop points.",
-    },
-    {
         id: "dashboard",
         label: "Dashboard",
         shortLabel: "Dashboard",
         url: "app.clubflow.org.uk/dashboard",
         headline: "Your entire week at a glance — form, next fixture, training attendance, and top performers.",
-    },
-    {
-        id: "matchday-xi",
-        label: "Matchday Planner",
-        shortLabel: "Matchday",
-        url: "app.clubflow.org.uk/matchday-xi",
-        headline: "Pick your starting XI from available players, assign set pieces, and export your lineup graphic.",
-    },
-    {
-        id: "budget",
-        label: "Playing Budget",
-        shortLabel: "Budget",
-        url: "app.clubflow.org.uk/budgets",
-        headline: "Optional playing & staff budget tracker — log weekly pay and goal/win/clean-sheet bonuses with live deductions from your remaining budget.",
     },
     {
         id: "squad",
@@ -100,11 +79,32 @@ const SHOWCASE_TABS: {
         headline: "Appearances, sub minutes, goals, assists, injuries, and yellow-card ban risks synced automatically.",
     },
     {
+        id: "matchday-xi",
+        label: "Matchday Planner",
+        shortLabel: "Matchday",
+        url: "app.clubflow.org.uk/matchday-xi",
+        headline: "Pick your starting XI from available players, assign set pieces, and export your lineup graphic.",
+    },
+    {
         id: "training",
         label: "Training",
         shortLabel: "Training",
         url: "app.clubflow.org.uk/training",
         headline: "Plan midweek sessions and see who has actually been turning up before you pick Saturday's team.",
+    },
+    {
+        id: "scout",
+        label: "Opposition Scout",
+        shortLabel: "Scout",
+        url: "app.clubflow.org.uk/scout",
+        headline: "Paste your FA Full-Time, Mitoo, or Pitching In league link once — tap any club for an instant scouting card, PPG rank, danger men & where they drop points.",
+    },
+    {
+        id: "budget",
+        label: "Budget",
+        shortLabel: "Budget",
+        url: "app.clubflow.org.uk/budgets",
+        headline: "Optional playing & staff budget tracker — log weekly pay and goal/win/clean-sheet bonuses with live deductions from your remaining budget.",
     },
 ];
 
@@ -364,98 +364,76 @@ function RealAppSidebar({
     activeNav: ShowcaseTabId;
     onSelectTab?: (tab: ShowcaseTabId) => void;
 }) {
-    const navGroups: {
-        group: string;
-        items: { name: string; id?: ShowcaseTabId; icon: any }[];
-    }[] = [
-        {
-            group: "Overview",
-            items: [{ name: "Dashboard", id: "dashboard", icon: LayoutDashboard }],
-        },
-        {
-            group: "Football & Finance",
-            items: [
-                { name: "Opposition Scout", id: "scout", icon: Sparkles },
-                { name: "Matchday Planner", id: "matchday-xi", icon: Shirt },
-                { name: "Playing Budget", id: "budget", icon: Wallet },
-                { name: "Squad", id: "squad", icon: Users },
-                { name: "Training", id: "training", icon: ClipboardCheck },
-                { name: "League Table", icon: Trophy },
-                { name: "Subs & Payments", icon: CreditCard },
-            ],
-        },
+    // Exact flat sidebar order matching src/components/layout/sidebar.tsx
+    const sidebarItems: { name: string; id?: ShowcaseTabId; icon: any }[] = [
+        { name: "Dashboard", id: "dashboard", icon: LayoutDashboard },
+        { name: "Squad", id: "squad", icon: Users },
+        { name: "Matchday Planner", id: "matchday-xi", icon: Shirt },
+        { name: "Training", id: "training", icon: Activity },
+        { name: "Fixtures", icon: Calendar },
+        { name: "League Table", icon: Trophy },
+        { name: "Opposition Scout", id: "scout", icon: Sparkles },
+        { name: "Opposition Reports", icon: Target },
+        { name: "Recruitment", icon: UserPlus },
+        { name: "Subs & Payments", icon: CreditCard },
+        { name: "Budget", id: "budget", icon: Wallet },
+        { name: "Administration", icon: Settings },
     ];
 
     return (
         <div className="hidden lg:flex w-52 shrink-0 bg-[#171717] text-white flex-col justify-between border-r border-neutral-800 select-none">
             <div>
-                {/* Top Brand Header */}
-                <div className="h-14 flex items-center gap-2.5 px-4 border-b border-neutral-800/80">
-                    <div className="w-7 h-7 rounded-lg bg-red-600 flex items-center justify-center font-black text-white text-xs shadow-sm">
-                        NU
-                    </div>
-                    <div className="min-w-0">
+                {/* Top Brand Header + Squad Switcher Pill (matches real Sidebar) */}
+                <div className="px-4 pt-3.5 pb-3 border-b border-white/5 space-y-2">
+                    <div className="flex items-center gap-2.5">
+                        <div className="w-7 h-7 rounded-lg bg-red-600 flex items-center justify-center font-black text-white text-xs shadow-sm shrink-0">
+                            NU
+                        </div>
                         <div className="text-xs font-black tracking-tight text-white truncate">
                             Northbrook United
                         </div>
-                        <div className="text-[9px] font-bold uppercase tracking-widest text-red-500 truncate">
-                            ClubFlow Hub
-                        </div>
+                    </div>
+                    <div className="flex items-center justify-between rounded-lg bg-white/[0.06] border border-white/10 px-2.5 py-1 text-[10px] font-semibold text-neutral-200">
+                        <span>First Team</span>
+                        <ChevronDown className="w-3 h-3 text-neutral-400" />
                     </div>
                 </div>
 
-                {/* Grouped Navigation */}
-                <div className="px-2.5 py-3 space-y-3.5">
-                    {navGroups.map((group) => (
-                        <div key={group.group}>
-                            <div className="px-2.5 mb-1 text-[9px] font-semibold uppercase tracking-wider text-neutral-500">
-                                {group.group}
-                            </div>
-                            <div className="space-y-0.5">
-                                {group.items.map((item) => {
-                                    const Icon = item.icon;
-                                    const isActive = item.id === activeNav;
-                                    const isInteractive = Boolean(item.id && onSelectTab);
-                                    return (
-                                        <button
-                                            key={item.name}
-                                            type="button"
-                                            onClick={() =>
-                                                item.id && onSelectTab ? onSelectTab(item.id) : undefined
-                                            }
-                                            className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-[11px] font-medium transition-colors text-left ${
-                                                isActive
-                                                    ? "bg-red-600 text-white shadow-sm shadow-red-900/30 font-semibold"
-                                                    : isInteractive
-                                                    ? "text-neutral-300 hover:bg-neutral-800/80 hover:text-white cursor-pointer"
-                                                    : "text-neutral-500 cursor-default"
-                                            }`}
-                                        >
-                                            <span className="flex items-center gap-2 truncate">
-                                                <Icon
-                                                    className={`w-3.5 h-3.5 shrink-0 ${
-                                                        isActive ? "text-white" : "text-neutral-400"
-                                                    }`}
-                                                />
-                                                <span className="truncate">{item.name}</span>
-                                            </span>
-                                            {isInteractive && !isActive && (
-                                                <span className="w-1.5 h-1.5 rounded-full bg-neutral-700" />
-                                            )}
-                                        </button>
-                                    );
-                                })}
-                            </div>
-                        </div>
-                    ))}
-                </div>
-            </div>
-
-            {/* Footer Settings */}
-            <div className="p-2.5 border-t border-neutral-800/80 bg-[#121212]">
-                <div className="flex items-center gap-2 px-2.5 py-1.5 text-[11px] text-neutral-400 font-medium">
-                    <Settings className="w-3.5 h-3.5 text-neutral-500" />
-                    <span>Club Settings</span>
+                {/* Exact Top-to-Bottom Navigation Order */}
+                <div className="px-2.5 py-3 space-y-0.5">
+                    {sidebarItems.map((item) => {
+                        const Icon = item.icon;
+                        const isActive = item.id === activeNav;
+                        const isInteractive = Boolean(item.id && onSelectTab);
+                        return (
+                            <button
+                                key={item.name}
+                                type="button"
+                                onClick={() =>
+                                    item.id && onSelectTab ? onSelectTab(item.id) : undefined
+                                }
+                                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-[11px] font-medium transition-colors text-left ${
+                                    isActive
+                                        ? "bg-red-600 text-white shadow-sm shadow-red-900/30 font-semibold"
+                                        : isInteractive
+                                          ? "text-neutral-300 hover:bg-neutral-800/80 hover:text-white cursor-pointer"
+                                          : "text-neutral-400 cursor-default"
+                                }`}
+                            >
+                                <span className="flex items-center gap-2 truncate">
+                                    <Icon
+                                        className={`w-3.5 h-3.5 shrink-0 ${
+                                            isActive ? "text-white" : "text-neutral-400"
+                                        }`}
+                                    />
+                                    <span className="truncate">{item.name}</span>
+                                </span>
+                                {isInteractive && !isActive && (
+                                    <span className="w-1.5 h-1.5 rounded-full bg-neutral-700" />
+                                )}
+                            </button>
+                        );
+                    })}
                 </div>
             </div>
         </div>
@@ -2143,7 +2121,7 @@ Appearances, minutes & season leaderboards updated on ClubFlow.`,
 };
 
 export default function LandingPage() {
-    const [activeTab, setActiveTab] = useState<ShowcaseTabId>("scout");
+    const [activeTab, setActiveTab] = useState<ShowcaseTabId>("dashboard");
     const [autoCyclePaused, setAutoCyclePaused] = useState(false);
     const [isHoveringShowcase, setIsHoveringShowcase] = useState(false);
     const [cycleProgress, setCycleProgress] = useState(0);
@@ -2521,14 +2499,14 @@ export default function LandingPage() {
                                 />
 
                                 <div className="flex-1 min-w-0 overflow-x-hidden">
-                                    {activeTab === "scout" && <FullOppositionScoutPreview />}
                                     {activeTab === "dashboard" && (
                                         <FullDashboardPreview onNavigate={handleManualTabSelect} />
                                     )}
-                                    {activeTab === "matchday-xi" && <FullMatchdayXiPreview />}
-                                    {activeTab === "budget" && <FullPlayingBudgetPreview />}
                                     {activeTab === "squad" && <FullSquadPreview />}
+                                    {activeTab === "matchday-xi" && <FullMatchdayXiPreview />}
                                     {activeTab === "training" && <FullTrainingPreview />}
+                                    {activeTab === "scout" && <FullOppositionScoutPreview />}
+                                    {activeTab === "budget" && <FullPlayingBudgetPreview />}
                                 </div>
                             </div>
                         </div>
