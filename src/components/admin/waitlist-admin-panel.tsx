@@ -522,7 +522,7 @@ export function WaitlistAdminPanel() {
                 e.channel || "",
                 e.refTag || "",
                 getThreadItems(e)
-                    .map((m) => `${m.from === "founder" ? "[Leon]" : "[Club]"} ${m.text}`)
+                    .map((m) => `${m.from === "founder" ? "[ClubFlow]" : "[Club]"} ${m.text}`)
                     .join(" | "),
             ]),
         ];
@@ -552,7 +552,7 @@ export function WaitlistAdminPanel() {
                         )}
                     </CardTitle>
                     <CardDescription>
-                        Every waitlist signup and &ldquo;Message Leon&rdquo; enquiry from clubflow.org.uk lands directly in this inbox in real time.
+                        Every waitlist signup and direct enquiry from clubflow.org.uk lands in this inbox in real time.
                     </CardDescription>
                 </div>
 

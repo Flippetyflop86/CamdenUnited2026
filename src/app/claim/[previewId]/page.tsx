@@ -1063,7 +1063,7 @@ export default function ClaimClubPreviewPage() {
                             onClick={() => window.dispatchEvent(new Event("open-founder-message"))}
                             className="text-red-400 hover:text-red-300 font-bold underline cursor-pointer"
                         >
-                            Message Leon
+                            Message ClubFlow
                         </button>
                         <Link href="/privacy" className="hover:text-neutral-300 underline">
                             Privacy Policy

@@ -49,7 +49,7 @@ export function FounderMessageWidget({
             return;
         }
         if (!email.trim() || !email.includes("@")) {
-            setError("Please enter a valid email so Leon can reply.");
+            setError("Please enter a valid email so we can reply.");
             return;
         }
         if (!message.trim()) {
@@ -105,7 +105,7 @@ export function FounderMessageWidget({
                     setSent(false);
                     setError("");
                 }}
-                aria-label="Message the founder"
+                aria-label="Message ClubFlow"
                 className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-40 inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#111827] hover:bg-[#1f2937] text-white border border-white/15 shadow-2xl text-xs sm:text-sm font-bold transition-all cursor-pointer"
             >
                 <span className="relative flex h-2.5 w-2.5">
@@ -113,7 +113,7 @@ export function FounderMessageWidget({
                     <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
                 </span>
                 <MessageSquareText className="w-4 h-4 text-red-400" />
-                <span>Questions? Message Leon</span>
+                <span>Questions? Message Us</span>
             </button>
 
             {/* Modal Backdrop & Dialog */}
@@ -131,10 +131,10 @@ export function FounderMessageWidget({
                             <div className="flex items-start justify-between gap-3 mb-3">
                                 <div>
                                     <div className="text-[11px] font-extrabold uppercase tracking-wider text-red-400">
-                                        Direct to Founder • January Waitlist
+                                        ClubFlow Enquiries • January Waitlist
                                     </div>
                                     <h3 className="text-lg font-black text-white mt-0.5">
-                                        Send Leon a quick message
+                                        Send us a quick message
                                     </h3>
                                     <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">
                                         Ask anything about ClubFlow or drop your division to request an early preview for your club.
@@ -155,7 +155,7 @@ export function FounderMessageWidget({
                                         <CheckCircle2 className="w-6 h-6 text-emerald-400" />
                                     </div>
                                     <h4 className="text-base font-extrabold text-white">
-                                        Message sent directly to Leon!
+                                        Message sent to ClubFlow!
                                     </h4>
                                     <p className="text-xs text-slate-300 leading-relaxed">
                                         We&apos;ve also reserved <strong className="text-white">{clubName}</strong> on the January early access list and will reply directly to{" "}
@@ -218,7 +218,7 @@ export function FounderMessageWidget({
 
                                     <div>
                                         <label className="block text-xs font-semibold text-slate-300 mb-1">
-                                            Your Email (so I can reply) <span className="text-red-400">*</span>
+                                            Your Email (so we can reply) <span className="text-red-400">*</span>
                                         </label>
                                         <input
                                             type="email"
@@ -252,7 +252,7 @@ export function FounderMessageWidget({
                                             required
                                             value={message}
                                             onChange={(e) => setMessage(e.target.value)}
-                                            placeholder="Tell me about your club, ask a question, or request a custom preview..."
+                                            placeholder="Tell us about your club, ask a question, or request a custom preview..."
                                             className="w-full p-3 rounded-lg bg-slate-800/90 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-red-500 resize-none"
                                         />
                                     </div>

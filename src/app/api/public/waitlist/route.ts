@@ -542,7 +542,7 @@ export async function PUT(request: Request) {
 
             const result = await sendWaitlistEmails({
                 email: targetEmail,
-                name: "Leon (Test Club)",
+                name: "Test Club Manager",
                 role: "Manager",
                 clubName: "Mock Waitlist FC",
                 channel: "Admin Test",
@@ -762,7 +762,7 @@ export async function PUT(request: Request) {
             const sendRes = await sendEmailDetailed({
                 to: targetEmail,
                 subject: `Re: ClubFlow January Early Access — ${clubLabel}`,
-                text: `${replyText}\n\n— Leon\nClubFlow (info@clubflow.org.uk)\nhttps://www.clubflow.org.uk`,
+                text: `${replyText}\n\n— ClubFlow Team\ninfo@clubflow.org.uk\nhttps://www.clubflow.org.uk`,
                 replyTo: "info@clubflow.org.uk",
             });
 

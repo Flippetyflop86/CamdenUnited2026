@@ -2485,7 +2485,7 @@ export default function LandingPage() {
                                     onClick={() => window.dispatchEvent(new Event("open-founder-message"))}
                                     className="text-red-400 hover:text-red-300 font-bold underline underline-offset-2 cursor-pointer"
                                 >
-                                    Got a question? Message Leon directly &rarr;
+                                    Got a question? Send us an enquiry &rarr;
                                 </button>
                             </p>
                         </div>
@@ -3272,7 +3272,7 @@ export default function LandingPage() {
                                         {wlFollowUpSent ? (
                                             <div className="space-y-1">
                                                 <p className="text-xs font-bold text-emerald-300">
-                                                    ✓ Your enquiry was delivered straight to Leon&apos;s ClubFlow Inbox!
+                                                    ✓ Your enquiry was delivered straight to the ClubFlow Inbox!
                                                 </p>
                                                 <p className="text-xs text-neutral-400">
                                                     Expect a direct reply to <strong className="text-white">{wlEmail.trim()}</strong>.
@@ -3402,7 +3402,7 @@ export default function LandingPage() {
 
                                     <div className="space-y-1.5">
                                         <label className="block text-xs font-bold text-neutral-300">
-                                            Message or Question for Leon{" "}
+                                            Message or Question{" "}
                                             <span className="text-neutral-500 font-normal">
                                                 (optional — goes straight to the ClubFlow Inbox)
                                             </span>

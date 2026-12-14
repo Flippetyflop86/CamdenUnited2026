@@ -450,10 +450,10 @@ export default function SignupPage() {
                                     {followUpSent ? (
                                         <div className="space-y-1.5">
                                             <p className="text-xs font-bold text-emerald-300">
-                                                ✓ Your message went straight to Leon!
+                                                ✓ Your message went straight to the ClubFlow Inbox!
                                             </p>
                                             <p className="text-xs text-slate-400 leading-relaxed">
-                                                I read every message personally and will reply directly to{" "}
+                                                We review every enquiry and will reply directly to{" "}
                                                 <strong className="text-slate-200">{email.trim()}</strong>.
                                             </p>
                                             <button
@@ -467,7 +467,7 @@ export default function SignupPage() {
                                     ) : (
                                         <form onSubmit={handleSendFollowUpMessage} className="space-y-2.5">
                                             <p className="text-xs text-slate-300 leading-relaxed">
-                                                Want me to build <strong className="text-white">{clubName.trim()}</strong>&apos;s custom preview first, or have a quick question? Send me a note directly:
+                                                Want us to build <strong className="text-white">{clubName.trim()}</strong>&apos;s custom preview first, or have a quick question? Send us a note directly:
                                             </p>
                                             <textarea
                                                 rows={3}
@@ -482,7 +482,7 @@ export default function SignupPage() {
                                                 disabled={followUpSending}
                                                 className="w-full bg-red-600 hover:bg-red-500 text-white font-bold h-9 rounded-lg text-xs cursor-pointer"
                                             >
-                                                {followUpSending ? "Sending to Leon..." : "Send Message to Leon →"}
+                                                {followUpSending ? "Sending..." : "Send Direct Enquiry →"}
                                             </Button>
                                         </form>
                                     )}
@@ -627,8 +627,8 @@ export default function SignupPage() {
 
                                         <div className="space-y-1.5">
                                             <Label htmlFor="wl-message" className="text-slate-300 text-xs">
-                                                Message or Question for Leon{" "}
-                                                <span className="text-slate-500 font-normal">(optional — goes straight to founder)</span>
+                                                Message or Question{" "}
+                                                <span className="text-slate-500 font-normal">(optional — goes straight to the ClubFlow Inbox)</span>
                                             </Label>
                                             <textarea
                                                 id="wl-message"

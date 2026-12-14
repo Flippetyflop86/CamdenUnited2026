@@ -1017,15 +1017,15 @@ export async function sendWaitlistEmails({
                       `You're officially on the early access waitlist for ClubFlow's January 2027 launch with ${cleanClub}.`,
                       "",
                       cleanMessage
-                          ? `Got your message ("${cleanMessage}") — I read every note personally and will reply directly to this email.`
+                          ? `We received your message ("${cleanMessage}") and will reply directly to this email.`
                           : cleanLeagueUrl
                           ? `We received your league link (${cleanLeagueUrl}) and will pre-load ${cleanClub}'s division table, fixtures, and first January opponent ahead of launch.`
                           : `When doors open in January, you'll get priority early access to set up ${cleanClub} for the second half of the season.`,
                       "",
                       `WANT TO JUMP THE JANUARY QUEUE?`,
-                      `Just hit Reply to this email and tell me which league/division ${cleanClub} plays in (or what weekly club admin gives you the biggest headache). I'm pre-building custom previews first for managers who reply.`,
+                      `Just hit Reply to this email and let us know which league/division ${cleanClub} plays in (or what weekly club admin gives you the biggest headache). We're pre-building custom previews first for clubs who reply.`,
                       "",
-                      `— Leon (Founder, ClubFlow & Manager at Camden United)`,
+                      `— The ClubFlow Team`,
                       baseUrl,
                   ].join("\n");
 
@@ -1045,7 +1045,7 @@ export async function sendWaitlistEmails({
                     ${
                         cleanMessage
                             ? `<div style="background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); border-radius: 12px; padding: 12px 14px; margin-bottom: 16px; font-size: 13px; color: #a7f3d0;">
-                                <strong>✓ Your message was sent to Leon:</strong> &ldquo;${escapeHtml(cleanMessage)}&rdquo; — I'll reply directly to your inbox.
+                                <strong>✓ Your message was received:</strong> &ldquo;${escapeHtml(cleanMessage)}&rdquo; — we'll reply directly to your inbox.
                                </div>`
                             : cleanLeagueUrl
                             ? `<div style="background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); border-radius: 12px; padding: 12px 14px; margin-bottom: 16px; font-size: 13px; color: #a7f3d0;">
@@ -1055,10 +1055,10 @@ export async function sendWaitlistEmails({
                     }
                     <div style="background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); border-radius: 12px; padding: 14px 15px; margin-bottom: 16px; font-size: 13px; line-height: 1.55; color: #e2e8f0;">
                         <div style="font-weight: 800; color: #ffffff; margin-bottom: 4px;">💬 Want ${escapeHtml(cleanClub)}'s preview built first?</div>
-                        Just <strong>hit Reply to this email</strong> and let me know which league &amp; division you play in (or your biggest weekly headache — chasing availability, scouting opponents, subs, or player budgets). I read every reply personally.
+                        Just <strong>hit Reply to this email</strong> and let us know which league &amp; division you play in (or your biggest weekly headache — chasing availability, scouting opponents, subs, or player budgets). We review every reply personally.
                     </div>
                     <p style="margin: 0; font-size: 13px; color: #94a3b8;">
-                        — Leon, Founder of ClubFlow
+                        — The ClubFlow Team
                     </p>
                 </div>
             </div>
