@@ -35,18 +35,14 @@ export async function POST(request: Request) {
             } catch {}
         }
 
-        console.log(
-            "[ClubFlow Tester Feedback]",
+        // Operational log without PII (no emails, user IDs, or raw message contents in stdout logs)
+        console.info(
+            "[ClubFlow Feedback Received]",
             JSON.stringify({
                 ts: new Date().toISOString(),
                 category,
-                pageUrl,
-                clubId,
-                clubName,
-                userId: resolvedUserId,
-                email: resolvedEmail,
-                message,
-                userAgent,
+                authenticated: Boolean(resolvedUserId),
+                chars: message.length,
             })
         );
 

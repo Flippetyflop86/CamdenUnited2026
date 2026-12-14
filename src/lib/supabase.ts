@@ -26,13 +26,143 @@ export function getServerSupabase() {
     );
 }
 
-// Create the client with a non-blocking lock implementation in the browser, or stateless Service Role key on the server
+// Secure browser auth storage: keeps Supabase JWT tokens in runtime memory + SameSite=Lax; Secure cookies
+// (instead of window.localStorage) and powers Next.js Edge middleware route protection.
+const memoryAuthStore = new Map<string, string>();
+const COOKIE_CHUNK_PREFIX = 'cf_sb_s_';
+const COOKIE_CHUNK_SIZE = 3000;
+const MAX_COOKIE_CHUNKS = 6;
+
+function getCookieAttrString(maxAgeSec: number): string {
+    const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
+    return `Path=/; Max-Age=${maxAgeSec}; SameSite=Lax${isHttps ? '; Secure' : ''}`;
+}
+
+function readCookieMap(): Record<string, string> {
+    if (typeof document === 'undefined' || !document.cookie) return {};
+    const out: Record<string, string> = {};
+    const parts = document.cookie.split(';');
+    for (const part of parts) {
+        const eqIdx = part.indexOf('=');
+        if (eqIdx <= 0) continue;
+        const k = part.slice(0, eqIdx).trim();
+        const v = part.slice(eqIdx + 1).trim();
+        out[k] = v;
+    }
+    return out;
+}
+
+function clearAuthCookies() {
+    if (typeof document === 'undefined') return;
+    const expired = getCookieAttrString(0);
+    document.cookie = `cf_access_token=; ${expired}`;
+    for (let i = 0; i < MAX_COOKIE_CHUNKS; i++) {
+        document.cookie = `${COOKIE_CHUNK_PREFIX}${i}=; ${expired}`;
+    }
+}
+
+function writeSessionCookies(rawJson: string) {
+    if (typeof document === 'undefined') return;
+    const attrs = getCookieAttrString(60 * 60 * 24 * 7); // 7 days
+    try {
+        const parsed = JSON.parse(rawJson);
+        if (typeof parsed?.access_token === 'string' && parsed.access_token) {
+            document.cookie = `cf_access_token=${encodeURIComponent(parsed.access_token)}; ${attrs}`;
+        }
+    } catch {}
+
+    const encoded = encodeURIComponent(rawJson);
+    const chunks: string[] = [];
+    for (let offset = 0; offset < encoded.length; offset += COOKIE_CHUNK_SIZE) {
+        chunks.push(encoded.slice(offset, offset + COOKIE_CHUNK_SIZE));
+    }
+    if (chunks.length <= MAX_COOKIE_CHUNKS) {
+        for (let i = 0; i < MAX_COOKIE_CHUNKS; i++) {
+            if (i < chunks.length) {
+                document.cookie = `${COOKIE_CHUNK_PREFIX}${i}=${chunks[i]}; ${attrs}`;
+            } else {
+                document.cookie = `${COOKIE_CHUNK_PREFIX}${i}=; ${getCookieAttrString(0)}`;
+            }
+        }
+    }
+}
+
+function readSessionFromCookies(): string | null {
+    const cookies = readCookieMap();
+    let combined = '';
+    for (let i = 0; i < MAX_COOKIE_CHUNKS; i++) {
+        const chunk = cookies[`${COOKIE_CHUNK_PREFIX}${i}`];
+        if (!chunk) break;
+        combined += chunk;
+    }
+    if (!combined) return null;
+    try {
+        return decodeURIComponent(combined);
+    } catch {
+        return null;
+    }
+}
+
+function scrubLegacyLocalStorageTokens(specificKey?: string) {
+    if (typeof window === 'undefined') return;
+    try {
+        if (specificKey) window.localStorage.removeItem(specificKey);
+        for (let i = window.localStorage.length - 1; i >= 0; i--) {
+            const k = window.localStorage.key(i);
+            if (k && ((k.startsWith('sb-') && k.endsWith('-auth-token')) || k === 'clubflow_cache_user')) {
+                window.localStorage.removeItem(k);
+            }
+        }
+    } catch {}
+}
+
+const secureBrowserAuthStorage = {
+    getItem(key: string): string | null {
+        if (memoryAuthStore.has(key)) {
+            return memoryAuthStore.get(key) || null;
+        }
+        const fromCookie = readSessionFromCookies();
+        if (fromCookie) {
+            memoryAuthStore.set(key, fromCookie);
+            scrubLegacyLocalStorageTokens(key);
+            return fromCookie;
+        }
+        // One-time seamless migration if a pre-upgrade browser still has a legacy localStorage token
+        if (typeof window !== 'undefined') {
+            try {
+                const legacy = window.localStorage.getItem(key);
+                if (legacy) {
+                    memoryAuthStore.set(key, legacy);
+                    writeSessionCookies(legacy);
+                    scrubLegacyLocalStorageTokens(key);
+                    return legacy;
+                }
+            } catch {}
+        }
+        return null;
+    },
+    setItem(key: string, value: string): void {
+        memoryAuthStore.set(key, value);
+        writeSessionCookies(value);
+        scrubLegacyLocalStorageTokens(key);
+    },
+    removeItem(key: string): void {
+        memoryAuthStore.delete(key);
+        clearAuthCookies();
+        scrubLegacyLocalStorageTokens(key);
+    },
+};
+
+// Create the client with secure cookie+memory storage in the browser, or stateless Service Role key on the server
 const rawClient = isBrowserEnv
     ? createClient(
           supabaseUrl || 'https://placeholder.supabase.co',
           supabaseAnonKey || 'placeholder',
           {
               auth: {
+                  storage: secureBrowserAuthStorage,
+                  persistSession: true,
+                  autoRefreshToken: true,
                   lock: async (_name: string, _acquireTimeout: number, fn: () => Promise<any>) => {
                       return await fn();
                   }

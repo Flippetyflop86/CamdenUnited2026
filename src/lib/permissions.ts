@@ -44,32 +44,36 @@ export const PERMISSION_GROUPS = [...new Set(ALL_PAGE_PERMISSIONS.map(p => p.gro
 
 /** Returns true if a user with the given permissions can view the given href */
 export function canAccess(href: string, role: string | null, pagePermissions: string[]): boolean {
-    const isManager = role === "manager";
+    const cleanRole = (role || "").trim().toLowerCase();
 
-    // While auth role is still hydrating (role is null and no explicit restrictions loaded), allow standard items so SSR & client match
-    if (!role && (!pagePermissions || pagePermissions.length === 0)) {
-        return true;
+    // Fail-closed whenever no verified role is present
+    if (!cleanRole) {
+        return false;
     }
 
-    // Admin is accessible to managers, or anyone with 'admin' permission
+    // Players are strictly isolated to the /player portal (never /player-payments or club admin tabs)
+    if (cleanRole === "player") {
+        return href === "/player" || href.startsWith("/player/");
+    }
+
+    const isManager = cleanRole === "manager" || cleanRole === "super admin";
+
+    // Admin is accessible only to managers or staff explicitly granted 'admin' permission
     if (href.startsWith("/admin")) {
         return isManager || pagePermissions.includes("admin");
     }
 
-    // Always-visible pages (e.g. dashboard) — open to everyone
+    // Always-visible pages for authenticated club staff/managers
     if (ALWAYS_VISIBLE_PAGES.some(p => href.startsWith(p))) return true;
 
-    // If the manager has not set any explicit permissions for themselves,
-    // they see everything (default full-access state).
-    // Once they save a non-empty permissions set for themselves,
-    // it acts as their personal page filter — Admin remains accessible above.
+    // Managers without a custom personal filter have full workspace access
     if (isManager && pagePermissions.length === 0) return true;
 
-    // Check the permission key for this href
     if (href.startsWith("/scout")) {
         return pagePermissions.includes("scout") || pagePermissions.includes("opposition");
     }
+
     const page = ALL_PAGE_PERMISSIONS.find(p => href.startsWith(p.href));
-    if (!page) return true; // Unknown/unguarded page — allow by default
+    if (!page) return isManager;
     return pagePermissions.includes(page.key);
 }

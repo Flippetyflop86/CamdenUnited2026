@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getServerSupabase } from "@/lib/supabase";
+import { isAuthorizedCronRequest } from "@/lib/server-security";
 
 const WEEKDAY_MAP: Record<string, number> = {
     Sunday: 0,
@@ -31,14 +32,7 @@ export async function POST(request: Request) {
 }
 
 async function handleAutoWeeklyTraining(request: Request) {
-    const authHeader = request.headers.get("authorization");
-    const isVercelCron = request.headers.get("x-vercel-cron") === "1";
-
-    if (process.env.CRON_SECRET) {
-        if (authHeader !== `Bearer ${process.env.CRON_SECRET}` && !isVercelCron) {
-            return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-        }
-    } else if (process.env.NODE_ENV === "production" && !isVercelCron) {
+    if (!isAuthorizedCronRequest(request)) {
         return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 

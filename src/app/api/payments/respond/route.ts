@@ -1,17 +1,25 @@
 import { NextResponse } from "next/server";
 import { getServerSupabase } from "@/lib/supabase";
 import { parsePaymentDescription, updatePaymentDescriptionTags } from "@/lib/clubflow-pay";
+import { checkRateLimit, getClientIdentifier } from "@/lib/rate-limit";
+import { isValidUuid } from "@/lib/server-security";
 
 export async function POST(request: Request) {
     const supabase = getServerSupabase();
     try {
+        const clientId = getClientIdentifier(request, "payment-respond");
+        const rl = checkRateLimit("payment-respond", clientId, 20);
+        if (!rl.allowed) {
+            return NextResponse.json({ error: rl.errorMessage }, { status: 429 });
+        }
+
         const body = await request.json();
         const { paymentId, action } = body as {
             paymentId?: string;
             action?: "decline" | "reopen";
         };
 
-        if (!paymentId || (action !== "decline" && action !== "reopen")) {
+        if (!isValidUuid(paymentId) || (action !== "decline" && action !== "reopen")) {
             return NextResponse.json({ error: "Invalid request parameters" }, { status: 400 });
         }
 

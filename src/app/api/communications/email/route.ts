@@ -67,7 +67,7 @@ export async function POST(request: Request) {
 
         const { data: staff } = await supabaseAdmin
             .from("club_members")
-            .select("*, app_users:user_id(username, name)")
+            .select("id, club_id, role, email, display_name")
             .eq("club_id", clubId);
 
         if (recipientGroup === "Entire Club") {
@@ -107,9 +107,9 @@ export async function POST(request: Request) {
             recipients = (players || []).filter(p => p.status === "Registered");
         } else if (recipientGroup === "Managers") {
             recipients = (staff || []).map((s: any) => ({
-                first_name: s.app_users?.name?.split(" ")[0] || "Coach",
-                last_name: s.app_users?.name?.split(" ")[1] || "",
-                email: s.app_users?.username
+                first_name: s.display_name?.split(" ")[0] || "Coach",
+                last_name: s.display_name?.split(" ").slice(1).join(" ") || "",
+                email: s.email
             })).filter(s => !!s.email);
         }
 

@@ -64,21 +64,17 @@ export default function LoginPage() {
 
             if (data.session) {
                 const userId = data.session.user.id;
-                const userEmail = data.session.user.email;
                 const { data: members } = await unproxiedSupabase
                     .from("club_members")
                     .select("id, club_id, role, page_permissions, display_name, user_id")
-                    .or(userEmail ? `user_id.eq.${userId},email.ilike.${userEmail}` : `user_id.eq.${userId}`);
+                    .eq("user_id", userId);
 
-                const member =
-                    members && members.length > 0
-                        ? members.find((m: any) => m.user_id === userId) || members[0]
-                        : null;
+                const member = members && members.length > 0 ? members[0] : null;
 
                 if (member) {
                     setGlobalClubId(member.club_id);
                     try {
-                        localStorage.setItem("clubflow_cache_user", JSON.stringify(data.session.user));
+                        localStorage.removeItem("clubflow_cache_user");
                         localStorage.setItem(`clubflow_cache_${userId}_clubId`, JSON.stringify(member.club_id));
                         localStorage.setItem(`clubflow_cache_${userId}_role`, JSON.stringify(member.role));
                         localStorage.setItem(
@@ -102,10 +98,19 @@ export default function LoginPage() {
                     } catch {}
                 }
 
-                if ((member as any)?.role === "Player") {
+                // Honor safe internal ?next= redirect parameter (never external URLs)
+                let safeNext: string | null = null;
+                if (typeof window !== "undefined") {
+                    const rawNext = new URLSearchParams(window.location.search).get("next") || "";
+                    if (rawNext.startsWith("/") && !rawNext.startsWith("//")) {
+                        safeNext = rawNext;
+                    }
+                }
+
+                if ((member as any)?.role?.toLowerCase() === "player") {
                     router.push("/player");
                 } else {
-                    router.push("/dashboard");
+                    router.push(safeNext || "/dashboard");
                 }
             }
         } catch (err: any) {

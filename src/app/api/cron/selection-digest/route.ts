@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getServerSupabase } from "@/lib/supabase";
 import { sendEmail } from "@/lib/email-service";
 import { isFormerPlayer } from "@/lib/utils";
+import { isAuthorizedCronRequest, isValidUuid } from "@/lib/server-security";
 
 type AvailabilityItem = {
     playerId: string;
@@ -50,30 +51,28 @@ export async function POST(request: Request) {
 async function handleSelectionDigest(request: Request) {
     const supabase = getServerSupabase();
     const authHeader = request.headers.get("authorization");
-    const isVercelCron = request.headers.get("x-vercel-cron") === "1";
+    const cronAuthorized = isAuthorizedCronRequest(request);
 
     let targetClubId: string | null = null;
     let manualRecipientEmail: string | null = null;
 
     // Check if invoked by an authenticated manager for an immediate preview/send
-    if (request.method === "POST" && !isVercelCron) {
+    if (request.method === "POST" && !cronAuthorized) {
         try {
             const body = await request.clone().json();
-            if (body?.clubId && authHeader?.startsWith("Bearer ")) {
+            if (isValidUuid(body?.clubId) && authHeader?.startsWith("Bearer ")) {
                 const token = authHeader.replace("Bearer ", "").trim();
-                if (!process.env.CRON_SECRET || token !== process.env.CRON_SECRET) {
-                    const { data: userRes } = await supabase.auth.getUser(token);
-                    if (userRes?.user) {
-                        const { data: membership } = await supabase
-                            .from("club_members")
-                            .select("club_id, role")
-                            .eq("club_id", body.clubId)
-                            .eq("user_id", userRes.user.id)
-                            .maybeSingle();
-                        if (membership) {
-                            targetClubId = body.clubId;
-                            manualRecipientEmail = userRes.user.email || null;
-                        }
+                const { data: userRes } = await supabase.auth.getUser(token);
+                if (userRes?.user) {
+                    const { data: membership } = await supabase
+                        .from("club_members")
+                        .select("club_id, role")
+                        .eq("club_id", body.clubId)
+                        .eq("user_id", userRes.user.id)
+                        .maybeSingle();
+                    if (membership) {
+                        targetClubId = body.clubId;
+                        manualRecipientEmail = userRes.user.email || null;
                     }
                 }
             }
@@ -82,14 +81,8 @@ async function handleSelectionDigest(request: Request) {
         }
     }
 
-    if (!targetClubId) {
-        if (process.env.CRON_SECRET) {
-            if (authHeader !== `Bearer ${process.env.CRON_SECRET}` && !isVercelCron) {
-                return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-            }
-        } else if (process.env.NODE_ENV === "production" && !isVercelCron) {
-            return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-        }
+    if (!targetClubId && !cronAuthorized) {
+        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     try {

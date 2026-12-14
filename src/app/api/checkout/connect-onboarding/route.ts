@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getServerSupabase } from '@/lib/supabase';
 import { canAccessSubsPayments } from '@/lib/feature-flags';
+import { getSafeSiteOrigin } from '@/lib/server-security';
 import Stripe from 'stripe';
 
 let stripeInstance: Stripe | null = null;
@@ -68,7 +69,7 @@ export async function POST(request: Request) {
         }
 
         const stripe = getStripe();
-        const origin = request.headers.get('origin') || 'https://www.clubflow.org.uk';
+        const origin = getSafeSiteOrigin(request);
         const clubPortalUrl = `${origin}/pay/club/${club.id}`;
         let accountId = resetExisting ? null : club.stripe_connect_account_id;
 

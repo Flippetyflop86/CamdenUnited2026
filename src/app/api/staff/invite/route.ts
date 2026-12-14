@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { getServerSupabase } from "@/lib/supabase";
 import { sendEmail, sendWelcomeEmail } from "@/lib/email-service";
+import { checkRateLimit, getClientIdentifier } from "@/lib/rate-limit";
+import { getSafeSiteOrigin, isValidUuid } from "@/lib/server-security";
 
 // Send an automatic invitation email to an invited coach/staff member
 export async function POST(request: Request) {
@@ -29,19 +31,42 @@ export async function POST(request: Request) {
             inviteUrl?: string;
         };
 
-        if (!clubId || !email || !inviteUrl) {
+        if (!isValidUuid(clubId) || !email || !inviteUrl) {
             return NextResponse.json({ error: "Missing required invite fields" }, { status: 400 });
+        }
+
+        const rl = checkRateLimit("staff-invite", getClientIdentifier(request, user.id), 15);
+        if (!rl.allowed) {
+            return NextResponse.json({ error: rl.errorMessage }, { status: 429 });
+        }
+
+        // Prevent open-relay phishing links: inviteUrl must point to our own trusted origin's /join path
+        const safeOrigin = getSafeSiteOrigin(request);
+        let safeInviteUrl: string;
+        try {
+            const parsedInvite = new URL(inviteUrl, safeOrigin);
+            safeInviteUrl = `${safeOrigin}${parsedInvite.pathname}${parsedInvite.search}`;
+            if (!parsedInvite.pathname.startsWith("/join")) {
+                return NextResponse.json({ error: "Invalid invitation URL path" }, { status: 400 });
+            }
+        } catch {
+            return NextResponse.json({ error: "Invalid invitation URL" }, { status: 400 });
         }
 
         const { data: member } = await supabase
             .from("club_members")
-            .select("club_id, display_name")
+            .select("club_id, display_name, role, page_permissions")
             .eq("user_id", user.id)
             .eq("club_id", clubId)
             .maybeSingle();
 
         if (!member) {
             return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+        }
+        const callerRole = String(member.role || "").trim().toLowerCase();
+        const callerPerms: string[] = Array.isArray(member.page_permissions) ? member.page_permissions : [];
+        if (callerRole !== "manager" && callerRole !== "super admin" && !callerPerms.includes("admin") && !callerPerms.includes("staff")) {
+            return NextResponse.json({ error: "Forbidden: Staff management permission required" }, { status: 403 });
         }
 
         const { data: club } = await supabase
@@ -52,13 +77,13 @@ export async function POST(request: Request) {
 
         const clubName = club?.name || "Your Football Club";
         const inviterName = member.display_name || user.user_metadata?.full_name || "Your club manager";
-        const recipientLabel = displayName?.trim() || "Coach";
-        const roleLabel = role || "Staff";
+        const recipientLabel = displayName?.trim().slice(0, 80) || "Coach";
+        const roleLabel = (role || "Staff").slice(0, 40);
 
         const sent = await sendEmail({
             to: email.trim().toLowerCase(),
             subject: `You've been invited to join ${clubName} on ClubFlow`,
-            text: `Hi ${recipientLabel},\n\n${inviterName} has invited you to join ${clubName} on ClubFlow as ${roleLabel}.\n\nClick the link below to accept your invitation and access the club hub:\n${inviteUrl}\n\n— ${clubName} via ClubFlow`,
+            text: `Hi ${recipientLabel},\n\n${inviterName} has invited you to join ${clubName} on ClubFlow as ${roleLabel}.\n\nClick the link below to accept your invitation and access the club hub:\n${safeInviteUrl}\n\n— ${clubName} via ClubFlow`,
         });
 
         return NextResponse.json({ success: true, emailSent: sent });
@@ -107,15 +132,19 @@ export async function PUT(request: Request) {
             return NextResponse.json({ error: "Invitation not found or already accepted." }, { status: 404 });
         }
 
-        if (
-            invite.email &&
-            user.email &&
-            invite.email.trim().toLowerCase() !== user.email.trim().toLowerCase()
-        ) {
-            return NextResponse.json(
-                { error: `Please sign in with the invited email address (${invite.email}).` },
-                { status: 403 }
-            );
+        if (invite.email) {
+            if (!user.email || invite.email.trim().toLowerCase() !== user.email.trim().toLowerCase()) {
+                return NextResponse.json(
+                    { error: `Please sign in with the invited email address (${invite.email}).` },
+                    { status: 403 }
+                );
+            }
+            if (!user.email_confirmed_at) {
+                return NextResponse.json(
+                    { error: "Please verify your email address before accepting a staff invitation." },
+                    { status: 403 }
+                );
+            }
         }
 
         const { data: existingMember } = await supabase
@@ -166,7 +195,7 @@ export async function PUT(request: Request) {
                     clubName: clubRow?.name || "Your Club",
                     recipientName: finalName,
                     role: invite.role || "coach",
-                    siteOrigin: request.headers.get("origin"),
+                    siteOrigin: getSafeSiteOrigin(request),
                     dedupeKey: `staff:${user.id}:${invite.club_id}`,
                 });
             } catch (welcomeErr) {

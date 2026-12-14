@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import crypto from "crypto";
+import { checkRateLimit, getClientIdentifier } from "@/lib/rate-limit";
+import { hashPlayerPin, isValidUuid } from "@/lib/server-security";
 
 function getAdminClient() {
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -20,10 +22,16 @@ function getAdminClient() {
 export async function POST(request: Request) {
     const supabaseAdmin = getAdminClient();
     try {
+        const clientId = getClientIdentifier(request, "verify-otp");
+        const rl = checkRateLimit("verify-otp", clientId, 12);
+        if (!rl.allowed) {
+            return NextResponse.json({ success: false, error: rl.errorMessage }, { status: 429 });
+        }
+
         const body = await request.json();
         const { playerId, otpCode, purpose, newPin } = body;
 
-        if (!playerId || !otpCode || !purpose) {
+        if (!isValidUuid(playerId) || !otpCode || !purpose) {
             return NextResponse.json({ success: false, error: "Player ID, OTP code, and purpose are required" }, { status: 400 });
         }
 
@@ -60,7 +68,14 @@ export async function POST(request: Request) {
             return NextResponse.json({ success: false, error: "Too many failed attempts. Please request a new verification code." }, { status: 429 });
         }
 
-        if (player.verification_code !== String(otpCode).trim()) {
+        const providedOtp = String(otpCode).trim();
+        const expectedOtp = String(player.verification_code).trim();
+        const otpBufA = Buffer.from(providedOtp, "utf8");
+        const otpBufB = Buffer.from(expectedOtp, "utf8");
+        const otpMatched =
+            otpBufA.length === otpBufB.length && crypto.timingSafeEqual(otpBufA, otpBufB);
+
+        if (!otpMatched) {
             const nextAttempts = currentAttempts + 1;
             const shouldInvalidate = nextAttempts >= 5;
             await supabaseAdmin
@@ -102,10 +117,10 @@ export async function POST(request: Request) {
         };
 
         if (purpose === "reset_pin") {
-            if (!newPin || newPin.length !== 6 || !/^\d+$/.test(newPin)) {
-                return NextResponse.json({ success: false, error: "New 6-digit PIN is required" }, { status: 400 });
+            if (!newPin || (newPin.length !== 4 && newPin.length !== 6) || !/^\d+$/.test(newPin)) {
+                return NextResponse.json({ success: false, error: "New numeric PIN (4 or 6 digits) is required" }, { status: 400 });
             }
-            updatePayload.pin_hash = crypto.createHash("sha256").update(newPin).digest("hex");
+            updatePayload.pin_hash = hashPlayerPin(newPin);
         }
 
         const { error: updateError } = await supabaseAdmin

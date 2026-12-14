@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getDefaultKickoffTime } from '@/lib/whatsapp-utils';
+import { checkRateLimit, getClientIdentifier } from '@/lib/rate-limit';
 
 const NON_OPPONENT_PATTERNS = [
     /^premier\s+division$/i,
@@ -103,11 +104,19 @@ function parseDateFromLine(line: string): { isoDate: string; matchedText: string
 
 export async function POST(request: Request) {
     try {
+        const rl = checkRateLimit('parse-schedule', getClientIdentifier(request, 'parse-schedule'), 20);
+        if (!rl.allowed) {
+            return NextResponse.json({ success: false, error: rl.errorMessage }, { status: 429 });
+        }
+
         const body = await request.json();
         const { rawText, clubName, defaultKickOff, knownOpponents = [] } = body;
 
         if (!rawText || !clubName) {
             return NextResponse.json({ success: false, error: 'Missing rawText or clubName' }, { status: 400 });
+        }
+        if (typeof rawText !== 'string' || rawText.length > 250000) {
+            return NextResponse.json({ success: false, error: 'Schedule text exceeds maximum size (250KB).' }, { status: 413 });
         }
 
         const clubLower = clubName.trim().toLowerCase();

@@ -230,7 +230,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     } catch (e) {}
                 }
             } else {
-                console.warn("No membership found in club_members table for user_id:", userId, "email:", userEmail);
                 setClubId(null);
                 setGlobalClubId(null);
                 setRole(null);
@@ -276,15 +275,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             } catch {}
         }
 
-        // Hydrate cached auth state on client mount (avoids SSR hydration mismatch)
-        const cachedUser = getCachedVal('user', null);
-        const cachedUserId: string | null = cachedUser?.id ?? null;
+        // Hydrate non-sensitive cached workspace metadata on client mount (never full User/JWT objects)
+        let cachedUserId: string | null = null;
+        if (typeof window !== "undefined") {
+            try {
+                localStorage.removeItem("clubflow_cache_user");
+                cachedUserId = sessionStorage.getItem("clubflow_session_uid");
+            } catch {}
+        }
         const cachedClubId = getCachedVal('clubId', null, cachedUserId);
         const cachedRole = getCachedVal('role', null, cachedUserId);
         const cachedPerms = getCachedVal('pagePermissions', [], cachedUserId);
         const cachedDisplayName = getCachedVal('displayName', null, cachedUserId);
 
-        if (cachedUser) setUser(cachedUser);
         if (cachedClubId) {
             setClubId(cachedClubId);
             setGlobalClubId(cachedClubId);
@@ -292,9 +295,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (cachedRole) setRole(cachedRole);
         if (Array.isArray(cachedPerms)) setPagePermissions(cachedPerms);
         if (cachedDisplayName) setDisplayName(cachedDisplayName);
-        if (cachedUser && cachedClubId) {
-            setIsLoading(false);
-        }
 
         // Intercept password recovery or access token fragments and route them immediately to /update-password
         if (typeof window !== 'undefined' && window.location.hash) {
@@ -324,7 +324,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             if (activeUser) {
                 if (typeof window !== 'undefined') {
                     try {
-                        localStorage.setItem("clubflow_cache_user", JSON.stringify(activeUser));
+                        localStorage.removeItem("clubflow_cache_user");
+                        sessionStorage.setItem("clubflow_session_uid", activeUser.id);
+                        if (window.location.pathname === "/login") {
+                            const rawNext = new URLSearchParams(window.location.search).get("next") || "";
+                            if (rawNext.startsWith("/") && !rawNext.startsWith("//")) {
+                                router.replace(rawNext);
+                            }
+                        }
                     } catch (e) {}
                 }
                 fetchClubMembership(activeUser.id, activeUser.email, session?.access_token);
@@ -377,7 +384,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
                 if (typeof window !== 'undefined') {
                     try {
-                        localStorage.setItem("clubflow_cache_user", JSON.stringify(nextUser));
+                        localStorage.removeItem("clubflow_cache_user");
+                        sessionStorage.setItem("clubflow_session_uid", nextUser.id);
                     } catch (e) {}
                 }
 

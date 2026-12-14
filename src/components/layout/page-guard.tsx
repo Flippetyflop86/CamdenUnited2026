@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import { useAuth } from "@/context/auth-context";
 import { canAccess } from "@/lib/permissions";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Lock } from "lucide-react";
 
 interface PageGuardProps {
@@ -11,22 +11,34 @@ interface PageGuardProps {
 }
 
 /**
- * Wrap any page with this component to enforce permission checks.
- * Managers always pass through. Staff only see pages they've been granted.
+ * Enforces fail-closed RBAC on workspace & admin pages.
  */
 export function PageGuard({ children }: PageGuardProps) {
-    const { role, pagePermissions, isLoading } = useAuth();
+    const { user, role, pagePermissions, isLoading } = useAuth();
     const pathname = usePathname();
+    const router = useRouter();
     const [isMounted, setIsMounted] = useState(false);
 
     useEffect(() => {
         setIsMounted(true);
     }, []);
 
-    // While auth is loading AND we don't have a role yet, render nothing
-    if (!isMounted || (isLoading && role === undefined)) return null;
+    useEffect(() => {
+        if (!isMounted || isLoading) return;
+        if (!user) {
+            router.replace("/login");
+            return;
+        }
+        const cleanRole = (role || "").trim().toLowerCase();
+        if (cleanRole === "player" && pathname !== "/player" && !pathname.startsWith("/player/")) {
+            router.replace("/player");
+        }
+    }, [isMounted, isLoading, user, role, pathname, router]);
 
-    // Check access
+    // While auth is hydrating, render nothing (fail-closed — never flash restricted content)
+    if (!isMounted || (isLoading && !role)) return null;
+    if (!user) return null;
+
     if (!canAccess(pathname, role, pagePermissions)) {
         return (
             <div className="flex flex-col items-center justify-center min-h-[60vh] text-center px-4">
@@ -35,7 +47,7 @@ export function PageGuard({ children }: PageGuardProps) {
                 </div>
                 <h2 className="text-xl font-bold text-slate-800 mb-2">Access Restricted</h2>
                 <p className="text-slate-500 max-w-sm">
-                    You don't have permission to view this section. Contact your club manager to request access.
+                    You don&apos;t have permission to view this section. Contact your club manager to request access.
                 </p>
             </div>
         );

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { sendWelcomeEmail } from "@/lib/email-service";
+import { getSafeSiteOrigin } from "@/lib/server-security";
 
 function getAdminClient(token?: string) {
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -81,17 +82,31 @@ export async function POST(request: Request) {
             return NextResponse.json({ success: false, error: "Unauthorized: Invalid token" }, { status: 401 });
         }
 
-        // 2. Query club_members (bypassing RLS with service role key if present)
-        const { data: member, error: memberError } = await supabase
+        // 2. Parameterized lookup by verified user_id first (prevents PostgREST .or() injection)
+        let { data: member, error: memberError } = await supabase
             .from("club_members")
             .select("id, club_id, role, page_permissions, display_name, user_id")
-            .or(`user_id.eq.${user.id},email.ilike.${user.email}`)
+            .eq("user_id", user.id)
             .limit(1)
             .maybeSingle();
 
+        // Only claim an unclaimed email invitation if the user's email address is verified
+        if (!member && !memberError && user.email && Boolean(user.email_confirmed_at)) {
+            const cleanEmail = user.email.trim().toLowerCase();
+            const fallbackRes = await supabase
+                .from("club_members")
+                .select("id, club_id, role, page_permissions, display_name, user_id")
+                .is("user_id", null)
+                .ilike("email", cleanEmail)
+                .limit(1)
+                .maybeSingle();
+            member = fallbackRes.data;
+            memberError = fallbackRes.error;
+        }
+
         if (memberError) {
-            console.error("Database query error in sync API:", memberError);
-            return NextResponse.json({ success: false, error: memberError.message }, { status: 500 });
+            console.error("Database query error in sync API");
+            return NextResponse.json({ success: false, error: "Failed to verify club membership" }, { status: 500 });
         }
 
         if (member) {
@@ -103,16 +118,16 @@ export async function POST(request: Request) {
                 .maybeSingle();
 
             if (existingClub) {
-                // 3. Auto-heal/sync user_id if it mismatches
-                if (member.user_id !== user.id) {
-                    console.log(`Syncing user_id in club_members for email ${user.email} from ${member.user_id} to ${user.id}`);
+                // 3. Link user_id only when previously unclaimed (null) and email is verified
+                if (!member.user_id && Boolean(user.email_confirmed_at)) {
                     const { error: updateError } = await supabase
                         .from("club_members")
                         .update({ user_id: user.id })
-                        .eq("id", member.id);
+                        .eq("id", member.id)
+                        .is("user_id", null);
 
                     if (updateError) {
-                        console.error("Failed to update user_id in sync API:", updateError);
+                        console.error("Failed to link user_id in sync API");
                     }
                 }
 
@@ -122,7 +137,7 @@ export async function POST(request: Request) {
                         user,
                         existingClub.name || body.clubName,
                         member.role,
-                        request.headers.get("origin")
+                        getSafeSiteOrigin(request)
                     );
                 }
 

@@ -141,18 +141,22 @@ export default function SponsorsPage() {
                 finalResponsibilities = JSON.stringify(newDeliverables);
             }
 
+            const cleanWebsite = String(formData.website || '').trim();
+            if (cleanWebsite && !/^https?:\/\//i.test(cleanWebsite)) { alert("Sponsor website must start with https:// or http://"); return; }
+            const cleanContractUrl = String(formData.contractUrl || '').trim();
+            if (cleanContractUrl && !/^https?:\/\//i.test(cleanContractUrl) && !/^data:(application\/pdf|application\/msword|application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document);base64,/i.test(cleanContractUrl)) { alert("Agreement link must be an https:// URL or an uploaded PDF/Word document."); return; }
             const payload = {
                 ...(clubId ? { club_id: clubId } : {}),
                 name: formData.name,
                 amount: formData.amount,
                 frequency: formData.frequency,
                 description: formData.description || null,
-                website: formData.website || null,
+                website: cleanWebsite || null,
                 start_date: formData.startDate ? formData.startDate : null,
                 end_date: formData.endDate ? formData.endDate : null,
                 responsibilities: finalResponsibilities || null,
                 status: formData.status || 'Secured',
-                contract_url: formData.contractUrl || null,
+                contract_url: cleanContractUrl || null,
                 contract_name: formData.contractName || null,
                 exposure_stats: formData.exposureStats || { impressions: 0, matches: 0, clicks: 0 }
             };
@@ -398,7 +402,7 @@ export default function SponsorsPage() {
                                             {getStatusBadge(sponsor)}
                                         </div>
                                         <CardTitle className="text-xl truncate" title={sponsor.name}>{sponsor.name}</CardTitle>
-                                        {sponsor.website && (
+                                        {sponsor.website && /^https?:\/\//i.test(sponsor.website) && (
                                             <a href={sponsor.website} target="_blank" rel="noopener noreferrer" className="text-xs text-indigo-600 hover:underline flex items-center gap-1 mt-1">
                                                 Visit Website <ExternalLink className="h-3 w-3" />
                                             </a>
@@ -453,7 +457,7 @@ export default function SponsorsPage() {
                                     )}
 
                                     {/* Document attachment links */}
-                                    {sponsor.contractUrl && (
+                                    {sponsor.contractUrl && (/^https?:\/\//i.test(sponsor.contractUrl) || /^data:(application\/pdf|application\/msword|application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document);base64,/i.test(sponsor.contractUrl)) && (
                                         <div className="border-t pt-3 mt-3">
                                             <h4 className="text-xs font-semibold text-slate-500 uppercase mb-2 flex items-center gap-1">
                                                 <Paperclip className="h-3.5 w-3.5 text-slate-400" /> Agreement / Contract
@@ -746,6 +750,7 @@ export default function SponsorsPage() {
                                                 onChange={e => {
                                                     const file = e.target.files?.[0];
                                                     if (file) {
+                                                        if (!/\.(pdf|doc|docx)$/i.test(file.name) || (file.type && !['application/pdf','application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document'].includes(file.type))) { alert("Only PDF or Word (.doc, .docx) files are allowed."); e.target.value = ""; return; }
                                                         if (file.size > 2 * 1024 * 1024) {
                                                             alert("File is too large. Max 2MB.");
                                                             return;

@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { getServerSupabase } from '@/lib/supabase';
 import { calculateClubFlowFee, encodePaymentDescription, parsePaymentDescription } from '@/lib/clubflow-pay';
+import { checkRateLimit, getClientIdentifier } from '@/lib/rate-limit';
+import { getSafeSiteOrigin, isValidUuid } from '@/lib/server-security';
 import Stripe from 'stripe';
 
 let stripeInstance: Stripe | null = null;
@@ -14,21 +16,34 @@ const getStripe = () => {
 export async function POST(request: Request) {
     const supabase = getServerSupabase();
     try {
+        const clientId = getClientIdentifier(request, 'connect-session');
+        const rl = checkRateLimit('connect-session', clientId, 25);
+        if (!rl.allowed) {
+            return NextResponse.json({ error: rl.errorMessage }, { status: 429 });
+        }
+
         const body = await request.json();
         const { paymentId, paymentIds, quickPay } = body;
 
-        const origin = request.headers.get('origin') || 'https://clubflow.org.uk';
+        const origin = getSafeSiteOrigin(request);
         const stripe = getStripe();
 
         // =========================================================================
         // MODE A: QUICK PAY INTO CLUB (Player initiates ad-hoc payment via portal)
         // =========================================================================
         if (quickPay && quickPay.clubId && quickPay.playerId && Number(quickPay.amount) > 0) {
-            const clubId = String(quickPay.clubId);
-            const playerId = String(quickPay.playerId);
+            const clubId = String(quickPay.clubId).trim();
+            const playerId = String(quickPay.playerId).trim();
             const baseAmount = Number(quickPay.amount);
-            const rawReason = String(quickPay.description || '💳 Club Payment').trim();
+            const rawReason = String(quickPay.description || '💳 Club Payment').trim().slice(0, 140);
             const feeCoverage: 'player' | 'club' = quickPay.feeCoverage === 'club' ? 'club' : 'player';
+
+            if (!isValidUuid(clubId) || !isValidUuid(playerId)) {
+                return NextResponse.json({ error: 'Invalid club or player ID.' }, { status: 400 });
+            }
+            if (!Number.isFinite(baseAmount) || baseAmount < 0.5 || baseAmount > 5000) {
+                return NextResponse.json({ error: 'Payment amount must be between £0.50 and £5,000.' }, { status: 400 });
+            }
 
             const { data: club, error: clubError } = await supabase
                 .from('clubs')
@@ -47,7 +62,12 @@ export async function POST(request: Request) {
                 .from('players')
                 .select('first_name, last_name, email')
                 .eq('id', playerId)
+                .eq('club_id', clubId)
                 .maybeSingle();
+
+            if (!player) {
+                return NextResponse.json({ error: 'Player profile not found in this club.' }, { status: 404 });
+            }
 
             const encodedDesc = encodePaymentDescription(rawReason, {
                 feeCoverage,

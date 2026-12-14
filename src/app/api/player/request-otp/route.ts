@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import crypto from "crypto";
 import { sendEmail } from "@/lib/email-service";
+import { checkRateLimit, getClientIdentifier } from "@/lib/rate-limit";
+import { isValidUuid } from "@/lib/server-security";
 
 function getAdminClient() {
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -20,11 +23,17 @@ function getAdminClient() {
 export async function POST(request: Request) {
     const supabaseAdmin = getAdminClient();
     try {
+        const clientId = getClientIdentifier(request, "request-otp");
+        const rl = checkRateLimit("request-otp", clientId, 10);
+        if (!rl.allowed) {
+            return NextResponse.json({ success: false, error: rl.errorMessage }, { status: 429 });
+        }
+
         const body = await request.json();
         const { playerId, purpose } = body; // 'new_device' or 'reset_pin'
 
-        if (!playerId || !purpose) {
-            return NextResponse.json({ success: false, error: "Player ID and purpose are required" }, { status: 400 });
+        if (!isValidUuid(playerId) || (purpose !== "new_device" && purpose !== "reset_pin")) {
+            return NextResponse.json({ success: false, error: "Valid Player ID and purpose are required" }, { status: 400 });
         }
 
         // 1. Fetch player details
@@ -55,8 +64,8 @@ export async function POST(request: Request) {
             }
         }
 
-        // 2. Generate 6-digit code
-        const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
+        // 2. Generate cryptographically random 6-digit OTP
+        const otpCode = crypto.randomInt(100000, 1000000).toString();
         const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString(); // 10 minutes
 
         // 3. Save OTP details to database and reset attempt counter

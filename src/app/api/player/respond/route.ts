@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import crypto from "crypto";
+import { checkRateLimit, getClientIdentifier } from "@/lib/rate-limit";
+import { isValidUuid } from "@/lib/server-security";
 
 // Lazily initialize server-side supabase admin client to prevent build-time evaluation errors
 function getAdminClient() {
@@ -24,11 +25,6 @@ const positionOrder: Record<string, number> = {
     "CDM": 3, "CM": 3, "CAM": 3, "RM": 3, "LM": 3, "MID": 3,
     "RW": 4, "LW": 4, "CF": 4, "ST": 4, "FWD": 4
 };
-
-// SHA-256 hashing helper
-function hashPin(pin: string): string {
-    return crypto.createHash("sha256").update(pin).digest("hex");
-}
 
 // GET handler: Fetch event details and safe squad player list
 export async function GET(request: Request) {
@@ -200,11 +196,16 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
     const supabaseAdmin = getAdminClient();
     try {
+        const rl = checkRateLimit("player-respond", getClientIdentifier(request, "player-respond"), 30);
+        if (!rl.allowed) {
+            return NextResponse.json({ success: false, error: rl.errorMessage }, { status: 429 });
+        }
+
         const body = await request.json();
         const { token, playerId, eventId, eventType, status, notes } = body;
 
-        if (!token || !playerId || !eventId || !eventType || !status) {
-            return NextResponse.json({ success: false, error: "Missing required parameters." }, { status: 400 });
+        if (!token || !isValidUuid(playerId) || !isValidUuid(eventId) || !eventType || !status) {
+            return NextResponse.json({ success: false, error: "Missing or invalid required parameters." }, { status: 400 });
         }
 
         let eventDetails: any = null;

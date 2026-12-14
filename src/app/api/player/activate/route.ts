@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { getServerSupabase } from "@/lib/supabase";
 import { sendWelcomeEmail, notifyClubManagersOfPlayerSignup } from "@/lib/email-service";
+import { checkRateLimit, getClientIdentifier } from "@/lib/rate-limit";
+import { getSafeSiteOrigin, hashPlayerPin, isValidUuid } from "@/lib/server-security";
 import crypto from "crypto";
 
 import { isFormerPlayer } from "@/lib/utils";
@@ -123,8 +125,41 @@ export async function PUT(request: Request) {
             email?: string;
         };
 
-        if (!userId) {
-            return NextResponse.json({ success: false, error: "Missing user ID." }, { status: 400 });
+        if (!isValidUuid(userId)) {
+            return NextResponse.json({ success: false, error: "Missing or invalid user ID." }, { status: 400 });
+        }
+
+        const rl = checkRateLimit("player-activate-put", getClientIdentifier(request, userId), 15);
+        if (!rl.allowed) {
+            return NextResponse.json({ success: false, error: rl.errorMessage }, { status: 429 });
+        }
+
+        // Verify userId belongs to a genuine recent Supabase Auth user (or matches Authorization bearer token)
+        if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
+            const authHeader = request.headers.get("authorization") || "";
+            const bearer = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+            if (bearer) {
+                const { data: authed } = await supabase.auth.getUser(bearer);
+                if (!authed?.user || authed.user.id !== userId) {
+                    return NextResponse.json({ success: false, error: "Session user mismatch." }, { status: 403 });
+                }
+            } else {
+                const { data: lookedUp } = await supabase.auth.admin.getUserById(userId);
+                if (!lookedUp?.user) {
+                    return NextResponse.json({ success: false, error: "User account not found." }, { status: 404 });
+                }
+                const createdMs = lookedUp.user.created_at ? Date.parse(lookedUp.user.created_at) : 0;
+                if (createdMs && Date.now() - createdMs > 30 * 60 * 1000) {
+                    return NextResponse.json({ success: false, error: "Activation window expired; please sign in." }, { status: 403 });
+                }
+                if (
+                    email &&
+                    lookedUp.user.email &&
+                    lookedUp.user.email.trim().toLowerCase() !== email.trim().toLowerCase()
+                ) {
+                    return NextResponse.json({ success: false, error: "Email mismatch." }, { status: 403 });
+                }
+            }
         }
 
         // Branch A: Signed Club Group Invite Link (?club=...&key=...)
@@ -210,7 +245,7 @@ export async function PUT(request: Request) {
                         clubName: clubRow?.name || null,
                         recipientName: linkedFirstName,
                         role: "player",
-                        siteOrigin: request.headers.get("origin"),
+                        siteOrigin: getSafeSiteOrigin(request),
                         dedupeKey: `player:${userId}`,
                     });
                 } catch {}
@@ -297,7 +332,7 @@ export async function PUT(request: Request) {
                         clubName: clubRow?.name || null,
                         recipientName: player.first_name || "Player",
                         role: "player",
-                        siteOrigin: request.headers.get("origin"),
+                        siteOrigin: getSafeSiteOrigin(request),
                         dedupeKey: `player:${userId}`,
                     });
                 } catch (welcomeErr) {
@@ -356,8 +391,8 @@ export async function POST(request: Request) {
             return NextResponse.json({ success: false, error: "Activation link has expired (48h limit)" }, { status: 400 });
         }
 
-        // 3. Hash PIN securely
-        const pinHash = crypto.createHash("sha256").update(pin).digest("hex");
+        // 3. Hash PIN securely with salted scrypt KDF
+        const pinHash = hashPlayerPin(pin);
 
         // 4. Generate trusted device token
         const deviceToken = crypto.randomBytes(32).toString("hex");

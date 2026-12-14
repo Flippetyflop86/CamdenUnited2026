@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import Stripe from 'stripe';
+import { isValidUuid } from '@/lib/server-security';
 
 let stripeInstance: Stripe | null = null;
 const getStripe = () => {
@@ -32,14 +33,19 @@ export async function POST(request: Request) {
             return NextResponse.json({ error: 'Missing stripe-signature header' }, { status: 400 });
         }
 
+        const webhookSecret = getWebhookSecret();
+        if (!webhookSecret) {
+            return NextResponse.json({ error: 'Webhook secret not configured' }, { status: 500 });
+        }
+
         const rawBody = await request.text();
         let event: Stripe.Event;
 
         try {
-            event = getStripe().webhooks.constructEvent(rawBody, sig, getWebhookSecret());
+            event = getStripe().webhooks.constructEvent(rawBody, sig, webhookSecret);
         } catch (err: any) {
-            console.error('Webhook signature verification failed:', err.message);
-            return NextResponse.json({ error: `Webhook Error: ${err.message}` }, { status: 400 });
+            console.error('Webhook signature verification failed');
+            return NextResponse.json({ error: 'Invalid webhook signature' }, { status: 400 });
         }
 
         const supabaseAdmin = getServiceSupabase();
@@ -55,7 +61,7 @@ export async function POST(request: Request) {
                     const ids = (metadata.payment_ids || metadata.payment_id || '')
                         .split(',')
                         .map((x: string) => x.trim())
-                        .filter(Boolean);
+                        .filter((id: string) => isValidUuid(id));
                     if (ids.length > 0) {
                         await supabaseAdmin
                             .from('player_payment_requests')
@@ -64,32 +70,40 @@ export async function POST(request: Request) {
                                 paid_at: new Date().toISOString(),
                                 stripe_checkout_session_id: session.id,
                             })
-                            .in('id', ids);
+                            .in('id', ids)
+                            .neq('status', 'Paid');
                     }
                 }
 
-                // 2) Handle Club SaaS Subscription checkout
-                if (metadata && metadata.user_id && metadata.club_id) {
+                // 2) Handle Club SaaS Subscription checkout (idempotent by stripe_session_id)
+                if (metadata && isValidUuid(metadata.user_id) && isValidUuid(metadata.club_id)) {
                     const userId = metadata.user_id;
                     const clubId = metadata.club_id;
                     const amount = session.amount_total ? session.amount_total / 100 : 0;
-                    
-                    // Log payment into club_payments table
-                    const { error: paymentError } = await supabaseAdmin
-                        .from('club_payments')
-                        .insert([{
-                            club_id: clubId,
-                            user_id: userId,
-                            stripe_customer_id: typeof session.customer === 'string' ? session.customer : null,
-                            stripe_session_id: session.id,
-                            stripe_subscription_id: typeof session.subscription === 'string' ? session.subscription : null,
-                            amount: amount,
-                            status: 'paid'
-                        }]);
 
-                    if (paymentError) {
-                        console.error('Error saving payment log:', paymentError.message);
-                        throw paymentError;
+                    const { data: existingLog } = await supabaseAdmin
+                        .from('club_payments')
+                        .select('id')
+                        .eq('stripe_session_id', session.id)
+                        .maybeSingle();
+
+                    if (!existingLog) {
+                        const { error: paymentError } = await supabaseAdmin
+                            .from('club_payments')
+                            .insert([{
+                                club_id: clubId,
+                                user_id: userId,
+                                stripe_customer_id: typeof session.customer === 'string' ? session.customer : null,
+                                stripe_session_id: session.id,
+                                stripe_subscription_id: typeof session.subscription === 'string' ? session.subscription : null,
+                                amount: amount,
+                                status: 'paid'
+                            }]);
+
+                        if (paymentError) {
+                            console.error('Error saving payment log:', paymentError.message);
+                            throw paymentError;
+                        }
                     }
                 }
                 break;

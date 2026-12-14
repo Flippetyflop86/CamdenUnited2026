@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getServerSupabase } from "@/lib/supabase";
 import { reconcileClubFixtures, appendFixtureSyncLog, type FixtureChange } from "@/lib/fixture-reconcile";
+import { getSafeSiteOrigin, isAuthorizedCronRequest } from "@/lib/server-security";
 
 export const preferredRegion = ["lhr1"];
 
@@ -25,12 +26,7 @@ export async function POST(request: Request) {
 async function handleScheduledLeagueAndSquadSync(request: Request) {
     const supabase = getServerSupabase();
     const authHeader = request.headers.get("authorization");
-    const isVercelCron = request.headers.get("x-vercel-cron") === "1";
-    const isCronAuthorized = Boolean(
-        isVercelCron ||
-            (process.env.CRON_SECRET && authHeader === `Bearer ${process.env.CRON_SECRET}`) ||
-            (process.env.NODE_ENV !== "production" && !authHeader)
-    );
+    const isCronAuthorized = isAuthorizedCronRequest(request);
 
     let scopedClubId: string | null = null;
 
@@ -61,10 +57,7 @@ async function handleScheduledLeagueAndSquadSync(request: Request) {
     try {
         const todayIso = new Date().toISOString().split("T")[0];
         const nowIso = new Date().toISOString();
-        const origin =
-            request.headers.get("origin") ||
-            process.env.NEXT_PUBLIC_SITE_URL ||
-            "https://www.clubflow.org.uk";
+        const origin = getSafeSiteOrigin(request);
 
         // 1. Auto-clear expired player injury return dates & expired holidays (#33)
         let playersQuery = supabase

@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { getServerSupabase } from '@/lib/supabase';
 import { parsePaymentDescription } from '@/lib/clubflow-pay';
+import { isValidUuid, verifyBearerUser } from '@/lib/server-security';
+import { checkRateLimit, getClientIdentifier } from '@/lib/rate-limit';
 import Stripe from 'stripe';
 
 let stripeInstance: Stripe | null = null;
@@ -14,11 +16,34 @@ const getStripe = () => {
 export async function POST(request: Request) {
     const supabase = getServerSupabase();
     try {
+        const clientId = getClientIdentifier(request, 'verify-payment');
+        const rl = checkRateLimit('verify-payment', clientId, 30);
+        if (!rl.allowed) {
+            return NextResponse.json({ error: rl.errorMessage }, { status: 429 });
+        }
+
         const body = await request.json();
         const { paymentId, paymentIds, clubId } = body;
 
-        // 1) Verify whether a club's Stripe Connect account has finished onboarding
+        // 1) Verify whether a club's Stripe Connect account has finished onboarding (authenticated club members only)
         if (clubId && !paymentId && !paymentIds) {
+            if (!isValidUuid(clubId)) {
+                return NextResponse.json({ error: 'Invalid clubId' }, { status: 400 });
+            }
+            const auth = await verifyBearerUser(request);
+            if (!auth.ok) {
+                return NextResponse.json({ error: auth.error }, { status: auth.status });
+            }
+            const { data: member } = await supabase
+                .from('club_members')
+                .select('club_id')
+                .eq('user_id', auth.user.id)
+                .eq('club_id', clubId)
+                .maybeSingle();
+            if (!member) {
+                return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+            }
+
             const { data: club } = await supabase
                 .from('clubs')
                 .select('id, stripe_connect_account_id, stripe_connect_onboarding_completed')
@@ -42,25 +67,25 @@ export async function POST(request: Request) {
                 return NextResponse.json({
                     connected: true,
                     onboardingComplete: isReady || Boolean(club.stripe_connect_onboarding_completed),
-                    accountId: club.stripe_connect_account_id,
                 });
             } catch {
                 return NextResponse.json({
                     connected: true,
                     onboardingComplete: Boolean(club.stripe_connect_onboarding_completed),
-                    accountId: club.stripe_connect_account_id,
                 });
             }
         }
 
         // 2) Verify one or multiple payment requests' Stripe Checkout Session status
-        const targetIds: string[] = Array.isArray(paymentIds)
-            ? paymentIds.map((x: any) => String(x)).filter(Boolean)
-            : typeof paymentIds === 'string'
-            ? paymentIds.split(',').map((x: string) => x.trim()).filter(Boolean)
-            : paymentId
-            ? [String(paymentId)]
-            : [];
+        const targetIds: string[] = (
+            Array.isArray(paymentIds)
+                ? paymentIds.map((x: any) => String(x)).filter(Boolean)
+                : typeof paymentIds === 'string'
+                ? paymentIds.split(',').map((x: string) => x.trim()).filter(Boolean)
+                : paymentId
+                ? [String(paymentId)]
+                : []
+        ).filter((id) => isValidUuid(id));
 
         if (targetIds.length === 0) {
             return NextResponse.json({ error: 'Missing paymentId' }, { status: 400 });

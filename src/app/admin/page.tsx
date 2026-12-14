@@ -117,7 +117,6 @@ export default function AdminPage() {
         return settings.defaultHomeKickOff || "15:00";
     });
 
-    const [isMigrating, setIsMigrating] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
 
     // Poll Generator States
@@ -786,34 +785,6 @@ export default function AdminPage() {
             alert("Failed to save settings.");
         } finally {
             setIsSaving(false);
-        }
-    };
-
-    const handleMigrate = async () => {
-        if (!confirm("This will overwrite Supabase data with your Seed Data. Continue?")) return;
-
-        setIsMigrating(true);
-        try {
-            const { data: { session } } = await supabase.auth.getSession();
-            const token = session?.access_token || "";
-
-            const res = await fetch("/api/seed", {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    "Authorization": `Bearer ${token}`
-                }
-            });
-            const data = await res.json();
-            if (res.ok) {
-                alert(`Migration Success!\nPlayers: ${data.results.players}\nMatches: ${data.results.matches}`);
-            } else {
-                alert(`Migration Failed: ${data.error}`);
-            }
-        } catch (err: any) {
-            alert("Error migrating: " + err.message);
-        } finally {
-            setIsMigrating(false);
         }
     };
 
@@ -2126,25 +2097,6 @@ export default function AdminPage() {
                                     {isArchiving ? "Archiving..." : "Archive Season & Start Fresh"}
                                 </Button>
                             </div>
-                        </CardContent>
-                    </Card>
-
-                    <Card className="max-w-2xl border-blue-200 bg-blue-50">
-                        <CardHeader>
-                            <CardTitle className="text-blue-900">Cloud Migration</CardTitle>
-                            <CardDescription className="text-blue-700">
-                                Push your seeded local data to Supabase to enable live sync for all users.
-                            </CardDescription>
-                        </CardHeader>
-                        <CardContent>
-                            <Button
-                                onClick={handleMigrate}
-                                disabled={isMigrating}
-                                className="bg-blue-600 hover:bg-blue-700 text-white"
-                            >
-                                {isMigrating ? "Migrating..." : "Push Data to Cloud"}
-                                <Upload className="ml-2 h-4 w-4" />
-                            </Button>
                         </CardContent>
                     </Card>
 

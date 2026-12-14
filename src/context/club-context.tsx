@@ -1007,7 +1007,10 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
         }
     };
 
-    const brandPalette = getAccessibleClubPalette(settings.primaryColor || "#dc2626");
+    const safeHexColor = /^#[0-9a-fA-F]{3,8}$/.test(String(settings.primaryColor || "").trim())
+        ? String(settings.primaryColor).trim()
+        : "#dc2626";
+    const brandPalette = getAccessibleClubPalette(safeHexColor);
 
     const effectiveIsLoaded = clubId
         ? isLoaded && loadedClubId === clubId
