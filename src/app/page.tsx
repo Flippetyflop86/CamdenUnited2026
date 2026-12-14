@@ -2141,8 +2141,23 @@ export default function LandingPage() {
     const [wlMessage, setWlMessage] = useState("");
     const [wlEmailSent, setWlEmailSent] = useState(false);
     const [wlFollowUp, setWlFollowUp] = useState("");
+    const [wlSelectedTopics, setWlSelectedTopics] = useState<string[]>([]);
     const [wlFollowUpSending, setWlFollowUpSending] = useState(false);
     const [wlFollowUpSent, setWlFollowUpSent] = useState(false);
+
+    const WAITLIST_QUICK_TOPICS = [
+        "🔍 Send our next opponent's scouting card",
+        "📲 Chasing weekly WhatsApp availability",
+        "💷 Collecting match subs & fines",
+        "📋 Managing player pay / weekly budget",
+        "🏟️ Multi-team club setup (Firsts / Reserves / Youth)",
+    ];
+
+    const toggleWlTopic = (topic: string) => {
+        setWlSelectedTopics((prev) =>
+            prev.includes(topic) ? prev.filter((t) => t !== topic) : [...prev, topic]
+        );
+    };
     const [wlHoneypot, setWlHoneypot] = useState("");
     const [wlLoading, setWlLoading] = useState(false);
     const [wlDone, setWlDone] = useState(false);
@@ -2210,7 +2225,18 @@ export default function LandingPage() {
 
     const handleInlineFollowUpSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!wlFollowUp.trim()) return;
+        const combinedParts: string[] = [];
+        if (wlSelectedTopics.length > 0) {
+            combinedParts.push(`Priorities: ${wlSelectedTopics.join(" • ")}`);
+        }
+        if (wlFollowUp.trim()) {
+            combinedParts.push(wlFollowUp.trim());
+        }
+        const finalMessage = combinedParts.join("\n");
+        if (!finalMessage) {
+            setWlError("Tap a priority chip or drop your league & division first.");
+            return;
+        }
         setWlFollowUpSending(true);
         setWlError("");
         try {
@@ -2223,20 +2249,21 @@ export default function LandingPage() {
                     email: wlEmail.trim(),
                     leagueUrl: wlLeagueUrl.trim() || undefined,
                     contactHandle: wlHandle.trim() || undefined,
-                    message: wlFollowUp.trim(),
+                    message: finalMessage,
                     isFollowUpMessage: true,
                     website: wlHoneypot || undefined,
-                    ref: refSource || "homepage-waitlist-followup",
+                    ref: refSource || "homepage-waitlist-preview-request",
                 }),
             });
             const data = await res.json().catch(() => ({}));
             if (!res.ok || !data?.success) {
-                throw new Error(data?.error || "Could not send enquiry right now.");
+                throw new Error(data?.error || "Could not send request right now.");
             }
             setWlFollowUpSent(true);
             setWlFollowUp("");
+            setWlSelectedTopics([]);
         } catch (err: any) {
-            setWlError(err?.message || "Could not send enquiry right now.");
+            setWlError(err?.message || "Could not send request right now.");
         } finally {
             setWlFollowUpSending(false);
         }
@@ -3265,45 +3292,78 @@ export default function LandingPage() {
                                         </p>
                                     </div>
 
-                                    <div className="rounded-xl border border-white/12 bg-[#070b14]/90 p-4 text-left space-y-2.5">
-                                        <div className="text-[11px] font-extrabold uppercase tracking-wider text-red-400">
-                                            💬 Direct Enquiry to ClubFlow Inbox
+                                    <div className="rounded-xl border border-white/15 bg-[#070b14]/95 p-4 sm:p-5 text-left space-y-3">
+                                        <div className="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">
+                                            ⚡ Want Your Club Preview Built in 24 Hours?
                                         </div>
                                         {wlFollowUpSent ? (
-                                            <div className="space-y-1">
+                                            <div className="space-y-1.5">
                                                 <p className="text-xs font-bold text-emerald-300">
-                                                    ✓ Your enquiry was delivered straight to the ClubFlow Inbox!
+                                                    ✓ Priority preview request received for {wlClub.trim()}!
                                                 </p>
                                                 <p className="text-xs text-neutral-400">
-                                                    Expect a direct reply to <strong className="text-white">{wlEmail.trim()}</strong>.
+                                                    We&apos;ll send your custom preview and early access details straight to <strong className="text-white">{wlEmail.trim()}</strong>.
                                                 </p>
                                                 <button
                                                     type="button"
                                                     onClick={() => setWlFollowUpSent(false)}
                                                     className="text-[11px] font-bold text-red-400 hover:text-red-300 underline cursor-pointer"
                                                 >
-                                                    Send another message
+                                                    Add another note
                                                 </button>
                                             </div>
                                         ) : (
-                                            <form onSubmit={handleInlineFollowUpSubmit} className="space-y-2.5">
-                                                <p className="text-xs text-neutral-300">
-                                                    Have a question about <strong className="text-white">{wlClub.trim()}</strong> or want a custom division preview built first? Send a direct note to the ClubFlow Inbox:
+                                            <form onSubmit={handleInlineFollowUpSubmit} className="space-y-3">
+                                                <p className="text-xs text-neutral-300 leading-relaxed">
+                                                    We&apos;re hand-building the first 25 clubs ahead of January. Tap what matters most below (or drop your league &amp; division) to jump the queue and get{" "}
+                                                    <strong className="text-white">{wlClub.trim()}&apos;s</strong> live table &amp; next opponent scouting card sent over early:
                                                 </p>
+
+                                                {wlError && (
+                                                    <div className="rounded-lg bg-rose-500/15 border border-rose-500/35 px-3 py-1.5 text-[11px] font-semibold text-rose-300">
+                                                        {wlError}
+                                                    </div>
+                                                )}
+
+                                                <div className="flex flex-wrap gap-1.5">
+                                                    {WAITLIST_QUICK_TOPICS.map((topic) => {
+                                                        const active = wlSelectedTopics.includes(topic);
+                                                        return (
+                                                            <button
+                                                                key={topic}
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setWlError("");
+                                                                    toggleWlTopic(topic);
+                                                                }}
+                                                                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-all cursor-pointer text-left ${
+                                                                    active
+                                                                        ? "bg-red-600/25 border-red-500 text-white shadow-sm"
+                                                                        : "bg-[#0B101D] border-white/12 text-neutral-300 hover:border-white/30 hover:text-white"
+                                                                }`}
+                                                            >
+                                                                {active ? `✓ ${topic}` : topic}
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
+
                                                 <textarea
-                                                    rows={3}
-                                                    required
+                                                    rows={2}
                                                     value={wlFollowUp}
-                                                    onChange={(e) => setWlFollowUp(e.target.value)}
-                                                    placeholder="Ask a question or tell us about your division & biggest weekly admin headaches..."
+                                                    onChange={(e) => {
+                                                        setWlError("");
+                                                        setWlFollowUp(e.target.value);
+                                                    }}
+                                                    placeholder="Optional: Tell us your league & division (e.g. Combined Counties Prem North) or ask a quick question..."
                                                     className="w-full p-2.5 rounded-xl bg-[#0B101D] border border-white/15 text-xs text-white placeholder:text-neutral-500 focus:outline-none focus:border-red-500 resize-none"
                                                 />
                                                 <button
                                                     type="submit"
                                                     disabled={wlFollowUpSending}
-                                                    className="w-full h-10 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                                                    className="w-full h-10 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 shadow-md shadow-red-600/20 transition-all cursor-pointer"
                                                 >
-                                                    {wlFollowUpSending ? "Sending to ClubFlow Inbox..." : "Send Direct Enquiry →"}
+                                                    {wlFollowUpSending ? "Requesting Early Preview..." : "Request Early Club Preview →"}
                                                 </button>
                                             </form>
                                         )}

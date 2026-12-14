@@ -41,8 +41,23 @@ export default function SignupPage() {
     const [leagueUrl, setLeagueUrl] = useState("");
     const [founderMessage, setFounderMessage] = useState("");
     const [followUpNote, setFollowUpNote] = useState("");
+    const [selectedTopics, setSelectedTopics] = useState<string[]>([]);
     const [followUpSending, setFollowUpSending] = useState(false);
     const [followUpSent, setFollowUpSent] = useState(false);
+
+    const WAITLIST_QUICK_TOPICS = [
+        "🔍 Send our next opponent's scouting card",
+        "📲 Chasing weekly WhatsApp availability",
+        "💷 Collecting match subs & fines",
+        "📋 Managing player pay / weekly budget",
+        "🏟️ Multi-team club setup (Firsts / Reserves / Youth)",
+    ];
+
+    const toggleTopic = (topic: string) => {
+        setSelectedTopics((prev) =>
+            prev.includes(topic) ? prev.filter((t) => t !== topic) : [...prev, topic]
+        );
+    };
     const [honeypotWebsite, setHoneypotWebsite] = useState("");
     const [claimId, setClaimId] = useState("");
     const [refSource, setRefSource] = useState("");
@@ -195,7 +210,18 @@ export default function SignupPage() {
 
     const handleSendFollowUpMessage = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!followUpNote.trim()) return;
+        const combinedParts: string[] = [];
+        if (selectedTopics.length > 0) {
+            combinedParts.push(`Priorities: ${selectedTopics.join(" • ")}`);
+        }
+        if (followUpNote.trim()) {
+            combinedParts.push(followUpNote.trim());
+        }
+        const finalMessage = combinedParts.join("\n");
+        if (!finalMessage) {
+            setError("Tap a priority chip or drop your league & division first.");
+            return;
+        }
         setFollowUpSending(true);
         setError("");
         try {
@@ -208,21 +234,22 @@ export default function SignupPage() {
                     role,
                     email: email.trim(),
                     leagueUrl: leagueUrl.trim() || undefined,
-                    message: followUpNote.trim(),
+                    message: finalMessage,
                     isFollowUpMessage: true,
                     website: honeypotWebsite || undefined,
                     claimPreviewId: claimId || undefined,
-                    ref: refSource || "post-waitlist-note",
+                    ref: refSource || "post-waitlist-preview-request",
                 }),
             });
             const data = await res.json().catch(() => ({}));
             if (!res.ok || !data?.success) {
-                throw new Error(data?.error || "Could not send message right now.");
+                throw new Error(data?.error || "Could not send request right now.");
             }
             setFollowUpSent(true);
             setFollowUpNote("");
+            setSelectedTopics([]);
         } catch (err: any) {
-            setError(err?.message || "Could not send message right now.");
+            setError(err?.message || "Could not send request right now.");
         } finally {
             setFollowUpSending(false);
         }
@@ -442,18 +469,18 @@ export default function SignupPage() {
                                     )}
                                 </div>
 
-                                {/* Direct Jump-the-Queue Message Box */}
-                                <div className="rounded-xl border border-white/12 bg-slate-900/80 p-4 space-y-2.5 text-left">
-                                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-red-400">
-                                        💬 Jump the January Queue
+                                {/* Direct 24-Hour Club Preview Hook */}
+                                <div className="rounded-xl border border-white/15 bg-slate-900/90 p-4 space-y-3 text-left">
+                                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-amber-400">
+                                        ⚡ Want Your Club Preview Built in 24 Hours?
                                     </div>
                                     {followUpSent ? (
                                         <div className="space-y-1.5">
                                             <p className="text-xs font-bold text-emerald-300">
-                                                ✓ Your message went straight to the ClubFlow Inbox!
+                                                ✓ Priority preview request received for {clubName.trim()}!
                                             </p>
                                             <p className="text-xs text-slate-400 leading-relaxed">
-                                                We review every enquiry and will reply directly to{" "}
+                                                We&apos;ll send your custom preview and early access details directly to{" "}
                                                 <strong className="text-slate-200">{email.trim()}</strong>.
                                             </p>
                                             <button
@@ -461,28 +488,61 @@ export default function SignupPage() {
                                                 onClick={() => setFollowUpSent(false)}
                                                 className="text-[11px] font-bold text-red-400 hover:text-red-300 underline cursor-pointer"
                                             >
-                                                Send another note
+                                                Add another note
                                             </button>
                                         </div>
                                     ) : (
-                                        <form onSubmit={handleSendFollowUpMessage} className="space-y-2.5">
+                                        <form onSubmit={handleSendFollowUpMessage} className="space-y-3">
                                             <p className="text-xs text-slate-300 leading-relaxed">
-                                                Want us to build <strong className="text-white">{clubName.trim()}</strong>&apos;s custom preview first, or have a quick question? Send us a note directly:
+                                                We&apos;re hand-building the first 25 clubs ahead of January. Tap what matters most below (or drop your league &amp; division) to jump the queue and get{" "}
+                                                <strong className="text-white">{clubName.trim()}&apos;s</strong> live table &amp; next opponent scouting card sent over early:
                                             </p>
+
+                                            {error && (
+                                                <div className="rounded-lg bg-rose-500/15 border border-rose-500/35 px-3 py-1.5 text-[11px] font-semibold text-rose-300">
+                                                    {error}
+                                                </div>
+                                            )}
+
+                                            <div className="flex flex-wrap gap-1.5">
+                                                {WAITLIST_QUICK_TOPICS.map((topic) => {
+                                                    const active = selectedTopics.includes(topic);
+                                                    return (
+                                                        <button
+                                                            key={topic}
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setError("");
+                                                                toggleTopic(topic);
+                                                            }}
+                                                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-all cursor-pointer text-left ${
+                                                                active
+                                                                    ? "bg-red-600/25 border-red-500 text-white shadow-sm"
+                                                                    : "bg-slate-800/80 border-white/12 text-slate-300 hover:border-white/30 hover:text-white"
+                                                            }`}
+                                                        >
+                                                            {active ? `✓ ${topic}` : topic}
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+
                                             <textarea
-                                                rows={3}
-                                                required
+                                                rows={2}
                                                 value={followUpNote}
-                                                onChange={(e) => setFollowUpNote(e.target.value)}
-                                                placeholder="e.g. We play in Middlesex Prem — chasing availability and tracking subs are our biggest headaches..."
+                                                onChange={(e) => {
+                                                    setError("");
+                                                    setFollowUpNote(e.target.value);
+                                                }}
+                                                placeholder="Optional: Tell us your league & division (e.g. Middlesex Prem) or ask a quick question..."
                                                 className="w-full p-2.5 rounded-lg bg-slate-800/90 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-red-500 resize-none"
                                             />
                                             <Button
                                                 type="submit"
                                                 disabled={followUpSending}
-                                                className="w-full bg-red-600 hover:bg-red-500 text-white font-bold h-9 rounded-lg text-xs cursor-pointer"
+                                                className="w-full bg-red-600 hover:bg-red-500 text-white font-bold h-10 rounded-lg text-xs cursor-pointer"
                                             >
-                                                {followUpSending ? "Sending..." : "Send Direct Enquiry →"}
+                                                {followUpSending ? "Requesting Early Preview..." : "Request Early Club Preview →"}
                                             </Button>
                                         </form>
                                     )}
