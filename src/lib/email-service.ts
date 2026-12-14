@@ -960,6 +960,8 @@ export async function sendWaitlistEmails({
     clubName,
     contactHandle,
     leagueUrl,
+    message,
+    isFollowUpMessage,
     channel,
     refTag,
     siteOrigin,
@@ -970,6 +972,8 @@ export async function sendWaitlistEmails({
     clubName: string;
     contactHandle?: string | null;
     leagueUrl?: string | null;
+    message?: string | null;
+    isFollowUpMessage?: boolean;
     channel?: string | null;
     refTag?: string | null;
     siteOrigin?: string | null;
@@ -980,6 +984,7 @@ export async function sendWaitlistEmails({
     const cleanRole = String(role || "").trim() || "Manager";
     const cleanHandle = String(contactHandle || "").trim();
     const cleanLeagueUrl = String(leagueUrl || "").trim();
+    const cleanMessage = String(message || "").trim();
     const cleanChannel = String(channel || "").trim() || "Direct";
     const cleanRef = String(refTag || "").trim();
 
@@ -997,9 +1002,9 @@ export async function sendWaitlistEmails({
         .trim()
         .toLowerCase();
 
-    // 1. Confirmation email to the prospective manager (MUST be awaited on Vercel Serverless!)
+    // 1. Confirmation email to the prospective manager (skipped on immediate post-signup follow-up note so they aren't emailed twice)
     const prospectPromise: Promise<EmailSendResult | null> =
-        cleanEmail && cleanEmail.includes("@")
+        !isFollowUpMessage && cleanEmail && cleanEmail.includes("@")
             ? (() => {
                   const subject = `You're on the ClubFlow January Launch Waitlist — ${cleanClub}`;
                   const text = [
@@ -1007,11 +1012,16 @@ export async function sendWaitlistEmails({
                       "",
                       `You're officially on the early access waitlist for ClubFlow's January 2027 launch with ${cleanClub}.`,
                       "",
-                      cleanLeagueUrl
+                      cleanMessage
+                          ? `Got your message ("${cleanMessage}") — I read every note personally and will reply directly to this email.`
+                          : cleanLeagueUrl
                           ? `We received your league link (${cleanLeagueUrl}) and will pre-load ${cleanClub}'s division table, fixtures, and first January opponent ahead of launch.`
                           : `When doors open in January, you'll get priority early access to set up ${cleanClub} for the second half of the season.`,
                       "",
-                      `— Leon & The ClubFlow Team`,
+                      `WANT TO JUMP THE JANUARY QUEUE?`,
+                      `Just hit Reply to this email and tell me which league/division ${cleanClub} plays in (or what weekly club admin gives you the biggest headache). I'm pre-building custom previews first for managers who reply.`,
+                      "",
+                      `— Leon (Founder, ClubFlow & Manager at Camden United)`,
                       baseUrl,
                   ].join("\n");
 
@@ -1029,14 +1039,22 @@ export async function sendWaitlistEmails({
                         Hi ${escapeHtml(cleanName)}, thanks for joining the ClubFlow January launch waitlist. You'll be among the first clubs invited in for the second-half season run-in.
                     </p>
                     ${
-                        cleanLeagueUrl
+                        cleanMessage
+                            ? `<div style="background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); border-radius: 12px; padding: 12px 14px; margin-bottom: 16px; font-size: 13px; color: #a7f3d0;">
+                                <strong>✓ Your message was sent to Leon:</strong> &ldquo;${escapeHtml(cleanMessage)}&rdquo; — I'll reply directly to your inbox.
+                               </div>`
+                            : cleanLeagueUrl
                             ? `<div style="background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); border-radius: 12px; padding: 12px 14px; margin-bottom: 16px; font-size: 13px; color: #a7f3d0;">
                                 <strong>✓ League link saved:</strong> We'll pre-load ${escapeHtml(cleanClub)}'s division standings, fixtures &amp; next opposition scouting card ready for January.
                                </div>`
                             : ""
                     }
+                    <div style="background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); border-radius: 12px; padding: 14px 15px; margin-bottom: 16px; font-size: 13px; line-height: 1.55; color: #e2e8f0;">
+                        <div style="font-weight: 800; color: #ffffff; margin-bottom: 4px;">💬 Want ${escapeHtml(cleanClub)}'s preview built first?</div>
+                        Just <strong>hit Reply to this email</strong> and let me know which league &amp; division you play in (or your biggest weekly headache — chasing availability, scouting opponents, subs, or player budgets). I read every reply personally.
+                    </div>
                     <p style="margin: 0; font-size: 13px; color: #94a3b8;">
-                        Keep an eye on your inbox — we'll send your priority launch invite shortly.
+                        — Leon, Founder of ClubFlow
                     </p>
                 </div>
             </div>
@@ -1052,18 +1070,26 @@ export async function sendWaitlistEmails({
               })()
             : Promise.resolve(null);
 
-    // 2. Instant lead alert to founder (flippetyflopuk@gmail.com) — also awaited before HTTP response closes
+    // 2. Instant lead / message alert to founder (flippetyflopuk@gmail.com)
     const ownerPromise: Promise<EmailSendResult | null> =
         ownerEmail && ownerEmail.includes("@")
             ? (() => {
                   const adminUrl = `${baseUrl}/admin?tab=waitlist`;
-                  const subject = `🔥 New ClubFlow Waitlist Signup: ${cleanClub} (${cleanName})`;
+                  const replyMailto = `mailto:${encodeURIComponent(cleanEmail)}?subject=${encodeURIComponent(
+                      `Re: ClubFlow January Early Access — ${cleanClub}`
+                  )}`;
+                  const subject = cleanMessage
+                      ? `💬 Message from ${cleanClub} (${cleanName}) — ClubFlow Waitlist`
+                      : `🔥 New ClubFlow Waitlist Signup: ${cleanClub} (${cleanName})`;
                   const text = [
-                      `New January Launch Waitlist Signup!`,
+                      cleanMessage
+                          ? `New Direct Message from ${cleanClub}!`
+                          : `New January Launch Waitlist Signup!`,
                       "",
+                      cleanMessage ? `MESSAGE:\n"${cleanMessage}"\n` : "",
                       `Club: ${cleanClub}`,
                       `Contact: ${cleanName} (${cleanRole})`,
-                      `Email: ${cleanEmail}`,
+                      `Email: ${cleanEmail} (Hit Reply in Gmail to message them straight back)`,
                       cleanHandle ? `X / WhatsApp: ${cleanHandle}` : "",
                       cleanLeagueUrl ? `League URL: ${cleanLeagueUrl}` : "",
                       `Source: ${cleanChannel}${cleanRef ? ` (ref=${cleanRef})` : ""}`,
@@ -1078,11 +1104,19 @@ export async function sendWaitlistEmails({
                 <div style="background: #dc2626; height: 6px;"></div>
                 <div style="padding: 22px 24px;">
                     <div style="font-size: 11px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: #dc2626; margin-bottom: 6px;">
-                        New Waitlist Lead • ${escapeHtml(cleanChannel)}
+                        ${cleanMessage ? "💬 Direct Club Message" : "New Waitlist Lead"} • ${escapeHtml(cleanChannel)}
                     </div>
                     <h2 style="margin: 0 0 12px; font-size: 20px; font-weight: 900; color: #0f172a;">
                         ${escapeHtml(cleanClub)}
                     </h2>
+                    ${
+                        cleanMessage
+                            ? `<div style="background: #fef2f2; border: 1px solid #fecaca; border-left: 4px solid #dc2626; border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; font-size: 14px; line-height: 1.55; color: #1e293b;">
+                                <div style="font-size: 11px; font-weight: 800; text-transform: uppercase; color: #dc2626; margin-bottom: 4px;">Message from ${escapeHtml(cleanName)}:</div>
+                                &ldquo;${escapeHtml(cleanMessage).replace(/\n/g, "<br/>")}&rdquo;
+                               </div>`
+                            : ""
+                    }
                     <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px 14px; margin-bottom: 18px; font-size: 13px; line-height: 1.65;">
                         <div><strong>Name &amp; Role:</strong> ${escapeHtml(cleanName)} (${escapeHtml(cleanRole)})</div>
                         <div><strong>Email:</strong> ${escapeHtml(cleanEmail)}</div>
@@ -1090,9 +1124,14 @@ export async function sendWaitlistEmails({
                         ${cleanLeagueUrl ? `<div><strong>League Link:</strong> <a href="${escapeHtml(cleanLeagueUrl)}">${escapeHtml(cleanLeagueUrl)}</a></div>` : ""}
                         <div><strong>Traffic Source:</strong> ${escapeHtml(cleanChannel)}${cleanRef ? ` (ref: ${escapeHtml(cleanRef)})` : ""}</div>
                     </div>
-                    <a href="${adminUrl}" style="display: inline-block; background: #dc2626; color: #ffffff; text-decoration: none; font-weight: 800; font-size: 13px; padding: 10px 20px; border-radius: 10px;">
-                        Open Waitlist &amp; Build Preview &rarr;
-                    </a>
+                    <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                        <a href="${replyMailto}" style="display: inline-block; background: #0f172a; color: #ffffff; text-decoration: none; font-weight: 800; font-size: 13px; padding: 10px 18px; border-radius: 10px; margin-right: 8px;">
+                            Reply to ${escapeHtml(cleanName)} &rarr;
+                        </a>
+                        <a href="${adminUrl}" style="display: inline-block; background: #dc2626; color: #ffffff; text-decoration: none; font-weight: 800; font-size: 13px; padding: 10px 18px; border-radius: 10px;">
+                            Open Waitlist &rarr;
+                        </a>
+                    </div>
                 </div>
             </div>
         `;
@@ -1113,7 +1152,7 @@ export async function sendWaitlistEmails({
     return {
         configured: ref?.configured ?? false,
         provider: ref?.provider ?? "none",
-        prospectSent: Boolean(prospectRes?.sent),
+        prospectSent: isFollowUpMessage ? Boolean(ownerRes?.sent) : Boolean(prospectRes?.sent),
         ownerSent: Boolean(ownerRes?.sent),
         error: prospectRes?.error || ownerRes?.error,
     };

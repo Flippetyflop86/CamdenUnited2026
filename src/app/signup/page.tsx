@@ -39,6 +39,10 @@ export default function SignupPage() {
     const [email, setEmail] = useState("");
     const [contactHandle, setContactHandle] = useState("");
     const [leagueUrl, setLeagueUrl] = useState("");
+    const [founderMessage, setFounderMessage] = useState("");
+    const [followUpNote, setFollowUpNote] = useState("");
+    const [followUpSending, setFollowUpSending] = useState(false);
+    const [followUpSent, setFollowUpSent] = useState(false);
     const [honeypotWebsite, setHoneypotWebsite] = useState("");
     const [claimId, setClaimId] = useState("");
     const [refSource, setRefSource] = useState("");
@@ -165,6 +169,7 @@ export default function SignupPage() {
                     email: email.trim(),
                     contactHandle: contactHandle.trim() || undefined,
                     leagueUrl: leagueUrl.trim() || undefined,
+                    message: founderMessage.trim() || undefined,
                     website: honeypotWebsite || undefined,
                     claimPreviewId: claimId || undefined,
                     ref: refSource || undefined,
@@ -175,11 +180,49 @@ export default function SignupPage() {
             if (!res.ok || !data?.success) {
                 throw new Error(data?.error || "Could not join waitlist right now.");
             }
+            if (founderMessage.trim()) {
+                setFollowUpSent(true);
+            }
             setWaitlistSubmitted(true);
         } catch (err: any) {
             setError(err?.message || "Could not join waitlist right now.");
         } finally {
             setIsLoading(false);
+        }
+    };
+
+    const handleSendFollowUpMessage = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!followUpNote.trim()) return;
+        setFollowUpSending(true);
+        setError("");
+        try {
+            const res = await fetch("/api/public/waitlist", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    clubName: clubName.trim(),
+                    name: managerName.trim() || undefined,
+                    role,
+                    email: email.trim(),
+                    leagueUrl: leagueUrl.trim() || undefined,
+                    message: followUpNote.trim(),
+                    isFollowUpMessage: true,
+                    website: honeypotWebsite || undefined,
+                    claimPreviewId: claimId || undefined,
+                    ref: refSource || "post-waitlist-note",
+                }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data?.success) {
+                throw new Error(data?.error || "Could not send message right now.");
+            }
+            setFollowUpSent(true);
+            setFollowUpNote("");
+        } catch (err: any) {
+            setError(err?.message || "Could not send message right now.");
+        } finally {
+            setFollowUpSending(false);
         }
     };
 
@@ -368,28 +411,75 @@ export default function SignupPage() {
                 {!isFounderInviteMode ? (
                     <Card className="border-white/10 bg-[#0D1322]/95 shadow-2xl rounded-2xl">
                         {waitlistSubmitted ? (
-                            <CardContent className="p-6 sm:p-8 text-center space-y-4">
-                                <div className="h-12 w-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center mx-auto">
-                                    <CheckCircle2 className="h-6 w-6 text-emerald-400" />
-                                </div>
-                                <div className="space-y-1.5">
+                            <CardContent className="p-6 sm:p-7 space-y-4">
+                                <div className="text-center space-y-2">
+                                    <div className="h-12 w-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center mx-auto">
+                                        <CheckCircle2 className="h-6 w-6 text-emerald-400" />
+                                    </div>
                                     <h2 className="text-xl font-black text-white">
                                         {clubName.trim()} is on the list!
                                     </h2>
                                     <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                                        We&apos;ve sent a confirmation to{" "}
-                                        <strong className="text-white">{email.trim()}</strong>. You&apos;ll get priority early access when ClubFlow launches in January.
+                                        Confirmation sent to{" "}
+                                        <strong className="text-white">{email.trim()}</strong>.
                                     </p>
                                     {leagueUrl.trim() && (
-                                        <p className="text-xs text-emerald-300 font-semibold pt-1">
-                                            ✓ League link saved — we&apos;ll pre-load your standings, fixtures &amp; next opponent ahead of launch.
+                                        <p className="text-xs text-emerald-300 font-semibold">
+                                            ✓ League link saved — we&apos;ll pre-load your standings &amp; next opponent ahead of January.
                                         </p>
                                     )}
                                 </div>
-                                <div className="pt-2">
+
+                                {/* Direct Jump-the-Queue Message Box */}
+                                <div className="rounded-xl border border-white/12 bg-slate-900/80 p-4 space-y-2.5 text-left">
+                                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-red-400">
+                                        💬 Jump the January Queue
+                                    </div>
+                                    {followUpSent ? (
+                                        <div className="space-y-1.5">
+                                            <p className="text-xs font-bold text-emerald-300">
+                                                ✓ Your message went straight to Leon!
+                                            </p>
+                                            <p className="text-xs text-slate-400 leading-relaxed">
+                                                I read every message personally and will reply directly to{" "}
+                                                <strong className="text-slate-200">{email.trim()}</strong>.
+                                            </p>
+                                            <button
+                                                type="button"
+                                                onClick={() => setFollowUpSent(false)}
+                                                className="text-[11px] font-bold text-red-400 hover:text-red-300 underline cursor-pointer"
+                                            >
+                                                Send another note
+                                            </button>
+                                        </div>
+                                    ) : (
+                                        <form onSubmit={handleSendFollowUpMessage} className="space-y-2.5">
+                                            <p className="text-xs text-slate-300 leading-relaxed">
+                                                Want me to build <strong className="text-white">{clubName.trim()}</strong>&apos;s custom preview first, or have a quick question? Send me a note directly:
+                                            </p>
+                                            <textarea
+                                                rows={3}
+                                                required
+                                                value={followUpNote}
+                                                onChange={(e) => setFollowUpNote(e.target.value)}
+                                                placeholder="e.g. We play in Middlesex Prem — chasing availability and tracking subs are our biggest headaches..."
+                                                className="w-full p-2.5 rounded-lg bg-slate-800/90 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-red-500 resize-none"
+                                            />
+                                            <Button
+                                                type="submit"
+                                                disabled={followUpSending}
+                                                className="w-full bg-red-600 hover:bg-red-500 text-white font-bold h-9 rounded-lg text-xs cursor-pointer"
+                                            >
+                                                {followUpSending ? "Sending to Leon..." : "Send Message to Leon →"}
+                                            </Button>
+                                        </form>
+                                    )}
+                                </div>
+
+                                <div className="text-center pt-1">
                                     <Link
                                         href="/"
-                                        className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-bold transition-colors"
+                                        className="inline-flex items-center justify-center gap-1.5 px-5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-bold transition-colors"
                                     >
                                         Back to ClubFlow Preview
                                     </Link>
@@ -520,6 +610,21 @@ export default function SignupPage() {
                                                 value={contactHandle}
                                                 onChange={(e) => setContactHandle(e.target.value)}
                                                 className="bg-slate-800/90 border-slate-700 text-white placeholder:text-slate-500 focus-visible:ring-red-500 text-xs"
+                                            />
+                                        </div>
+
+                                        <div className="space-y-1.5">
+                                            <Label htmlFor="wl-message" className="text-slate-300 text-xs">
+                                                Message or Question for Leon{" "}
+                                                <span className="text-slate-500 font-normal">(optional — goes straight to founder)</span>
+                                            </Label>
+                                            <textarea
+                                                id="wl-message"
+                                                rows={2}
+                                                placeholder="Ask a question, drop your division, or tell us what admin takes up most of your week..."
+                                                value={founderMessage}
+                                                onChange={(e) => setFounderMessage(e.target.value)}
+                                                className="w-full p-2.5 rounded-md bg-slate-800/90 border border-slate-700 text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-red-500 text-xs resize-none"
                                             />
                                         </div>
                                     </CardContent>

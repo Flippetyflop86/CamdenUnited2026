@@ -182,6 +182,8 @@ export async function POST(request: Request) {
         const role = String(body?.role || "Manager").trim().slice(0, 40);
         const contactHandle = String(body?.contactHandle || "").trim().slice(0, 80);
         const rawLeagueUrl = String(body?.leagueUrl || "").trim().slice(0, 400);
+        const message = String(body?.message || "").trim().slice(0, 1200);
+        const isFollowUpMessage = Boolean(body?.isFollowUpMessage);
         const claimPreviewId = String(body?.claimPreviewId || "").trim().slice(0, 80);
         const refTag = String(body?.ref || body?.src || "").trim().slice(0, 60);
         const referrer = String(body?.referrer || request.headers.get("referer") || "")
@@ -207,6 +209,9 @@ export async function POST(request: Request) {
 
         const channel = detectChannel(refTag, referrer, ua);
         const nowIso = new Date().toISOString();
+        const initialMessages = message
+            ? [{ text: message, sentAt: nowIso, channel }]
+            : [];
         const entry = {
             id: `wl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             email,
@@ -215,6 +220,11 @@ export async function POST(request: Request) {
             clubName,
             contactHandle: contactHandle || null,
             leagueUrl: safeLeagueUrl,
+            message: message || null,
+            messages: initialMessages,
+            hasMessage: Boolean(message),
+            lastMessageAt: message ? nowIso : null,
+            stage: message ? "Messaged" : "New",
             claimPreviewId: claimPreviewId || null,
             channel,
             refTag: refTag || null,
@@ -241,10 +251,37 @@ export async function POST(request: Request) {
                     try {
                         prev = JSON.parse(existing.url || "{}");
                     } catch {}
+                    const prevMessages = Array.isArray(prev.messages)
+                        ? prev.messages
+                        : prev.message
+                        ? [{ text: String(prev.message), sentAt: prev.createdAt || nowIso }]
+                        : [];
+                    const nextMessages = message
+                        ? [...prevMessages, { text: message, sentAt: nowIso, channel }].slice(-10)
+                        : prevMessages;
+
                     const merged = {
                         ...prev,
-                        ...entry,
                         id: prev.id || entry.id,
+                        email,
+                        clubName: clubName || prev.clubName,
+                        name: name || prev.name || null,
+                        role: body?.role ? role : prev.role || "Manager",
+                        contactHandle: contactHandle || prev.contactHandle || null,
+                        leagueUrl: safeLeagueUrl || prev.leagueUrl || null,
+                        claimPreviewId: claimPreviewId || prev.claimPreviewId || null,
+                        channel: prev.channel || channel,
+                        refTag: refTag || prev.refTag || null,
+                        message: message || prev.message || null,
+                        messages: nextMessages,
+                        hasMessage: Boolean(message || prev.hasMessage || nextMessages.length > 0),
+                        lastMessageAt: message ? nowIso : prev.lastMessageAt || null,
+                        stage:
+                            prev.stage && prev.stage !== "New"
+                                ? prev.stage
+                                : message
+                                ? "Messaged"
+                                : "New",
                         createdAt: prev.createdAt || nowIso,
                         updatedAt: nowIso,
                     };
@@ -291,6 +328,8 @@ export async function POST(request: Request) {
             clubName,
             contactHandle,
             leagueUrl: safeLeagueUrl,
+            message: message || null,
+            isFollowUpMessage,
             channel,
             refTag,
             siteOrigin: origin,
@@ -559,6 +598,7 @@ export async function PUT(request: Request) {
                 clubName: entry.clubName,
                 contactHandle: entry.contactHandle,
                 leagueUrl: entry.leagueUrl,
+                message: entry.message || null,
                 channel: entry.channel,
                 refTag: entry.refTag,
                 siteOrigin: origin,
@@ -595,6 +635,44 @@ export async function PUT(request: Request) {
                 prospectSent: result.prospectSent,
                 ownerSent: result.ownerSent,
             });
+        }
+
+        if (action === "update_stage") {
+            const targetEmail = String(body?.email || "").trim().toLowerCase();
+            const nextStage = String(body?.stage || "New").trim().slice(0, 40);
+            if (!targetEmail) {
+                return NextResponse.json({ error: "Missing entry email." }, { status: 400 });
+            }
+
+            const { data: docRow } = await supabase
+                .from("documents")
+                .select("id, url")
+                .eq("category", "CLUBFLOW_WAITLIST")
+                .eq("name", targetEmail)
+                .limit(1)
+                .maybeSingle();
+
+            if (!docRow?.id) {
+                return NextResponse.json({ error: "Waitlist entry not found." }, { status: 404 });
+            }
+
+            let parsed: any = {};
+            try {
+                parsed = JSON.parse(docRow.url || "{}");
+            } catch {}
+
+            await supabase
+                .from("documents")
+                .update({
+                    url: JSON.stringify({
+                        ...parsed,
+                        stage: nextStage,
+                        updatedAt: new Date().toISOString(),
+                    }),
+                })
+                .eq("id", docRow.id);
+
+            return NextResponse.json({ success: true, stage: nextStage });
         }
 
         return NextResponse.json({ error: "Unknown action." }, { status: 400 });

@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { getAccessibleClubPalette } from "@/context/club-context";
+import { FounderMessageWidget } from "@/components/marketing/founder-message-widget";
 import {
     ArrowRight,
     Banknote,
@@ -1057,6 +1058,13 @@ export default function ClaimClubPreviewPage() {
                         ClubFlow is an independent software platform and is not affiliated with or endorsed by The FA, FA Full-Time, Mitoo, or Pitching In.
                     </span>
                     <div className="flex items-center gap-4 shrink-0">
+                        <button
+                            type="button"
+                            onClick={() => window.dispatchEvent(new Event("open-founder-message"))}
+                            className="text-red-400 hover:text-red-300 font-bold underline cursor-pointer"
+                        >
+                            Message Leon
+                        </button>
                         <Link href="/privacy" className="hover:text-neutral-300 underline">
                             Privacy Policy
                         </Link>
@@ -1066,6 +1074,11 @@ export default function ClaimClubPreviewPage() {
                     </div>
                 </footer>
             </main>
+            <FounderMessageWidget
+                defaultClubName={preview?.clubName || ""}
+                claimPreviewId={String(previewId || "")}
+                sourceTag="claim-preview"
+            />
         </div>
     );
 }

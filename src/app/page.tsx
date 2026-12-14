@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
+import { FounderMessageWidget } from "@/components/marketing/founder-message-widget";
 import {
     ArrowRight,
     Shield,
@@ -2434,7 +2435,14 @@ export default function LandingPage() {
                                 </button>
                             </form>
                             <p className="text-xs text-neutral-400">
-                                Onboarding clubs in batches this January for the second-half season run-in.
+                                Onboarding clubs in batches this January for the second-half season run-in.{" "}
+                                <button
+                                    type="button"
+                                    onClick={() => window.dispatchEvent(new Event("open-founder-message"))}
+                                    className="text-red-400 hover:text-red-300 font-bold underline underline-offset-2 cursor-pointer"
+                                >
+                                    Got a question? Message Leon directly &rarr;
+                                </button>
                             </p>
                         </div>
                     </div>
@@ -3437,9 +3445,13 @@ export default function LandingPage() {
                             <Link href="/terms" className="hover:text-neutral-300">
                                 Terms &amp; DPA
                             </Link>
-                            <a href="mailto:support@clubflow.org.uk" className="hover:text-neutral-300">
-                                Support
-                            </a>
+                            <button
+                                type="button"
+                                onClick={() => window.dispatchEvent(new Event("open-founder-message"))}
+                                className="hover:text-neutral-300 cursor-pointer"
+                            >
+                                Message Founder
+                            </button>
                             <Link href="/login" className="hover:text-neutral-300">
                                 Sign In
                             </Link>
@@ -3454,6 +3466,7 @@ export default function LandingPage() {
                     </p>
                 </div>
             </footer>
+            <FounderMessageWidget defaultClubName={heroClubName} sourceTag="homepage" />
         </div>
     );
 }

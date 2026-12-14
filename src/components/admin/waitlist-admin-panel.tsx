@@ -14,11 +14,19 @@ import {
     ExternalLink,
     Loader2,
     Mail,
+    MessageSquareText,
     RefreshCw,
+    Reply,
     Send,
     Settings2,
     Sparkles,
 } from "lucide-react";
+
+interface WaitlistMessageItem {
+    text: string;
+    sentAt?: string;
+    channel?: string;
+}
 
 interface WaitlistEntry {
     id: string;
@@ -28,6 +36,10 @@ interface WaitlistEntry {
     clubName: string;
     contactHandle?: string | null;
     leagueUrl?: string | null;
+    message?: string | null;
+    messages?: WaitlistMessageItem[];
+    hasMessage?: boolean;
+    stage?: string | null;
     claimPreviewId?: string | null;
     channel?: string | null;
     refTag?: string | null;
@@ -51,6 +63,7 @@ export function WaitlistAdminPanel() {
     const [emailStatus, setEmailStatus] = useState<EmailStatusInfo | null>(null);
     const [loading, setLoading] = useState(true);
     const [copiedId, setCopiedId] = useState<string | null>(null);
+    const [filterMode, setFilterMode] = useState<"all" | "messaged">("all");
 
     // Email setup & testing state
     const [showConfigForm, setShowConfigForm] = useState(false);
@@ -272,12 +285,61 @@ export function WaitlistAdminPanel() {
         } catch {}
     };
 
+    const handleStageChange = async (entry: WaitlistEntry, nextStage: string) => {
+        setEntries((prev) =>
+            prev.map((x) => (x.email === entry.email ? { ...x, stage: nextStage } : x))
+        );
+        try {
+            const token = await getAuthToken();
+            if (!token) return;
+            await fetch("/api/public/waitlist", {
+                method: "PUT",
+                headers: {
+                    Authorization: `Bearer ${token}`,
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                    action: "update_stage",
+                    email: entry.email,
+                    stage: nextStage,
+                }),
+            });
+        } catch {}
+    };
+
+    const getEntryMessages = (entry: WaitlistEntry): string[] => {
+        if (Array.isArray(entry.messages) && entry.messages.length > 0) {
+            return entry.messages.map((m) => String(m.text || "").trim()).filter(Boolean);
+        }
+        return entry.message ? [String(entry.message).trim()] : [];
+    };
+
+    const messagedCount = entries.filter((e) => getEntryMessages(e).length > 0).length;
+    const visibleEntries =
+        filterMode === "messaged"
+            ? entries.filter((e) => getEntryMessages(e).length > 0)
+            : entries;
+
     const exportCsv = () => {
         const rows = [
-            ["Date", "Club Name", "Name", "Role", "Email", "X / WhatsApp", "League URL", "Channel", "Ref Tag", "Email Sent"],
+            [
+                "Date",
+                "Club Name",
+                "Stage",
+                "Name",
+                "Role",
+                "Email",
+                "X / WhatsApp",
+                "League URL",
+                "Channel",
+                "Ref Tag",
+                "Email Sent",
+                "Message / Question",
+            ],
             ...entries.map((e) => [
                 e.createdAt ? new Date(e.createdAt).toLocaleString("en-GB") : "",
                 e.clubName || "",
+                e.stage || (getEntryMessages(e).length > 0 ? "Messaged" : "New"),
                 e.name || "",
                 e.role || "",
                 e.email || "",
@@ -286,6 +348,7 @@ export function WaitlistAdminPanel() {
                 e.channel || "",
                 e.refTag || "",
                 e.emailSent ? "Yes" : "Pending",
+                getEntryMessages(e).join(" | "),
             ]),
         ];
         const csv = rows
@@ -672,115 +735,193 @@ export function WaitlistAdminPanel() {
                         </p>
                     </div>
                 ) : (
-                    <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl overflow-hidden bg-white">
-                        {entries.map((entry) => (
-                            <div
-                                key={entry.id || entry.email}
-                                className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50"
+                    <div className="space-y-3">
+                        <div className="flex items-center gap-1.5">
+                            <button
+                                type="button"
+                                onClick={() => setFilterMode("all")}
+                                className={`px-3 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer ${
+                                    filterMode === "all"
+                                        ? "bg-slate-900 text-white"
+                                        : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                                }`}
                             >
-                                <div className="space-y-1 min-w-0">
-                                    <div className="flex items-center gap-2 flex-wrap">
-                                        <span className="font-bold text-sm text-slate-900">
-                                            {entry.clubName}
-                                        </span>
-                                        {entry.channel && (
-                                            <span className="px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-[10px] font-bold text-slate-700">
-                                                {entry.channel}
-                                                {entry.refTag ? ` • ${entry.refTag}` : ""}
-                                            </span>
-                                        )}
-                                        {entry.emailSent ? (
-                                            <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-700">
-                                                ✓ Email Sent
-                                            </span>
-                                        ) : (
-                                            <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[10px] font-bold text-amber-700">
-                                                Email Not Sent
-                                            </span>
-                                        )}
-                                        <span className="text-[11px] text-slate-400">
-                                            {entry.createdAt
-                                                ? new Date(entry.createdAt).toLocaleDateString("en-GB", {
-                                                      day: "numeric",
-                                                      month: "short",
-                                                      hour: "2-digit",
-                                                      minute: "2-digit",
-                                                  })
-                                                : ""}
-                                        </span>
-                                    </div>
+                                All Signups ({entries.length})
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setFilterMode("messaged")}
+                                className={`px-3 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                                    filterMode === "messaged"
+                                        ? "bg-red-600 text-white"
+                                        : "bg-red-50 text-red-700 border border-red-200 hover:bg-red-100"
+                                }`}
+                            >
+                                <MessageSquareText className="h-3.5 w-3.5" />
+                                Sent a Message ({messagedCount})
+                            </button>
+                        </div>
 
-                                    <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-3 gap-y-1">
-                                        {entry.name && (
-                                            <span>
-                                                <strong>{entry.name}</strong>
-                                                {entry.role ? ` (${entry.role})` : ""}
-                                            </span>
-                                        )}
-                                        <span>{entry.email}</span>
-                                        {entry.contactHandle && (
-                                            <span className="font-semibold text-slate-800">
-                                                DM: {entry.contactHandle}
-                                            </span>
-                                        )}
-                                    </div>
+                        <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl overflow-hidden bg-white">
+                            {visibleEntries.map((entry) => {
+                                const entryMsgs = getEntryMessages(entry);
+                                const currentStage =
+                                    entry.stage || (entryMsgs.length > 0 ? "Messaged" : "New");
+                                const replyHref = `mailto:${encodeURIComponent(
+                                    entry.email
+                                )}?subject=${encodeURIComponent(
+                                    `Re: ClubFlow January Early Access — ${entry.clubName}`
+                                )}`;
 
-                                    {entry.leagueUrl && (
-                                        <div className="pt-0.5">
-                                            <a
-                                                href={entry.leagueUrl}
-                                                target="_blank"
-                                                rel="noreferrer"
-                                                className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline break-all"
-                                            >
-                                                <ExternalLink className="h-3 w-3 shrink-0" />
-                                                {entry.leagueUrl}
-                                            </a>
+                                return (
+                                    <div
+                                        key={entry.id || entry.email}
+                                        className="p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3 hover:bg-slate-50"
+                                    >
+                                        <div className="space-y-1.5 min-w-0 flex-1">
+                                            <div className="flex items-center gap-2 flex-wrap">
+                                                <span className="font-bold text-sm text-slate-900">
+                                                    {entry.clubName}
+                                                </span>
+                                                {entryMsgs.length > 0 && (
+                                                    <span className="px-2 py-0.5 rounded-full bg-red-50 border border-red-200 text-[10px] font-extrabold text-red-700">
+                                                        💬 Message ({entryMsgs.length})
+                                                    </span>
+                                                )}
+                                                {entry.channel && (
+                                                    <span className="px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-[10px] font-bold text-slate-700">
+                                                        {entry.channel}
+                                                        {entry.refTag ? ` • ${entry.refTag}` : ""}
+                                                    </span>
+                                                )}
+                                                {entry.emailSent ? (
+                                                    <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-700">
+                                                        ✓ Email Sent
+                                                    </span>
+                                                ) : (
+                                                    <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[10px] font-bold text-amber-700">
+                                                        Email Not Sent
+                                                    </span>
+                                                )}
+                                                <span className="text-[11px] text-slate-400">
+                                                    {entry.createdAt
+                                                        ? new Date(entry.createdAt).toLocaleDateString("en-GB", {
+                                                              day: "numeric",
+                                                              month: "short",
+                                                              hour: "2-digit",
+                                                              minute: "2-digit",
+                                                          })
+                                                        : ""}
+                                                </span>
+                                            </div>
+
+                                            <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-3 gap-y-1">
+                                                {entry.name && (
+                                                    <span>
+                                                        <strong>{entry.name}</strong>
+                                                        {entry.role ? ` (${entry.role})` : ""}
+                                                    </span>
+                                                )}
+                                                <span>{entry.email}</span>
+                                                {entry.contactHandle && (
+                                                    <span className="font-semibold text-slate-800">
+                                                        DM: {entry.contactHandle}
+                                                    </span>
+                                                )}
+                                            </div>
+
+                                            {entry.leagueUrl && (
+                                                <div className="pt-0.5">
+                                                    <a
+                                                        href={entry.leagueUrl}
+                                                        target="_blank"
+                                                        rel="noreferrer"
+                                                        className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline break-all"
+                                                    >
+                                                        <ExternalLink className="h-3 w-3 shrink-0" />
+                                                        {entry.leagueUrl}
+                                                    </a>
+                                                </div>
+                                            )}
+
+                                            {entryMsgs.length > 0 && (
+                                                <div className="mt-1.5 rounded-lg border border-red-200 bg-red-50/60 px-3 py-2 space-y-1">
+                                                    {entryMsgs.map((msg, idx) => (
+                                                        <p
+                                                            key={idx}
+                                                            className="text-xs text-slate-800 leading-relaxed whitespace-pre-wrap"
+                                                        >
+                                                            &ldquo;{msg}&rdquo;
+                                                        </p>
+                                                    ))}
+                                                </div>
+                                            )}
                                         </div>
-                                    )}
-                                </div>
 
-                                <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                                    <Button
-                                        type="button"
-                                        variant="outline"
-                                        size="sm"
-                                        disabled={resendingEmail === entry.email}
-                                        onClick={() => handleResendEntry(entry)}
-                                        className="text-xs font-semibold"
-                                    >
-                                        {resendingEmail === entry.email ? (
-                                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                        ) : (
-                                            <>
-                                                <Send className="h-3 w-3 mr-1" />
-                                                {entry.emailSent ? "Resend Email" : "Send Email"}
-                                            </>
-                                        )}
-                                    </Button>
+                                        <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                                            <select
+                                                aria-label="Outreach stage"
+                                                value={currentStage}
+                                                onChange={(e) => handleStageChange(entry, e.target.value)}
+                                                className="h-8 px-2 rounded-md border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 focus:outline-none focus:ring-1 focus:ring-red-500"
+                                            >
+                                                <option value="New">New</option>
+                                                <option value="Messaged">Messaged</option>
+                                                <option value="Preview Sent">Preview Sent</option>
+                                                <option value="Replied">Replied</option>
+                                                <option value="Invited">Invited</option>
+                                            </select>
 
-                                    <Button
-                                        type="button"
-                                        variant="outline"
-                                        size="sm"
-                                        onClick={() => copyFounderInviteLink(entry)}
-                                        className="text-xs font-bold"
-                                    >
-                                        {copiedId === entry.id ? (
-                                            <>
-                                                <Check className="h-3.5 w-3.5 mr-1 text-emerald-600" />
-                                                Invite Copied
-                                            </>
-                                        ) : (
-                                            <>
-                                                <Copy className="h-3.5 w-3.5 mr-1" />
-                                                Copy Private Invite
-                                            </>
-                                        )}
-                                    </Button>
-                                </div>
-                            </div>
-                        ))}
+                                            <a
+                                                href={replyHref}
+                                                className="inline-flex items-center justify-center h-8 px-2.5 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-800"
+                                            >
+                                                <Reply className="h-3.5 w-3.5 mr-1 text-red-600" />
+                                                Reply
+                                            </a>
+
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                size="sm"
+                                                disabled={resendingEmail === entry.email}
+                                                onClick={() => handleResendEntry(entry)}
+                                                className="text-xs font-semibold h-8"
+                                            >
+                                                {resendingEmail === entry.email ? (
+                                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                                ) : (
+                                                    <>
+                                                        <Send className="h-3 w-3 mr-1" />
+                                                        {entry.emailSent ? "Resend" : "Send Email"}
+                                                    </>
+                                                )}
+                                            </Button>
+
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                size="sm"
+                                                onClick={() => copyFounderInviteLink(entry)}
+                                                className="text-xs font-bold h-8"
+                                            >
+                                                {copiedId === entry.id ? (
+                                                    <>
+                                                        <Check className="h-3.5 w-3.5 mr-1 text-emerald-600" />
+                                                        Invite Copied
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <Copy className="h-3.5 w-3.5 mr-1" />
+                                                        Copy Private Invite
+                                                    </>
+                                                )}
+                                            </Button>
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
                     </div>
                 )}
             </CardContent>
