@@ -34,6 +34,7 @@ import {
     Minus,
     Loader2,
     ChevronDown,
+    UserPlus,
     X
 } from "lucide-react";
 import { useClub, getAccessibleClubPalette } from "@/context/club-context";
@@ -113,6 +114,10 @@ export default function DashboardPage() {
     const [matchShareMenuOpen, setMatchShareMenuOpen] = useState<boolean>(false);
     const matchShareMenuRef = useRef<HTMLDivElement | null>(null);
     const [hideSetupChecklist, setHideSetupChecklist] = useState<boolean>(false);
+    const [playerSignupAlerts, setPlayerSignupAlerts] = useState<
+        Array<{ id: string; playerName: string; kind: "account" | "registration"; signedUpAt: string }>
+    >([]);
+    const [signupAlertDocId, setSignupAlertDocId] = useState<string | null>(null);
     const [oppositionTeams, setOppositionTeams] = useState<any[]>([]);
     const [leagueTeams, setLeagueTeams] = useState<any[]>([]);
     const [savedXis, setSavedXis] = useState<any[]>([]);
@@ -215,7 +220,81 @@ export default function DashboardPage() {
                     if (data.length > 0) setHasLeagueTeamsInDb(true);
                 }
             });
+
+        const loadPlayerSignupAlerts = async () => {
+            try {
+                const localDismissKey = `clubflow_dismissed_player_signups_${clubId}`;
+                let localDismissed: string[] = [];
+                if (typeof window !== "undefined") {
+                    try {
+                        const rawLocal = localStorage.getItem(localDismissKey);
+                        if (rawLocal) localDismissed = JSON.parse(rawLocal);
+                    } catch {}
+                }
+
+                const { data: docs } = await supabase
+                    .from("documents")
+                    .select("id, url")
+                    .eq("club_id", clubId)
+                    .eq("category", "PLAYER_SIGNUP_ALERTS")
+                    .order("created_at", { ascending: false })
+                    .limit(1);
+
+                const doc = docs?.[0] || null;
+                if (!doc?.url) return;
+                setSignupAlertDocId(doc.id);
+                const parsed = JSON.parse(doc.url);
+                const events = Array.isArray(parsed?.events) ? parsed.events : [];
+                const remoteDismissed: string[] = Array.isArray(parsed?.dismissedIds) ? parsed.dismissedIds : [];
+                const dismissedSet = new Set([...localDismissed, ...remoteDismissed]);
+                const unseen = events.filter((ev: any) => ev?.id && !dismissedSet.has(ev.id));
+                setPlayerSignupAlerts(unseen);
+            } catch {}
+        };
+
+        loadPlayerSignupAlerts();
     }, [clubId]);
+
+    const handleDismissPlayerSignupAlerts = async () => {
+        const idsToDismiss = playerSignupAlerts.map(a => a.id);
+        setPlayerSignupAlerts([]);
+        if (!clubId || idsToDismiss.length === 0) return;
+
+        if (typeof window !== "undefined") {
+            try {
+                const localDismissKey = `clubflow_dismissed_player_signups_${clubId}`;
+                const prev = JSON.parse(localStorage.getItem(localDismissKey) || "[]");
+                const next = Array.from(new Set([...(Array.isArray(prev) ? prev : []), ...idsToDismiss])).slice(-80);
+                localStorage.setItem(localDismissKey, JSON.stringify(next));
+            } catch {}
+        }
+
+        if (signupAlertDocId) {
+            try {
+                const { data: doc } = await supabase
+                    .from("documents")
+                    .select("url")
+                    .eq("id", signupAlertDocId)
+                    .maybeSingle();
+                if (doc?.url) {
+                    const parsed = JSON.parse(doc.url);
+                    const mergedDismissed = Array.from(
+                        new Set([...(Array.isArray(parsed?.dismissedIds) ? parsed.dismissedIds : []), ...idsToDismiss])
+                    ).slice(-80);
+                    await supabase
+                        .from("documents")
+                        .update({
+                            url: JSON.stringify({
+                                ...parsed,
+                                dismissedIds: mergedDismissed,
+                                updatedAt: new Date().toISOString(),
+                            }),
+                        })
+                        .eq("id", signupAlertDocId);
+                }
+            } catch {}
+        }
+    };
 
     useEffect(() => {
         if (typeof window === "undefined") return;
@@ -2767,6 +2846,61 @@ export default function DashboardPage() {
             )}
 
             <div className="max-w-7xl mx-auto flex flex-col gap-4 md:gap-6">
+
+                {/* ========================================================= */}
+                {/* NEW PLAYER SIGNUP ALERT BANNER                            */}
+                {/* ========================================================= */}
+                {playerSignupAlerts.length > 0 && (
+                    <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                            <div className="h-8 w-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-2xs">
+                                <UserPlus className="h-4 w-4" />
+                            </div>
+                            <div className="min-w-0">
+                                <p className="text-xs sm:text-sm font-extrabold text-foreground">
+                                    {playerSignupAlerts.length === 1
+                                        ? `${playerSignupAlerts[0].playerName} signed up to ClubFlow`
+                                        : `${playerSignupAlerts.length} players signed up to ClubFlow: ${playerSignupAlerts
+                                              .slice(0, 3)
+                                              .map(a => a.playerName)
+                                              .join(", ")}${
+                                              playerSignupAlerts.length > 3
+                                                  ? ` +${playerSignupAlerts.length - 3} more`
+                                                  : ""
+                                          }`}
+                                </p>
+                                <p className="text-[11px] sm:text-xs text-muted-foreground">
+                                    {playerSignupAlerts.some(a => a.kind === "registration")
+                                        ? "Ready to review on your Squad page."
+                                        : "Linked to your squad for availability RSVPs, fixtures, and subs & fines."}
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                            <Link
+                                href={
+                                    playerSignupAlerts.some(a => a.kind === "registration")
+                                        ? "/squad"
+                                        : hasPrivatePaymentsAccess
+                                          ? "/player-payments"
+                                          : "/squad"
+                                }
+                                className="px-3 py-1.5 rounded-lg bg-surface-1 hover:bg-surface-2 border border-border text-xs font-bold text-foreground transition-colors"
+                            >
+                                View Players
+                            </Link>
+                            <button
+                                type="button"
+                                onClick={handleDismissPlayerSignupAlerts}
+                                className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground"
+                                aria-label="Dismiss player signup alert"
+                            >
+                                <X className="h-4 w-4" />
+                            </button>
+                        </div>
+                    </div>
+                )}
 
                 {/* ========================================================= */}
                 {/* GENUINE FIRST VALUE ACTION CELEBRATION BANNER             */}

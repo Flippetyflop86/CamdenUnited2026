@@ -894,6 +894,7 @@ function OnboardingFlowInner() {
     const [awayKitShirt, setAwayKitShirt] = useState("#0f172a");
     const [gkKitColor, setGkKitColor] = useState("#10b981");
     const [clubMode, setClubMode] = useState<"adult" | "youth">("adult");
+    const [paysPlayersOrStaff, setPaysPlayersOrStaff] = useState<boolean>(false);
     const [leagueUrlInput, setLeagueUrlInput] = useState("");
     const [isSyncingLeagueUrl, setIsSyncingLeagueUrl] = useState(false);
     const [leagueSyncSummary, setLeagueSyncSummary] = useState<{
@@ -1011,6 +1012,7 @@ function OnboardingFlowInner() {
         } else if ((settings.enabledMatchFormats || []).length > 1) {
             setClubMode("youth");
         }
+        setPaysPlayersOrStaff(Boolean(settings.contractsEnabled));
         if (settings.leagueUrl) {
             setLeagueUrlInput(settings.leagueUrl);
         }
@@ -1839,6 +1841,7 @@ function OnboardingFlowInner() {
                 awayKitSocks: awayKitShirt,
                 gkKitColor,
                 clubMode,
+                contractsEnabled: paysPlayersOrStaff,
                 enabledMatchFormats:
                     clubMode === "youth" ? ["5v5", "7v7", "9v9", "11v11"] : ["11v11"],
                 equalPlayTimeEnabled: clubMode === "youth",
@@ -2511,6 +2514,7 @@ function OnboardingFlowInner() {
                 awayKitSocks: awayKitShirt,
                 gkKitColor,
                 clubMode,
+                contractsEnabled: paysPlayersOrStaff,
                 location: location.trim() || null,
                 homeGround: settings.homeGround || location.trim() || null,
                 defaultCompetition: competition.trim() || settings.defaultCompetition || "League",
@@ -3210,6 +3214,7 @@ function OnboardingFlowInner() {
                                         type="button"
                                         onClick={() => {
                                             setClubMode("youth");
+                                            setPaysPlayersOrStaff(false);
                                             if (teamName.trim() === "First Team") {
                                                 setTeamName("U14s");
                                             }
@@ -3230,6 +3235,63 @@ function OnboardingFlowInner() {
                                         </div>
                                         <p className="text-[11px] text-zinc-500 mt-0.5">
                                             Unlocks 5v5 / 7v7 / 9v9 / 11v11 formats, equal game-time &amp; parent-friendly sheets.
+                                        </p>
+                                    </button>
+                                </div>
+                            </div>
+
+                            {/* Pay Players / Staff (Playing Budget Tab Toggle) */}
+                            <div className="space-y-2">
+                                <div className="flex items-center justify-between gap-2">
+                                    <label className="block text-xs font-bold text-zinc-800">
+                                        Do you pay players or staff?
+                                    </label>
+                                    <span className="text-[11px] text-zinc-500">
+                                        Can be changed anytime in Settings
+                                    </span>
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => setPaysPlayersOrStaff(false)}
+                                        className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                                            !paysPlayersOrStaff
+                                                ? "bg-white border-zinc-900 ring-2 ring-zinc-900/10"
+                                                : "bg-zinc-50 border-zinc-200 hover:bg-zinc-100"
+                                        }`}
+                                    >
+                                        <div className="flex items-center justify-between">
+                                            <span className="text-sm font-bold text-zinc-900">
+                                                No — Unpaid / Volunteer
+                                            </span>
+                                            {!paysPlayersOrStaff && (
+                                                <Check className="h-4 w-4" style={{ color: accentTextHex }} />
+                                            )}
+                                        </div>
+                                        <p className="text-[11px] text-zinc-500 mt-0.5">
+                                            Keeps your sidebar clean without a playing budget tab.
+                                        </p>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => setPaysPlayersOrStaff(true)}
+                                        className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                                            paysPlayersOrStaff
+                                                ? "bg-white border-zinc-900 ring-2 ring-zinc-900/10"
+                                                : "bg-zinc-50 border-zinc-200 hover:bg-zinc-100"
+                                        }`}
+                                    >
+                                        <div className="flex items-center justify-between">
+                                            <span className="text-sm font-bold text-zinc-900">
+                                                Yes — Track Playing Budget
+                                            </span>
+                                            {paysPlayersOrStaff && (
+                                                <Check className="h-4 w-4" style={{ color: accentTextHex }} />
+                                            )}
+                                        </div>
+                                        <p className="text-[11px] text-zinc-500 mt-0.5">
+                                            Adds a Budget tab to track player/staff pay and remaining budget.
                                         </p>
                                     </button>
                                 </div>
@@ -5060,6 +5122,11 @@ function OnboardingFlowInner() {
                                                         />
                                                         GK
                                                     </span>
+                                                    {paysPlayersOrStaff && (
+                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold">
+                                                            Budget Tab Enabled
+                                                        </span>
+                                                    )}
                                                 </div>
                                             </div>
                                         </div>

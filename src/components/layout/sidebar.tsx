@@ -73,6 +73,7 @@ const navItems: NavItem[] = [
     { label: "Opposition Reports", href: "/opposition", icon: Target },
     { label: "Recruitment", href: "/recruitment", icon: UserPlus },
     { label: "Subs & Payments", href: "/player-payments", icon: CreditCard },
+    { label: "Budget", href: "/budgets", icon: Wallet },
     {
         label: "Administration",
         icon: Settings,
@@ -367,6 +368,11 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
 
                     <div className="space-y-1">
                         {navItems.map((item) => {
+                            // Only display the Budget tab when the club has enabled paying players/staff
+                            if (item.href === "/budgets" && !settings.contractsEnabled) {
+                                return null;
+                            }
+
                             // Determine if this entire group or item should be visible based on permissions
                             const canAccessTop = item.href ? canAccess(item.href, role, pagePermissions) : false;
                             

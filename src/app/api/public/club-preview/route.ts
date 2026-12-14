@@ -99,6 +99,13 @@ export async function GET(request: Request) {
                         teamsCount: Array.isArray(parsed.standings) ? parsed.standings.length : 0,
                         fixturesCount: Array.isArray(parsed.fixtures) ? parsed.fixtures.length : 0,
                         createdAt: parsed.createdAt || r.created_at,
+                        analytics: parsed.analytics || {
+                            totalOpens: 0,
+                            uniqueVisitors: 0,
+                            claimClicks: 0,
+                            lastOpenedAt: null,
+                            events: [],
+                        },
                     };
                 } catch {
                     return null;

@@ -283,3 +283,190 @@ export async function sendWelcomeEmail({
 
     return sent;
 }
+
+export interface PlayerSignupAlertEvent {
+    id: string;
+    playerName: string;
+    playerEmail?: string | null;
+    kind: "account" | "registration";
+    signedUpAt: string;
+}
+
+/**
+ * Records a Dashboard signup alert (`documents.category = 'PLAYER_SIGNUP_ALERTS'`) and emails
+ * all Managers / Coaches / Super Admins of the club whenever a player signs up or registers.
+ */
+export async function notifyClubManagersOfPlayerSignup({
+    supabase,
+    clubId,
+    playerName,
+    playerEmail,
+    kind = "account",
+    siteOrigin,
+}: {
+    supabase: any;
+    clubId: string;
+    playerName: string;
+    playerEmail?: string | null;
+    kind?: "account" | "registration";
+    siteOrigin?: string | null;
+}): Promise<void> {
+    if (!supabase || !clubId || !playerName) return;
+
+    const nowIso = new Date().toISOString();
+    const cleanPlayerName = playerName.trim();
+    const cleanPlayerEmail = (playerEmail || "").trim() || null;
+
+    // 1. Persist Dashboard Alert Event in `documents` (`category = 'PLAYER_SIGNUP_ALERTS'`)
+    try {
+        const { data: existingDocs } = await supabase
+            .from("documents")
+            .select("id, url")
+            .eq("club_id", clubId)
+            .eq("category", "PLAYER_SIGNUP_ALERTS")
+            .order("created_at", { ascending: false })
+            .limit(1);
+
+        const existingDoc = existingDocs?.[0] || null;
+        let events: PlayerSignupAlertEvent[] = [];
+        let dismissedIds: string[] = [];
+
+        if (existingDoc?.url) {
+            try {
+                const parsed = JSON.parse(existingDoc.url);
+                if (Array.isArray(parsed?.events)) events = parsed.events;
+                if (Array.isArray(parsed?.dismissedIds)) dismissedIds = parsed.dismissedIds;
+            } catch {}
+        }
+
+        const newEvent: PlayerSignupAlertEvent = {
+            id: `ps_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+            playerName: cleanPlayerName,
+            playerEmail: cleanPlayerEmail,
+            kind,
+            signedUpAt: nowIso,
+        };
+
+        const nextPayload = JSON.stringify({
+            events: [newEvent, ...events].slice(0, 30),
+            dismissedIds: dismissedIds.slice(-60),
+            updatedAt: nowIso,
+        });
+
+        if (existingDoc?.id) {
+            await supabase
+                .from("documents")
+                .update({ url: nextPayload, name: "Player Signup Alerts" })
+                .eq("id", existingDoc.id);
+        } else {
+            await supabase.from("documents").insert({
+                club_id: clubId,
+                name: "Player Signup Alerts",
+                type: "JSON",
+                category: "PLAYER_SIGNUP_ALERTS",
+                url: nextPayload,
+            });
+        }
+    } catch (docErr) {
+        console.warn("Non-blocking player signup dashboard alert store error:", docErr);
+    }
+
+    // 2. Send Email Notification to Club Managers / Coaches
+    try {
+        const [{ data: clubRow }, { data: members }] = await Promise.all([
+            supabase.from("clubs").select("name").eq("id", clubId).maybeSingle(),
+            supabase.from("club_members").select("user_id, role").eq("club_id", clubId),
+        ]);
+
+        const clubName = String(clubRow?.name || "Your Club").trim();
+        const staffMembers = (members || []).filter((m: any) => {
+            const r = String(m?.role || "").toLowerCase();
+            return r === "manager" || r === "super admin" || r === "coach";
+        });
+
+        const managerEmails = new Set<string>();
+        for (const m of staffMembers) {
+            if (!m?.user_id) continue;
+            try {
+                const { data: userRes } = await supabase.auth.admin.getUserById(m.user_id);
+                const em = (userRes?.user?.email || "").trim().toLowerCase();
+                if (em && em.includes("@") && em !== (cleanPlayerEmail || "").toLowerCase()) {
+                    managerEmails.add(em);
+                }
+            } catch {}
+        }
+
+        if (managerEmails.size === 0) return;
+
+        const rawOrigin =
+            process.env.NEXT_PUBLIC_SITE_URL ||
+            siteOrigin ||
+            "https://www.clubflow.org.uk";
+        const baseUrl = /localhost|127\.0\.0\.1/i.test(rawOrigin)
+            ? "https://www.clubflow.org.uk"
+            : rawOrigin.replace(/\/$/, "");
+
+        const actionHeading =
+            kind === "registration"
+                ? `${cleanPlayerName} submitted a squad registration`
+                : `${cleanPlayerName} created their ClubFlow Player Account`;
+        const targetHref = kind === "registration" ? `${baseUrl}/squad` : `${baseUrl}/dashboard`;
+        const subject = `✅ ${cleanPlayerName} joined ${clubName} on ClubFlow`;
+
+        const text = [
+            `New Player Signup — ${clubName}`,
+            "",
+            `${actionHeading}.`,
+            cleanPlayerEmail ? `Email: ${cleanPlayerEmail}` : "",
+            "",
+            kind === "registration"
+                ? `Review their squad profile here: ${targetHref}`
+                : `They can now RSVP for fixtures & training and settle subs & fines from their account: ${targetHref}`,
+        ]
+            .filter(Boolean)
+            .join("\n");
+
+        const safePlayer = escapeHtml(cleanPlayerName);
+        const safeClub = escapeHtml(clubName);
+        const safePlayerEmail = cleanPlayerEmail ? escapeHtml(cleanPlayerEmail) : "";
+
+        const html = `
+            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; max-width: 540px; margin: 0 auto; background: #ffffff; color: #0f172a; border-radius: 16px; overflow: hidden; border: 1px solid #e2e8f0;">
+                <div style="background: #10b981; height: 6px;"></div>
+                <div style="padding: 24px 24px 22px;">
+                    <div style="font-size: 11px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: #059669; margin-bottom: 6px;">
+                        New Player Signup • ${safeClub}
+                    </div>
+                    <h2 style="margin: 0 0 8px; font-size: 20px; font-weight: 800; color: #0f172a;">
+                        ${escapeHtml(actionHeading)}
+                    </h2>
+                    <p style="margin: 0 0 18px; font-size: 14px; line-height: 1.55; color: #475569;">
+                        ${
+                            kind === "registration"
+                                ? `${safePlayer} filled out your squad registration link and is ready for review on ClubFlow.`
+                                : `${safePlayer} is now linked to ${safeClub} and ready for availability RSVPs, fixtures, and subs &amp; fines.`
+                        }
+                    </p>
+                    <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px 14px; margin-bottom: 18px; font-size: 13px;">
+                        <div><strong>Player:</strong> ${safePlayer}</div>
+                        ${safePlayerEmail ? `<div style="margin-top: 4px;"><strong>Email:</strong> ${safePlayerEmail}</div>` : ""}
+                    </div>
+                    <a href="${targetHref}" style="display: inline-block; background: #dc2626; color: #ffffff; text-decoration: none; font-weight: 800; font-size: 13px; padding: 10px 20px; border-radius: 10px;">
+                        Open ${safeClub} Dashboard &rarr;
+                    </a>
+                </div>
+            </div>
+        `;
+
+        for (const toEmail of managerEmails) {
+            await sendEmail({
+                to: toEmail,
+                subject,
+                text,
+                html,
+            });
+        }
+    } catch (mailErr) {
+        console.warn("Non-blocking manager signup email notification error:", mailErr);
+    }
+}

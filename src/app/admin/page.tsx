@@ -847,12 +847,13 @@ export default function AdminPage() {
         )) return;
         setIsArchiving(true);
         try {
+            if (!clubId) throw new Error("Missing active club.");
             // Reset contract/training status only — players themselves are NOT deleted
             const { error } = await supabase.from('players').update({
                 is_contracted: false,
                 is_in_training_squad: false,
                 contract_amount: null
-            }).neq('id', '00000000-0000-0000-0000-000000000000'); // update all
+            }).eq('club_id', clubId);
             
             if (error) throw error;
             alert("✅ Season archived!\n\nAll players have been kept. Contract statuses and training squads have been cleared so you can set up the new season. Re-contract returning players from the Squad page.");
@@ -884,7 +885,19 @@ export default function AdminPage() {
                 </div>
             </div>
 
-            <Tabs key={isManager ? "manager" : "admin"} defaultValue={isManager ? "identity" : "access"} className="w-full">
+            <Tabs
+                key={isManager ? "manager" : "admin"}
+                defaultValue={
+                    typeof window !== "undefined" &&
+                    new URLSearchParams(window.location.search).get("tab") === "previews" &&
+                    isManager
+                        ? "previews"
+                        : isManager
+                          ? "identity"
+                          : "access"
+                }
+                className="w-full"
+            >
                 <TabsList className="flex w-full max-w-6xl overflow-x-auto whitespace-nowrap gap-1 bg-slate-100 p-1 rounded-lg scrollbar-none">
                     {isManager && (
                         <>
@@ -961,6 +974,24 @@ export default function AdminPage() {
                                 <Switch
                                     checked={useMatchdayNumbering}
                                     onCheckedChange={setUseMatchdayNumbering}
+                                />
+                            </div>
+
+                            <div className="flex items-center justify-between border rounded-md p-4 bg-slate-50 border-slate-200 gap-4">
+                                <div className="space-y-0.5">
+                                    <Label className="text-base font-semibold">Pay Players &amp; Staff (Budget Tab)</Label>
+                                    <p className="text-sm text-slate-500">
+                                        Show the Budget tab in your sidebar to track how much each player or staff member is paid and how much budget is left.
+                                    </p>
+                                    {contractsEnabled && (
+                                        <Link href="/budgets" className="inline-block pt-1 text-xs font-bold text-emerald-700 hover:underline">
+                                            Open Budget Tab →
+                                        </Link>
+                                    )}
+                                </div>
+                                <Switch
+                                    checked={contractsEnabled}
+                                    onCheckedChange={setContractsEnabled}
                                 />
                             </div>
 
@@ -1596,10 +1627,17 @@ export default function AdminPage() {
                                 </div>
 
                                 <div className="space-y-4">
-                                    <div className="flex items-center justify-between p-3 border border-slate-100 rounded-xl bg-slate-50/50">
+                                    <div className="flex items-center justify-between p-3 border border-slate-100 rounded-xl bg-slate-50/50 gap-3">
                                         <div className="space-y-0.5">
-                                            <Label>Player Contracts</Label>
-                                            <p className="text-xs text-slate-500">Does the club pay player wages?</p>
+                                            <Label>Pay Players &amp; Staff (Budget Tab)</Label>
+                                            <p className="text-xs text-slate-500">
+                                                Enable the Budget tab to track player/staff pay and remaining budget.
+                                            </p>
+                                            {contractsEnabled && (
+                                                <Link href="/budgets" className="inline-block pt-0.5 text-xs font-bold text-emerald-700 hover:underline">
+                                                    Open Budget Tab →
+                                                </Link>
+                                            )}
                                         </div>
                                         <Switch
                                             checked={contractsEnabled}

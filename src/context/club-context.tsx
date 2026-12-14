@@ -531,7 +531,10 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
                         financeStartingBalance: data.finance_starting_balance || 0,
                         registrationFee: Number(data.registration_fee) || 0,
                         trainingFeePerSession: Number(data.training_fee_per_session) || 0,
-                        contractsEnabled: data.contracts_enabled !== undefined ? !!data.contracts_enabled : false,
+                        contractsEnabled:
+                            data.contracts_enabled !== undefined && data.contracts_enabled !== null
+                                ? Boolean(data.contracts_enabled)
+                                : Boolean(parsedOnboardingState.contractsEnabled),
                         subsEnabled: data.subs_enabled !== undefined ? !!data.subs_enabled : true,
                         measurementUnit: data.measurement_unit || "metric",
                         defaultHomeKickOff: data.default_home_kick_off || parsedOnboardingState.defaultHomeKickOff || "15:00",
@@ -807,6 +810,10 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
                 newSettings.clubBadges !== undefined
                     ? newSettings.clubBadges
                     : settings.clubBadges ?? {},
+            contractsEnabled:
+                newSettings.contractsEnabled !== undefined
+                    ? Boolean(newSettings.contractsEnabled)
+                    : Boolean(settings.contractsEnabled),
         };
 
         // Embed _matchdayConfig and _onboardingState into whatsapp_poll_message JSON so server-side state persists reliably across schema versions

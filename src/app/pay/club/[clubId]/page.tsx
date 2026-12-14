@@ -27,7 +27,7 @@ interface ClubPayPortalProps {
 
 const QUICK_PAY_PRESETS = [
     { label: "⚽ Matchday Sub", amount: 5 },
-    { label: "🏃 Training Sub", amount: 3 },
+    { label: "🏃 Training Sub", amount: 4 },
     { label: "📅 Monthly Subs", amount: 25 },
     { label: "👕 Kit / Signing-On Fee", amount: 30 },
 ];
@@ -292,30 +292,31 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
     };
 
     const primaryColor = club?.primary_color || "#dc2626";
+    const palette = getAccessibleClubPalette(primaryColor);
     const selectedPlayer = players.find(p => p.id === selectedPlayerId);
     const todayStr = new Date().toISOString().split("T")[0];
 
     if (loading) {
         return (
-            <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
+            <div className="min-h-screen bg-background flex items-center justify-center p-4">
                 <div className="flex flex-col items-center gap-3">
-                    <div className="h-8 w-8 rounded-full border-4 border-emerald-500 border-t-transparent animate-spin" />
-                    <p className="text-slate-400 text-sm font-medium">Loading Club Payments...</p>
+                    <div className="h-8 w-8 rounded-full border-4 border-brand border-t-transparent animate-spin" />
+                    <p className="text-muted-foreground text-sm font-medium">Loading Club Payments...</p>
                 </div>
             </div>
         );
     }
 
     return (
-        <div className="min-h-screen bg-slate-950 text-white py-6 sm:py-8 px-4">
+        <div className="min-h-screen bg-background text-foreground py-6 sm:py-10 px-4">
             <div className="max-w-lg mx-auto space-y-4">
                 {/* Payment Confirmation Banner */}
                 {paymentBanner === "success" && (
                     <div className="rounded-2xl bg-emerald-500/15 border border-emerald-500/40 p-4 flex items-start gap-3">
-                        <CheckCircle2 className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5" />
+                        <CheckCircle2 className="h-5 w-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
                         <div>
-                            <h4 className="text-sm font-bold text-emerald-300">Payment Complete!</h4>
-                            <p className="text-xs text-slate-300 mt-0.5">
+                            <h4 className="text-sm font-bold text-foreground">Payment Complete!</h4>
+                            <p className="text-xs text-muted-foreground mt-0.5">
                                 Thank you — your payment has been settled and marked as Paid.
                             </p>
                         </div>
@@ -323,35 +324,42 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
                 )}
 
                 {/* Club Header */}
-                <Card className="border-slate-800 bg-slate-900/90 text-white shadow-2xl overflow-hidden relative">
+                <Card className="border-border bg-surface-1 shadow-md overflow-hidden relative">
                     <div className="absolute top-0 left-0 right-0 h-1.5" style={{ backgroundColor: primaryColor }} />
-                    <CardHeader className="text-center pt-6 pb-4">
+                    <CardHeader className="text-center pt-6 pb-4 space-y-2">
                         {club?.logo ? (
                             <img
                                 src={club.logo}
                                 alt={club.name}
-                                className="h-15 w-15 mx-auto object-contain mb-2 rounded-full border border-slate-800 p-1 bg-slate-950"
+                                className="h-16 w-16 mx-auto object-contain rounded-2xl border border-border p-1.5 bg-background shadow-2xs"
                             />
                         ) : (
-                            <Landmark className="h-12 w-12 text-slate-400 mx-auto mb-2" />
+                            <div className="h-14 w-14 mx-auto rounded-2xl border border-border bg-surface-2 flex items-center justify-center">
+                                <Landmark className="h-7 w-7 text-muted-foreground" />
+                            </div>
                         )}
-                        <Badge className="mx-auto mb-1 bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-[10px] font-bold">
-                            1-Tap Checkout • Link, Apple Pay, Google Pay &amp; Card
-                        </Badge>
-                        <CardTitle className="text-xl font-bold">{club?.name || "Football Club"}</CardTitle>
-                        <CardDescription className="text-slate-400 text-xs">
-                            Select your name once — your phone remembers you next time you open this link.
-                        </CardDescription>
+
+                        <div className="space-y-1">
+                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-[11px] font-bold">
+                                1-Tap Checkout • Apple Pay, Google Pay &amp; Card
+                            </span>
+                            <CardTitle className="text-xl font-black text-foreground pt-0.5">
+                                {club?.name || "Football Club"}
+                            </CardTitle>
+                            <CardDescription className="text-muted-foreground text-xs">
+                                Select your name once — your phone remembers you next time you open this link.
+                            </CardDescription>
+                        </div>
                     </CardHeader>
 
                     <CardContent className="px-5 pb-5 space-y-3">
                         <div className="space-y-1.5">
                             <div className="flex items-center justify-between">
-                                <label className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                                <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                                     <User className="h-3.5 w-3.5" /> Your Player Profile
                                 </label>
                                 {selectedPlayer && (
-                                    <span className="text-[11px] text-emerald-400 font-semibold">
+                                    <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-bold">
                                         ✓ Remembered on this device
                                     </span>
                                 )}
@@ -359,7 +367,7 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
                             <select
                                 value={selectedPlayerId}
                                 onChange={e => handleSelectPlayer(e.target.value)}
-                                className="w-full h-11 rounded-xl border border-slate-700 bg-slate-950 px-3.5 text-sm font-semibold text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                className="w-full h-11 rounded-xl border border-border bg-background px-3.5 text-sm font-bold text-foreground focus:outline-none focus:ring-2 focus:ring-brand/40"
                             >
                                 <option value="">— Tap to choose your name —</option>
                                 {players.map(p => {
@@ -369,7 +377,7 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
                                     return (
                                         <option key={p.id} value={p.id}>
                                             {p.first_name} {p.last_name}
-                                            {unpaidCount > 0 ? ` (${unpaidCount} unanswered)` : ""}
+                                            {unpaidCount > 0 ? ` (${unpaidCount} unpaid)` : ""}
                                         </option>
                                     );
                                 })}
@@ -377,15 +385,15 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
                         </div>
 
                         {/* Mode Switcher Tabs once Player is Selected */}
-                        {selectedPlayer && (
-                            <div className="grid grid-cols-2 gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800">
+                        {selectedPlayer && !lockedLinkConfig && (
+                            <div className="grid grid-cols-2 gap-1.5 bg-surface-2 p-1 rounded-xl border border-border">
                                 <button
                                     type="button"
                                     onClick={() => setPortalTab("fines")}
                                     className={`py-2 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
                                         portalTab === "fines"
-                                            ? "bg-emerald-600 text-white shadow-xs"
-                                            : "text-slate-400 hover:text-white"
+                                            ? "bg-emerald-600 text-white shadow-2xs"
+                                            : "text-muted-foreground hover:text-foreground"
                                     }`}
                                 >
                                     <Receipt className="h-3.5 w-3.5" />
@@ -396,29 +404,29 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
                                     onClick={() => setPortalTab("quickpay")}
                                     className={`py-2 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
                                         portalTab === "quickpay"
-                                            ? "bg-emerald-600 text-white shadow-xs"
-                                            : "text-slate-400 hover:text-white"
+                                            ? "bg-emerald-600 text-white shadow-2xs"
+                                            : "text-muted-foreground hover:text-foreground"
                                     }`}
                                 >
                                     <Coins className="h-3.5 w-3.5" />
-                                    Pay Into Club
+                                    Pay Custom Amount
                                 </button>
                             </div>
                         )}
                     </CardContent>
                 </Card>
 
-                {/* TAB 1: SELECTED PLAYER'S UNANSWERED PAYMENTS */}
+                {/* TAB 1: SELECTED PLAYER'S UNPAID PAYMENTS */}
                 {selectedPlayer && portalTab === "fines" && (
                     <div className="space-y-4">
-                        <Card className="border-slate-800 bg-slate-900/90 text-white">
-                            <CardHeader className="pb-3 border-b border-slate-800">
+                        <Card className="border-border bg-surface-1 shadow-xs">
+                            <CardHeader className="pb-3 border-b border-border">
                                 <div className="flex items-center justify-between gap-2">
-                                    <CardTitle className="text-base font-bold">
-                                        Unanswered Payments ({unpaidPayments.length})
+                                    <CardTitle className="text-base font-extrabold text-foreground">
+                                        Outstanding Payments ({unpaidPayments.length})
                                     </CardTitle>
                                     {unpaidPayments.length > 0 && (
-                                        <Badge className="bg-amber-500/20 text-amber-300 border-amber-500/40 text-xs font-bold">
+                                        <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30 text-xs font-bold">
                                             £{payAllSummary.baseTotal.toFixed(2)} Total
                                         </Badge>
                                     )}
@@ -428,17 +436,17 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
                                 {unpaidPayments.length > 1 && (
                                     <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-2.5">
                                         <div className="flex items-center justify-between text-xs">
-                                            <span className="font-bold text-emerald-300 flex items-center gap-1.5">
+                                            <span className="font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
                                                 <Sparkles className="h-3.5 w-3.5" /> Settle All {unpaidPayments.length} Payments Together
                                             </span>
-                                            <span className="font-black text-white text-sm">
+                                            <span className="font-black text-foreground text-sm">
                                                 £{payAllSummary.payableTotal.toFixed(2)}
                                             </span>
                                         </div>
                                         <Button
                                             onClick={handlePayAllPayments}
                                             disabled={payingAll}
-                                            className="w-full h-10 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md"
+                                            className="w-full h-10 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-xs"
                                         >
                                             <CreditCard className="h-4 w-4 mr-1.5" />
                                             {payingAll
@@ -449,19 +457,19 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
                                 )}
 
                                 {unpaidPayments.length === 0 ? (
-                                    <div className="text-center py-8 text-slate-400 space-y-2">
+                                    <div className="text-center py-8 space-y-2">
                                         <CheckCircle2 className="h-10 w-10 text-emerald-500 mx-auto" />
-                                        <p className="text-sm font-bold text-white">No unanswered payments!</p>
-                                        <p className="text-xs text-slate-400">
-                                            You&apos;re all up to date, {selectedPlayer.first_name}. Need to send an ad-hoc sub or club fee?
+                                        <p className="text-sm font-extrabold text-foreground">All up to date!</p>
+                                        <p className="text-xs text-muted-foreground">
+                                            You have no unpaid subs or fines, {selectedPlayer.first_name}.
                                         </p>
                                         <Button
                                             variant="outline"
                                             size="sm"
                                             onClick={() => setPortalTab("quickpay")}
-                                            className="mt-1 border-slate-700 bg-slate-950 text-emerald-400 hover:bg-slate-800 text-xs font-bold"
+                                            className="mt-1 text-xs font-bold"
                                         >
-                                            <Coins className="h-3.5 w-3.5 mr-1.5" /> Pay Custom Amount →
+                                            <Coins className="h-3.5 w-3.5 mr-1.5 text-emerald-600" /> Pay Custom Amount →
                                         </Button>
                                     </div>
                                 ) : (
@@ -473,51 +481,49 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
                                         return (
                                             <div
                                                 key={pay.id}
-                                                className="p-4 rounded-xl border border-slate-800 bg-slate-950/80 space-y-3"
+                                                className="p-4 rounded-xl border border-border bg-background space-y-3"
                                             >
                                                 <div className="flex items-start justify-between gap-2">
                                                     <div>
-                                                        <h4 className="font-bold text-sm text-white">
+                                                        <h4 className="font-extrabold text-sm text-foreground">
                                                             {meta.cleanDescription}
                                                         </h4>
-                                                        <p className="text-[11px] text-slate-400 mt-0.5">
-                                                            Account:{" "}
-                                                            <span className="text-slate-300 font-medium">
-                                                                {meta.payoutAccountLabel || `${club?.name} Account`}
-                                                            </span>
+                                                        <p className="text-[11px] text-muted-foreground mt-0.5">
+                                                            {meta.payoutAccountLabel || `${club?.name} Account`}
                                                         </p>
                                                     </div>
                                                     <div className="flex items-center gap-1.5 shrink-0">
-                                                        <Badge
-                                                            className={`text-[10px] ${
-                                                                meta.requirement === "optional"
-                                                                    ? "bg-sky-500/15 text-sky-300 border-sky-500/30"
-                                                                    : "bg-slate-800 text-slate-300 border-slate-700"
-                                                            }`}
-                                                        >
-                                                            {meta.requirement === "optional" ? "Optional" : "Required"}
-                                                        </Badge>
+                                                        {meta.requirement === "optional" && (
+                                                            <Badge
+                                                                variant="outline"
+                                                                className="bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/30 text-[10px] font-bold"
+                                                            >
+                                                                Optional
+                                                            </Badge>
+                                                        )}
                                                         <Badge
                                                             className={
                                                                 isOverdue
-                                                                    ? "bg-rose-500/15 text-rose-400 border-rose-500/30 text-[10px]"
-                                                                    : "bg-amber-500/15 text-amber-400 border-amber-500/30 text-[10px]"
+                                                                    ? "bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30 text-[10px] font-bold"
+                                                                    : "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30 text-[10px] font-bold"
                                                             }
                                                         >
-                                                            {isOverdue ? "Overdue" : "Unanswered"}
+                                                            {isOverdue ? "Overdue" : "Unpaid"}
                                                         </Badge>
                                                     </div>
                                                 </div>
 
-                                                <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
+                                                <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
                                                     <span className="flex items-center gap-1">
                                                         <Calendar className="h-3 w-3" /> Requested{" "}
                                                         {new Date(pay.created_at).toLocaleDateString("en-GB")}
                                                     </span>
                                                     {meta.dueDate && (
                                                         <span
-                                                            className={`flex items-center gap-1 font-semibold ${
-                                                                isOverdue ? "text-rose-400" : "text-amber-400"
+                                                            className={`flex items-center gap-1 font-bold ${
+                                                                isOverdue
+                                                                    ? "text-rose-600 dark:text-rose-400"
+                                                                    : "text-amber-600 dark:text-amber-400"
                                                             }`}
                                                         >
                                                             <Clock className="h-3 w-3" /> Due{" "}
@@ -526,24 +532,22 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
                                                     )}
                                                 </div>
 
-                                                <div className="border-t border-slate-800/80 pt-2.5 space-y-1 text-xs">
-                                                    <div className="flex justify-between text-slate-300">
-                                                        <span>Price:</span>
-                                                        <span className="font-semibold">
+                                                <div className="border-t border-border pt-2.5 space-y-1 text-xs">
+                                                    <div className="flex justify-between text-muted-foreground">
+                                                        <span>Amount:</span>
+                                                        <span className="font-bold text-foreground">
                                                             £{breakdown.basePrice.toFixed(2)}
                                                         </span>
                                                     </div>
                                                     {meta.feeCoverage === "player" && (
-                                                        <div className="flex justify-between text-slate-400">
-                                                            <span className="flex items-center gap-1">
-                                                                <Receipt className="h-3 w-3" /> Processing Fee:
-                                                            </span>
+                                                        <div className="flex justify-between text-muted-foreground">
+                                                            <span>Processing Fee:</span>
                                                             <span>£{breakdown.transactionFee.toFixed(2)}</span>
                                                         </div>
                                                     )}
-                                                    <div className="flex justify-between text-sm font-bold pt-1 border-t border-slate-900">
-                                                        <span className="text-white">Total Payable:</span>
-                                                        <span className="text-emerald-400">
+                                                    <div className="flex justify-between text-sm font-black pt-1 border-t border-border">
+                                                        <span className="text-foreground">Total Payable:</span>
+                                                        <span className="text-emerald-600 dark:text-emerald-400">
                                                             £{breakdown.playerTotalPayable.toFixed(2)}
                                                         </span>
                                                     </div>
@@ -555,8 +559,8 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
                                                         disabled={payingId === pay.id}
                                                         className="w-full h-10 text-xs font-bold"
                                                         style={{
-                                                            backgroundColor: getAccessibleClubPalette(primaryColor).buttonBgHex,
-                                                            color: getAccessibleClubPalette(primaryColor).buttonTextHex,
+                                                            backgroundColor: palette.buttonBgHex,
+                                                            color: palette.buttonTextHex,
                                                         }}
                                                     >
                                                         <CreditCard className="h-3.5 w-3.5 mr-1.5" />
@@ -570,7 +574,7 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
                                                             variant="ghost"
                                                             onClick={() => handleDeclineOptional(pay.id)}
                                                             disabled={decliningId === pay.id}
-                                                            className="w-full h-8 text-[11px] text-slate-400 hover:text-white hover:bg-slate-900"
+                                                            className="w-full h-8 text-[11px] text-muted-foreground hover:text-foreground"
                                                         >
                                                             <XCircle className="h-3 w-3 mr-1" />
                                                             {decliningId === pay.id
@@ -588,9 +592,9 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
 
                         {/* Paid History */}
                         {paidPayments.length > 0 && (
-                            <Card className="border-slate-800 bg-slate-900/60 text-white">
-                                <CardHeader className="pb-2 border-b border-slate-800">
-                                    <CardTitle className="text-sm font-bold text-slate-300">
+                            <Card className="border-border bg-surface-1 shadow-2xs">
+                                <CardHeader className="pb-2 border-b border-border">
+                                    <CardTitle className="text-sm font-extrabold text-foreground">
                                         Settled Payments ({paidPayments.length})
                                     </CardTitle>
                                 </CardHeader>
@@ -600,20 +604,20 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
                                         return (
                                             <div
                                                 key={pay.id}
-                                                className="flex items-center justify-between p-2.5 rounded-lg bg-slate-950/60 border border-slate-800/70 text-xs"
+                                                className="flex items-center justify-between p-2.5 rounded-lg bg-background border border-border text-xs"
                                             >
                                                 <div>
-                                                    <p className="font-semibold text-slate-200">
+                                                    <p className="font-bold text-foreground">
                                                         {meta.cleanDescription}
                                                     </p>
-                                                    <p className="text-[10px] text-slate-500">
+                                                    <p className="text-[10px] text-muted-foreground">
                                                         Paid{" "}
                                                         {pay.paid_at
                                                             ? new Date(pay.paid_at).toLocaleDateString("en-GB")
                                                             : new Date(pay.created_at).toLocaleDateString("en-GB")}
                                                     </p>
                                                 </div>
-                                                <Badge className="bg-emerald-500/15 text-emerald-400 border-emerald-500/30 text-[10px]">
+                                                <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 text-[10px] font-bold">
                                                     ✓ £{Number(pay.amount).toFixed(2)} Paid
                                                 </Badge>
                                             </div>
@@ -627,13 +631,13 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
 
                 {/* TAB 2: QUICK PAY / CUSTOM AMOUNT PAYMENT LINK */}
                 {(selectedPlayer || lockedLinkConfig || portalTab === "quickpay") && portalTab === "quickpay" && (
-                    <Card className="border-slate-800 bg-slate-900/90 text-white">
-                        <CardHeader className="pb-3 border-b border-slate-800">
-                            <CardTitle className="text-base font-bold flex items-center gap-2">
-                                <Coins className="h-4 w-4 text-emerald-400" />{" "}
+                    <Card className="border-border bg-surface-1 shadow-xs">
+                        <CardHeader className="pb-3 border-b border-border">
+                            <CardTitle className="text-base font-extrabold text-foreground flex items-center gap-2">
+                                <Coins className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />{" "}
                                 {lockedLinkConfig ? lockedLinkConfig.reason : `Pay ${club?.name || "Club"}`}
                             </CardTitle>
-                            <CardDescription className="text-slate-400 text-xs">
+                            <CardDescription className="text-muted-foreground text-xs">
                                 {lockedLinkConfig
                                     ? `Select your name above and pay £${Number(lockedLinkConfig.amount).toFixed(2)} via Apple Pay, Google Pay, or Card.`
                                     : "Pick a preset or enter any amount to pay via Apple Pay, Google Pay, or Card."}
@@ -644,7 +648,7 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
                                 {!lockedLinkConfig && (
                                     <>
                                         <div className="space-y-1.5">
-                                            <label className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                                            <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
                                                 Quick Presets
                                             </label>
                                             <div className="grid grid-cols-2 gap-2">
@@ -662,12 +666,12 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
                                                             }}
                                                             className={`p-2.5 rounded-xl border text-left text-xs transition-all cursor-pointer flex items-center justify-between ${
                                                                 active
-                                                                    ? "bg-emerald-500/20 border-emerald-500 text-white font-bold"
-                                                                    : "bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700"
+                                                                    ? "bg-emerald-500/15 border-emerald-500 text-foreground font-bold"
+                                                                    : "bg-background border-border text-foreground hover:border-brand/40"
                                                             }`}
                                                         >
                                                             <span className="truncate">{preset.label}</span>
-                                                            <span className="font-black text-emerald-400 ml-1">
+                                                            <span className="font-black text-emerald-600 dark:text-emerald-400 ml-1">
                                                                 £{preset.amount}
                                                             </span>
                                                         </button>
@@ -678,25 +682,25 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
 
                                         <div className="grid grid-cols-3 gap-3">
                                             <div className="col-span-1 space-y-1.5">
-                                                <label className="text-xs font-semibold text-slate-300">Amount (£)</label>
+                                                <label className="text-xs font-bold text-foreground">Amount (£)</label>
                                                 <Input
                                                     type="number"
                                                     step="0.50"
                                                     min="0.50"
                                                     value={quickAmount}
                                                     onChange={e => setQuickAmount(e.target.value)}
-                                                    className="h-10 bg-slate-950 border-slate-700 text-white font-bold text-sm"
+                                                    className="h-10 bg-background border-border text-foreground font-black text-sm"
                                                     required
                                                 />
                                             </div>
                                             <div className="col-span-2 space-y-1.5">
-                                                <label className="text-xs font-semibold text-slate-300">What is this for?</label>
+                                                <label className="text-xs font-bold text-foreground">What is this for?</label>
                                                 <Input
                                                     type="text"
                                                     value={quickReason}
                                                     onChange={e => setQuickReason(e.target.value)}
                                                     placeholder="e.g. Match Sub / Fine"
-                                                    className="h-10 bg-slate-950 border-slate-700 text-white text-xs"
+                                                    className="h-10 bg-background border-border text-foreground text-xs font-medium"
                                                     required
                                                 />
                                             </div>
@@ -704,20 +708,20 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
                                     </>
                                 )}
 
-                                <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3 space-y-1.5 text-xs">
-                                    <div className="flex justify-between text-slate-300">
+                                <div className="rounded-xl bg-surface-2/70 border border-border p-3 space-y-1.5 text-xs">
+                                    <div className="flex justify-between text-muted-foreground">
                                         <span>Amount:</span>
-                                        <span className="font-bold text-white">
+                                        <span className="font-bold text-foreground">
                                             £{quickPayBreakdown.basePrice.toFixed(2)}
                                         </span>
                                     </div>
-                                    <div className="flex justify-between text-slate-400">
+                                    <div className="flex justify-between text-muted-foreground">
                                         <span>Processing Fee:</span>
                                         <span>£{quickPayBreakdown.transactionFee.toFixed(2)}</span>
                                     </div>
-                                    <div className="flex justify-between text-sm font-bold pt-1.5 border-t border-slate-800">
-                                        <span className="text-white">Total Payable:</span>
-                                        <span className="text-emerald-400">
+                                    <div className="flex justify-between text-sm font-black pt-1.5 border-t border-border">
+                                        <span className="text-foreground">Total Payable:</span>
+                                        <span className="text-emerald-600 dark:text-emerald-400">
                                             £{quickPayBreakdown.playerTotalPayable.toFixed(2)}
                                         </span>
                                     </div>
@@ -726,10 +730,10 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
                                 <Button
                                     type="submit"
                                     disabled={submittingQuickPay || !selectedPlayerId || Number(quickAmount) <= 0}
-                                    className="w-full h-11 text-xs font-bold shadow-lg"
+                                    className="w-full h-11 text-xs font-bold shadow-sm"
                                     style={{
-                                        backgroundColor: getAccessibleClubPalette(primaryColor).buttonBgHex,
-                                        color: getAccessibleClubPalette(primaryColor).buttonTextHex,
+                                        backgroundColor: palette.buttonBgHex,
+                                        color: palette.buttonTextHex,
                                     }}
                                 >
                                     <CreditCard className="h-4 w-4 mr-1.5" />
@@ -744,8 +748,8 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
                     </Card>
                 )}
 
-                <div className="flex items-center justify-center gap-2 text-[11px] text-slate-500 pt-2">
-                    <ShieldCheck className="h-4 w-4 text-emerald-500" />
+                <div className="flex items-center justify-center gap-2 text-[11px] text-muted-foreground pt-2">
+                    <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                     <span>Powered by ClubFlow &amp; Stripe • Direct Club Bank Payouts</span>
                 </div>
             </div>

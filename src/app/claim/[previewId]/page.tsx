@@ -88,6 +88,33 @@ export default function ClaimClubPreviewPage() {
     const [activeTab, setActiveTab] = useState<"standings" | "fixtures" | "matchday">("standings");
     const [copiedPoll, setCopiedPoll] = useState(false);
 
+    const trackPreviewEvent = (action: string) => {
+        if (!previewId || typeof window === "undefined") return;
+        try {
+            const sp = new URLSearchParams(window.location.search);
+            const adminTest = sp.get("admin_test") === "1";
+            if (adminTest) return;
+            const payload = JSON.stringify({
+                action,
+                to: sp.get("to") || sp.get("who") || undefined,
+                src: sp.get("src") || sp.get("utm_source") || undefined,
+                referrer: document.referrer || undefined,
+                adminTest,
+            });
+            if (navigator.sendBeacon) {
+                const blob = new Blob([payload], { type: "application/json" });
+                navigator.sendBeacon(`/api/public/club-preview/${encodeURIComponent(previewId)}`, blob);
+            } else {
+                fetch(`/api/public/club-preview/${encodeURIComponent(previewId)}`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: payload,
+                    keepalive: true,
+                }).catch(() => {});
+            }
+        } catch {}
+    };
+
     useEffect(() => {
         if (!previewId) return;
         let cancelled = false;
@@ -106,6 +133,7 @@ export default function ClaimClubPreviewPage() {
                 if (!cancelled) {
                     const p: ClubPreviewPayload = data.preview;
                     setPreview(p);
+                    trackPreviewEvent("opened");
                     if ((!p.standings || p.standings.length === 0) && p.fixtures?.length > 0) {
                         setActiveTab("fixtures");
                     } else if ((!p.standings || p.standings.length === 0) && (!p.fixtures || p.fixtures.length === 0)) {
@@ -169,6 +197,7 @@ export default function ClaimClubPreviewPage() {
 
     const handleClaimWorkspace = () => {
         if (!preview) return;
+        trackPreviewEvent("clicked_claim");
         try {
             localStorage.setItem("clubflow_claimed_preview", JSON.stringify(preview));
         } catch {}
@@ -180,6 +209,7 @@ export default function ClaimClubPreviewPage() {
     const handleCopySamplePoll = async () => {
         try {
             await navigator.clipboard.writeText(sampleWhatsAppMessage);
+            trackPreviewEvent("copied_poll");
             setCopiedPoll(true);
             setTimeout(() => setCopiedPoll(false), 2500);
         } catch {}
@@ -352,7 +382,10 @@ export default function ClaimClubPreviewPage() {
                     </button>
                     <button
                         type="button"
-                        onClick={() => setActiveTab("fixtures")}
+                        onClick={() => {
+                            setActiveTab("fixtures");
+                            trackPreviewEvent("viewed_fixtures");
+                        }}
                         className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold border transition-all cursor-pointer ${
                             activeTab === "fixtures"
                                 ? "bg-white text-slate-950 border-white shadow-md"
@@ -367,7 +400,10 @@ export default function ClaimClubPreviewPage() {
                     </button>
                     <button
                         type="button"
-                        onClick={() => setActiveTab("matchday")}
+                        onClick={() => {
+                            setActiveTab("matchday");
+                            trackPreviewEvent("viewed_matchday");
+                        }}
                         className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold border transition-all cursor-pointer ${
                             activeTab === "matchday"
                                 ? "bg-white text-slate-950 border-white shadow-md"

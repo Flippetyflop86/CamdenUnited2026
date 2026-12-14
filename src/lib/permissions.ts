@@ -24,7 +24,7 @@ export const ALL_PAGE_PERMISSIONS: PagePermission[] = [
     { key: "recruitment",  label: "Recruitment",  href: "/recruitment",  description: "Player recruitment pipeline",    group: "Off the Pitch" },
     { key: "finance",      label: "Finance",      href: "/finance",      description: "Income, expenses and balances",  group: "Off the Pitch" },
     { key: "payments",     label: "Player Payments", href: "/player-payments", description: "Collect payments and fees", group: "Off the Pitch" },
-    { key: "budgets",      label: "Player Budgets", href: "/budgets",    description: "Individual player budgets",      group: "Off the Pitch" },
+    { key: "budgets",      label: "Budget",         href: "/budgets",    description: "Playing & staff budget and payouts", group: "Off the Pitch" },
     { key: "inventory",    label: "Inventory",    href: "/inventory",    description: "Kit and equipment tracker",      group: "Off the Pitch" },
     { key: "staff",        label: "Staff",        href: "/staff",        description: "Staff profiles and contracts",   group: "Off the Pitch" },
     { key: "documents",    label: "Documents",    href: "/documents",    description: "Club documents and files",       group: "Off the Pitch" },

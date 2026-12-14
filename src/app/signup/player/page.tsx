@@ -173,26 +173,34 @@ function PlayerSignupForm() {
 
     if (verifying) {
         return (
-            <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
+            <div className="min-h-screen bg-background flex items-center justify-center p-4">
                 <div className="flex flex-col items-center gap-3">
-                    <RefreshCw className="h-8 w-8 text-red-600 animate-spin" />
-                    <p className="text-slate-400 text-xs font-semibold">Verifying invitation link...</p>
+                    <RefreshCw className="h-8 w-8 text-brand animate-spin" />
+                    <p className="text-muted-foreground text-xs font-semibold">Verifying invitation link...</p>
                 </div>
             </div>
         );
     }
 
     return (
-        <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
-            <Card className="w-full max-w-md border-slate-800 bg-slate-900 shadow-2xl overflow-hidden">
-                <CardHeader className="p-6 text-center border-b border-slate-800 bg-slate-900/50">
-                    <div className="mx-auto h-12 w-12 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-500 mb-3">
-                        <UserPlus className="h-6 w-6" />
-                    </div>
-                    <CardTitle className="text-xl font-bold text-white">
+        <div className="min-h-screen bg-background text-foreground flex items-center justify-center p-4">
+            <Card className="w-full max-w-md border-border bg-surface-1 shadow-md overflow-hidden">
+                <CardHeader className="p-6 text-center border-b border-border bg-surface-2/40 space-y-2">
+                    {clubInfo?.logo ? (
+                        <img
+                            src={clubInfo.logo}
+                            alt={clubInfo.name}
+                            className="h-16 w-16 mx-auto object-contain rounded-2xl border border-border p-1.5 bg-background shadow-2xs"
+                        />
+                    ) : (
+                        <div className="mx-auto h-12 w-12 rounded-2xl bg-brand/10 border border-brand/25 flex items-center justify-center text-brand">
+                            <UserPlus className="h-6 w-6" />
+                        </div>
+                    )}
+                    <CardTitle className="text-xl font-black text-foreground">
                         {clubInfo ? `Join ${clubInfo.name}` : "Join ClubFlow"}
                     </CardTitle>
-                    <CardDescription className="text-xs text-slate-400">
+                    <CardDescription className="text-xs text-muted-foreground">
                         {invitedPlayer
                             ? `Create your login for ${invitedPlayer.first_name} ${invitedPlayer.last_name} — pay subs, RSVP & view fixtures.`
                             : clubInfo
@@ -204,31 +212,31 @@ function PlayerSignupForm() {
                 <CardContent className="p-6">
                     {success ? (
                         <div className="flex flex-col items-center justify-center py-6 text-center space-y-3">
-                            <div className="h-12 w-12 rounded-full bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-500">
+                            <div className="h-12 w-12 rounded-full bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
                                 <CheckCircle2 className="h-6 w-6 animate-bounce" />
                             </div>
-                            <h3 className="font-bold text-lg text-white">Account Ready!</h3>
-                            <p className="text-xs text-slate-400">Taking you to your Player Portal...</p>
+                            <h3 className="font-extrabold text-lg text-foreground">Account Ready!</h3>
+                            <p className="text-xs text-muted-foreground">Taking you to your Player Portal...</p>
                         </div>
                     ) : (
                         <form onSubmit={handleSignup} className="space-y-4">
                             {error && (
-                                <div className="bg-red-950/40 border border-red-500/30 rounded-xl p-3 flex items-center gap-2.5 text-red-400 text-xs">
-                                    <AlertCircle className="h-4.5 w-4.5 shrink-0" />
+                                <div className="bg-rose-500/10 border border-rose-500/30 rounded-xl p-3 flex items-center gap-2.5 text-rose-700 dark:text-rose-300 text-xs font-medium">
+                                    <AlertCircle className="h-4 w-4 shrink-0" />
                                     <span>{error}</span>
                                 </div>
                             )}
 
                             {clubInfo && unclaimedPlayers.length > 0 && (
                                 <div className="space-y-1">
-                                    <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                    <label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
                                         Your Squad Profile
                                     </label>
                                     <select
                                         value={selectedPlayerId}
                                         onChange={(e) => handleSelectSquadProfile(e.target.value)}
                                         required
-                                        className="w-full h-10 rounded-md border border-slate-800 bg-slate-950 px-3 text-xs font-semibold text-white"
+                                        className="w-full h-10 rounded-xl border border-border bg-background px-3 text-xs font-bold text-foreground"
                                     >
                                         <option value="">— Select your name —</option>
                                         {unclaimedPlayers.map((p) => (
@@ -246,22 +254,22 @@ function PlayerSignupForm() {
 
                             <div className="grid grid-cols-2 gap-3">
                                 <div className="space-y-1">
-                                    <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">First Name</label>
+                                    <label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">First Name</label>
                                     <Input
                                         value={firstName}
                                         onChange={(e) => setFirstName(e.target.value)}
                                         required
-                                        className="bg-slate-950 border-slate-800 text-white text-xs h-10"
+                                        className="bg-background border-border text-foreground text-xs h-10"
                                         placeholder="First Name"
                                     />
                                 </div>
                                 <div className="space-y-1">
-                                    <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Last Name</label>
+                                    <label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Last Name</label>
                                     <Input
                                         value={lastName}
                                         onChange={(e) => setLastName(e.target.value)}
                                         required
-                                        className="bg-slate-950 border-slate-800 text-white text-xs h-10"
+                                        className="bg-background border-border text-foreground text-xs h-10"
                                         placeholder="Last Name"
                                     />
                                 </div>
@@ -269,33 +277,33 @@ function PlayerSignupForm() {
                             )}
 
                             <div className="space-y-1">
-                                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Email Address</label>
+                                <label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Email Address</label>
                                 <Input
                                     type="email"
                                     value={email}
                                     onChange={(e) => setEmail(e.target.value)}
                                     required
-                                    className="bg-slate-950 border-slate-800 text-white text-xs h-10"
+                                    className="bg-background border-border text-foreground text-xs h-10"
                                     placeholder="you@example.com"
                                 />
                             </div>
 
                             <div className="space-y-1">
-                                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Password</label>
+                                <label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Password</label>
                                 <div className="relative">
                                     <Input
                                         type={showPassword ? "text" : "password"}
                                         value={password}
                                         onChange={(e) => setPassword(e.target.value)}
                                         required
-                                        className="bg-slate-950 border-slate-800 text-white text-xs h-10 pr-10"
+                                        className="bg-background border-border text-foreground text-xs h-10 pr-10"
                                         placeholder="••••••••"
                                     />
                                     <button
                                         type="button"
                                         onClick={() => setShowPassword((prev) => !prev)}
                                         aria-label={showPassword ? "Hide password" : "Show password"}
-                                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 focus:outline-none"
+                                        className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground focus:outline-none"
                                     >
                                         {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                                     </button>
@@ -305,7 +313,7 @@ function PlayerSignupForm() {
                             <Button
                                 type="submit"
                                 disabled={loading}
-                                className="w-full bg-red-600 hover:bg-red-700 text-white font-bold h-10 transition-all mt-2"
+                                className="w-full bg-brand hover:bg-brand/90 text-white font-bold h-10 transition-all mt-2"
                             >
                                 {loading ? "Creating account..." : "Join ClubFlow"}
                             </Button>
@@ -320,10 +328,10 @@ function PlayerSignupForm() {
 export default function PlayerSignupPage() {
     return (
         <Suspense fallback={
-            <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
+            <div className="min-h-screen bg-background flex items-center justify-center p-4">
                 <div className="flex flex-col items-center gap-3">
-                    <RefreshCw className="h-8 w-8 text-red-600 animate-spin" />
-                    <p className="text-slate-400 text-xs font-semibold">Loading signup form...</p>
+                    <RefreshCw className="h-8 w-8 text-brand animate-spin" />
+                    <p className="text-muted-foreground text-xs font-semibold">Loading signup form...</p>
                 </div>
             </div>
         }>

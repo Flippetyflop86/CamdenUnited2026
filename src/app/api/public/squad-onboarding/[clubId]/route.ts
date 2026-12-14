@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { getServerSupabase } from "@/lib/supabase";
 import { parsePlayerDeparture } from "@/lib/utils";
+import { notifyClubManagersOfPlayerSignup } from "@/lib/email-service";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NONCE_RE = /^[0-9a-f]{16,32}$/i;
@@ -469,6 +470,15 @@ export async function POST(
                 },
             ]);
         } catch {}
+
+        await notifyClubManagersOfPlayerSignup({
+            supabase,
+            clubId,
+            playerName: `${cleanFirst} ${cleanLast}`.trim(),
+            playerEmail: cleanEmail || null,
+            kind: "registration",
+            siteOrigin: request.headers.get("origin"),
+        });
 
         return NextResponse.json({ success: true, squad: resolvedSquad });
     } catch (err: any) {

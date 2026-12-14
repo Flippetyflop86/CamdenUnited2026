@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getServerSupabase } from "@/lib/supabase";
-import { sendWelcomeEmail } from "@/lib/email-service";
+import { sendWelcomeEmail, notifyClubManagersOfPlayerSignup } from "@/lib/email-service";
 import crypto from "crypto";
 
 import { isFormerPlayer } from "@/lib/utils";
@@ -135,11 +135,12 @@ export async function PUT(request: Request) {
 
             const cleanEmail = (email || "").trim().toLowerCase();
             let linkedFirstName = (firstName || "Player").trim();
+            let linkedFullName = `${firstName || ""} ${lastName || ""}`.trim() || linkedFirstName;
 
             if (playerId && playerId !== "__new__") {
                 const { data: targetPlayer } = await supabase
                     .from("players")
-                    .select("id, club_id, first_name, user_id, email")
+                    .select("id, club_id, first_name, last_name, user_id, email")
                     .eq("id", playerId)
                     .eq("club_id", clubId)
                     .maybeSingle();
@@ -155,6 +156,9 @@ export async function PUT(request: Request) {
                 }
 
                 linkedFirstName = targetPlayer.first_name || linkedFirstName;
+                linkedFullName =
+                    `${targetPlayer.first_name || ""} ${targetPlayer.last_name || ""}`.trim() ||
+                    linkedFullName;
                 const { error: updErr } = await supabase
                     .from("players")
                     .update({
@@ -212,6 +216,15 @@ export async function PUT(request: Request) {
                 } catch {}
             }
 
+            await notifyClubManagersOfPlayerSignup({
+                supabase,
+                clubId,
+                playerName: linkedFullName,
+                playerEmail: cleanEmail || null,
+                kind: "account",
+                siteOrigin: request.headers.get("origin"),
+            });
+
             return NextResponse.json({ success: true });
         }
 
@@ -221,7 +234,7 @@ export async function PUT(request: Request) {
 
         const { data: player, error: fetchError } = await supabase
             .from("players")
-            .select("id, club_id, first_name, email, activation_expires_at")
+            .select("id, club_id, first_name, last_name, email, activation_expires_at")
             .eq("activation_token", token)
             .maybeSingle();
 
@@ -291,6 +304,19 @@ export async function PUT(request: Request) {
                     console.warn("Non-blocking player welcome email error:", welcomeErr);
                 }
             }
+
+            const fullPlayerName =
+                `${player.first_name || ""} ${(player as any).last_name || ""}`.trim() ||
+                player.first_name ||
+                "Player";
+            await notifyClubManagersOfPlayerSignup({
+                supabase,
+                clubId: player.club_id,
+                playerName: fullPlayerName,
+                playerEmail: recipientEmail || player.email || null,
+                kind: "account",
+                siteOrigin: request.headers.get("origin"),
+            });
         }
 
         return NextResponse.json({ success: true });
