@@ -7,6 +7,7 @@ export const SUBS_PAYMENTS_COMING_SOON = true;
 const DEFAULT_SUBS_PAYMENTS_PREVIEW_EMAILS = [
     "flippetyflopuk@gmail.com",
     "leon_louis@hotmail.co.uk",
+    "info@clubflow.org.uk",
 ];
 
 function getPreviewEmailSet(): Set<string> {

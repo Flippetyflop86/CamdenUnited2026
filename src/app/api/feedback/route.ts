@@ -48,8 +48,7 @@ export async function POST(request: Request) {
 
         const recipient =
             process.env.FEEDBACK_EMAIL ||
-            process.env.SMTP_USER ||
-            "leon_louis@hotmail.co.uk";
+            "info@clubflow.org.uk";
 
         let emailSent = false;
         if (recipient) {

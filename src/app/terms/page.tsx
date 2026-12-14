@@ -178,10 +178,10 @@ export default function TermsOfServicePage() {
                                 responsible for refunds, reversals, or card chargebacks on its own player transactions.
                                 For accidental or duplicate ClubFlow SaaS workspace charges, contact{" "}
                                 <a
-                                    href="mailto:support@clubflow.org.uk"
+                                    href="mailto:info@clubflow.org.uk"
                                     className="text-white underline hover:text-emerald-300"
                                 >
-                                    support@clubflow.org.uk
+                                    info@clubflow.org.uk
                                 </a>{" "}
                                 within 14 days for prompt review and refund.
                             </li>
@@ -241,14 +241,14 @@ export default function TermsOfServicePage() {
                         <span className="text-neutral-300">
                             Legal, billing, or compliance enquiries:{" "}
                             <a
-                                href="mailto:support@clubflow.org.uk"
+                                href="mailto:info@clubflow.org.uk"
                                 className="text-white font-bold underline hover:text-indigo-300"
                             >
-                                support@clubflow.org.uk
+                                info@clubflow.org.uk
                             </a>
                         </span>
                         <a
-                            href="mailto:support@clubflow.org.uk"
+                            href="mailto:info@clubflow.org.uk"
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white font-semibold shrink-0"
                         >
                             <Mail className="w-3.5 h-3.5" /> Email Support

@@ -147,10 +147,10 @@ export default function PrivacyPolicyPage() {
                                 our early-access waitlist, we email you confirmation and launch availability updates.
                                 You can opt out at any time by replying &ldquo;Unsubscribe&rdquo; or emailing{" "}
                                 <a
-                                    href="mailto:support@clubflow.org.uk"
+                                    href="mailto:info@clubflow.org.uk"
                                     className="text-white underline hover:text-emerald-300"
                                 >
-                                    support@clubflow.org.uk
+                                    info@clubflow.org.uk
                                 </a>
                                 .
                             </li>
@@ -218,15 +218,15 @@ export default function PrivacyPolicyPage() {
                             <span>
                                 Privacy, GDPR &amp; Data Deletion Requests:{" "}
                                 <a
-                                    href="mailto:support@clubflow.org.uk"
+                                    href="mailto:info@clubflow.org.uk"
                                     className="text-white font-bold underline hover:text-emerald-300"
                                 >
-                                    support@clubflow.org.uk
+                                    info@clubflow.org.uk
                                 </a>
                             </span>
                         </div>
                         <a
-                            href="mailto:support@clubflow.org.uk"
+                            href="mailto:info@clubflow.org.uk"
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white font-semibold shrink-0"
                         >
                             <Mail className="w-3.5 h-3.5" /> Contact Privacy Team

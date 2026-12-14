@@ -169,8 +169,12 @@ function inferSmtpHostAndPort(user: string, explicitHost?: string, explicitPort?
     const cleanHost = String(explicitHost || "").trim();
     const lowerUser = String(user || "").trim().toLowerCase();
     if (cleanHost) {
-        const defaultPort = cleanHost.includes("gmail.com") ? 465 : 587;
+        const defaultPort =
+            cleanHost.includes("gmail.com") || cleanHost.includes("hosts.co.uk") ? 465 : 587;
         return { host: cleanHost, port: explicitPort && explicitPort > 0 ? explicitPort : defaultPort };
+    }
+    if (lowerUser.endsWith("@clubflow.org.uk")) {
+        return { host: "smtp.hosts.co.uk", port: explicitPort && explicitPort > 0 ? explicitPort : 465 };
     }
     if (lowerUser.endsWith("@gmail.com") || lowerUser.endsWith("@googlemail.com")) {
         return { host: "smtp.gmail.com", port: explicitPort && explicitPort > 0 ? explicitPort : 465 };
@@ -216,7 +220,7 @@ async function resolveTransport(forceRefresh = false): Promise<ResolvedTransport
     if (envResendKey) {
         const from =
             String(process.env.RESEND_FROM || process.env.SMTP_FROM || "").trim() ||
-            "ClubFlow <noreply@clubflow.org.uk>";
+            "ClubFlow <info@clubflow.org.uk>";
         return {
             configured: true,
             provider: "resend",
@@ -224,7 +228,7 @@ async function resolveTransport(forceRefresh = false): Promise<ResolvedTransport
             source: "env",
             apiKey: envResendKey,
             from,
-            replyTo: String(process.env.SMTP_REPLY_TO || "flippetyflopuk@gmail.com").trim(),
+            replyTo: String(process.env.SMTP_REPLY_TO || "info@clubflow.org.uk").trim(),
         };
     }
 
@@ -239,7 +243,7 @@ async function resolveTransport(forceRefresh = false): Promise<ResolvedTransport
             // Important for Hotmail/Outlook deliverability: never spoof @clubflow.org.uk over Gmail/Outlook SMTP
             // unless SMTP_FROM was explicitly configured for a verified domain on that SMTP server.
             const explicitFrom = String(process.env.SMTP_FROM || "").trim();
-            const from = explicitFrom || (envUser.includes("@") ? `"ClubFlow" <${envUser}>` : '"ClubFlow" <noreply@clubflow.org.uk>');
+            const from = explicitFrom || (envUser.includes("@") ? `"ClubFlow" <${envUser}>` : '"ClubFlow" <info@clubflow.org.uk>');
             return {
                 configured: true,
                 provider: "smtp",
@@ -250,7 +254,7 @@ async function resolveTransport(forceRefresh = false): Promise<ResolvedTransport
                 user: envUser,
                 pass,
                 from,
-                replyTo: String(process.env.SMTP_REPLY_TO || (envUser.includes("@") ? envUser : "")).trim() || undefined,
+                replyTo: String(process.env.SMTP_REPLY_TO || "info@clubflow.org.uk").trim(),
             };
         }
     }
@@ -261,7 +265,7 @@ async function resolveTransport(forceRefresh = false): Promise<ResolvedTransport
         if (stored.provider === "resend" && stored.resendApiKey) {
             const from =
                 String(stored.resendFrom || "").trim() ||
-                "ClubFlow <noreply@clubflow.org.uk>";
+                "ClubFlow <info@clubflow.org.uk>";
             return {
                 configured: true,
                 provider: "resend",
@@ -269,7 +273,7 @@ async function resolveTransport(forceRefresh = false): Promise<ResolvedTransport
                 source: "admin",
                 apiKey: stored.resendApiKey.trim(),
                 from,
-                replyTo: String(stored.replyTo || "flippetyflopuk@gmail.com").trim() || undefined,
+                replyTo: String(stored.replyTo || "info@clubflow.org.uk").trim() || undefined,
             };
         }
 
@@ -286,7 +290,7 @@ async function resolveTransport(forceRefresh = false): Promise<ResolvedTransport
                 const explicitFrom = String(stored.smtpFrom || "").trim();
                 const from =
                     explicitFrom ||
-                    (cleanUser.includes("@") ? `"ClubFlow" <${cleanUser}>` : '"ClubFlow" <noreply@clubflow.org.uk>');
+                    (cleanUser.includes("@") ? `"ClubFlow" <${cleanUser}>` : '"ClubFlow" <info@clubflow.org.uk>');
                 return {
                     configured: true,
                     provider: "smtp",
@@ -297,7 +301,7 @@ async function resolveTransport(forceRefresh = false): Promise<ResolvedTransport
                     user: cleanUser,
                     pass,
                     from,
-                    replyTo: String(stored.replyTo || (cleanUser.includes("@") ? cleanUser : "")).trim() || undefined,
+                    replyTo: String(stored.replyTo || "info@clubflow.org.uk").trim() || undefined,
                 };
             }
         }
@@ -317,7 +321,7 @@ export function isEmailConfigured(): boolean {
 
 export async function getPublicEmailStatus(forceRefresh = false): Promise<PublicEmailStatus> {
     const resolved = await resolveTransport(forceRefresh);
-    const notifyRecipient = (process.env.WAITLIST_NOTIFY_EMAIL || "flippetyflopuk@gmail.com").trim().toLowerCase();
+    const notifyRecipient = (process.env.WAITLIST_NOTIFY_EMAIL || "info@clubflow.org.uk").trim().toLowerCase();
     if (!resolved.configured) {
         return {
             configured: false,
@@ -997,7 +1001,7 @@ export async function sendWaitlistEmails({
         : rawOrigin.replace(/\/$/, "");
 
     const ownerEmail = (
-        process.env.WAITLIST_NOTIFY_EMAIL || "flippetyflopuk@gmail.com"
+        process.env.WAITLIST_NOTIFY_EMAIL || "info@clubflow.org.uk"
     )
         .trim()
         .toLowerCase();

@@ -67,16 +67,16 @@ export function WaitlistAdminPanel() {
 
     // Email setup & testing state
     const [showConfigForm, setShowConfigForm] = useState(false);
-    const [providerTab, setProviderTab] = useState<"gmail" | "resend" | "smtp">("gmail");
+    const [providerTab, setProviderTab] = useState<"gmail" | "resend" | "smtp">("smtp");
     const [gmailUser, setGmailUser] = useState("flippetyflopuk@gmail.com");
     const [gmailAppPass, setGmailAppPass] = useState("");
     const [resendKey, setResendKey] = useState("");
-    const [resendFrom, setResendFrom] = useState("ClubFlow <noreply@clubflow.org.uk>");
-    const [smtpHost, setSmtpHost] = useState("");
-    const [smtpPort, setSmtpPort] = useState("587");
-    const [smtpUser, setSmtpUser] = useState("");
+    const [resendFrom, setResendFrom] = useState("ClubFlow <info@clubflow.org.uk>");
+    const [smtpHost, setSmtpHost] = useState("smtp.hosts.co.uk");
+    const [smtpPort, setSmtpPort] = useState("465");
+    const [smtpUser, setSmtpUser] = useState("info@clubflow.org.uk");
     const [smtpPass, setSmtpPass] = useState("");
-    const [smtpFrom, setSmtpFrom] = useState("");
+    const [smtpFrom, setSmtpFrom] = useState("ClubFlow <info@clubflow.org.uk>");
 
     const [savingConfig, setSavingConfig] = useState(false);
     const [testRecipient, setTestRecipient] = useState("leon_louis@hotmail.co.uk");
@@ -217,7 +217,7 @@ export function WaitlistAdminPanel() {
             }
             setFeedbackMsg({
                 type: "ok",
-                text: `Test waitlist confirmation sent to ${testRecipient.trim()} (and lead notification sent to ${emailStatus?.notifyRecipient || "flippetyflopuk@gmail.com"}). Check Inbox & Junk!`,
+                text: `Test waitlist confirmation sent to ${testRecipient.trim()} (and lead notification sent to ${emailStatus?.notifyRecipient || "info@clubflow.org.uk"}). Check Inbox & Junk!`,
             });
         } catch (err: any) {
             setFeedbackMsg({ type: "err", text: err?.message || "Test email failed." });
@@ -373,7 +373,7 @@ export function WaitlistAdminPanel() {
                     </CardTitle>
                     <CardDescription>
                         Every club that signs up on the waitlist appears here and emails{" "}
-                        {emailStatus?.notifyRecipient || "flippetyflopuk@gmail.com"}. Use &ldquo;Copy Private Invite&rdquo; whenever you&apos;re ready to let a club create their live workspace.
+                        {emailStatus?.notifyRecipient || "info@clubflow.org.uk"}. Use &ldquo;Copy Private Invite&rdquo; whenever you&apos;re ready to let a club create their live workspace.
                     </CardDescription>
                 </div>
 

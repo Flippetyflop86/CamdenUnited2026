@@ -144,8 +144,8 @@ export async function POST(request: Request) {
         if (type === "crash") {
             console.error("[ClubFlow Crash]", JSON.stringify({ ...payload, stack }));
 
-            const alertTo = process.env.CRASH_ALERT_EMAIL || process.env.FEEDBACK_EMAIL;
-            if (alertTo && isEmailConfigured()) {
+            const alertTo = process.env.CRASH_ALERT_EMAIL || process.env.FEEDBACK_EMAIL || "info@clubflow.org.uk";
+            if (alertTo) {
                 await sendEmail({
                     to: alertTo,
                     subject: `[ClubFlow Crash] ${name} on ${path}`,
