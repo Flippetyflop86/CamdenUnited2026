@@ -3,12 +3,68 @@ import { getServerSupabase } from "@/lib/supabase";
 import { sendWelcomeEmail } from "@/lib/email-service";
 import crypto from "crypto";
 
-// Verify an invitation token for /signup/player without exposing full player table via client RLS
+import { isFormerPlayer } from "@/lib/utils";
+
+function makeClubSignupKey(clubId: string): string {
+    const secret =
+        process.env.SUPABASE_SERVICE_ROLE_KEY ||
+        process.env.STRIPE_SECRET_KEY ||
+        "clubflow-player-portal-secret";
+    return crypto
+        .createHmac("sha256", secret)
+        .update(`club-player-signup:${clubId}`)
+        .digest("hex")
+        .slice(0, 24);
+}
+
+// Verify an invitation token or signed club group link for /signup/player without exposing full player table via client RLS
 export async function GET(request: Request) {
     const supabase = getServerSupabase();
     try {
         const { searchParams } = new URL(request.url);
         const token = (searchParams.get("token") || "").trim();
+        const clubId = (searchParams.get("club") || "").trim();
+        const key = (searchParams.get("key") || "").trim();
+
+        if (clubId && key) {
+            const expectedKey = makeClubSignupKey(clubId);
+            if (key !== expectedKey) {
+                return NextResponse.json({ success: false, error: "Invalid club invite link." }, { status: 403 });
+            }
+
+            const [{ data: club }, { data: squadPlayers }] = await Promise.all([
+                supabase
+                    .from("clubs")
+                    .select("id, name, logo, primary_color")
+                    .eq("id", clubId)
+                    .maybeSingle(),
+                supabase
+                    .from("players")
+                    .select("id, first_name, last_name, position, user_id, notes")
+                    .eq("club_id", clubId)
+                    .order("first_name", { ascending: true }),
+            ]);
+
+            if (!club) {
+                return NextResponse.json({ success: false, error: "Club not found." }, { status: 404 });
+            }
+
+            const unclaimedPlayers = (squadPlayers || [])
+                .filter((p: any) => !p.user_id && !isFormerPlayer(p.notes))
+                .map((p: any) => ({
+                    id: p.id,
+                    first_name: p.first_name,
+                    last_name: p.last_name,
+                    position: p.position || null,
+                }));
+
+            return NextResponse.json({
+                success: true,
+                club,
+                unclaimedPlayers,
+            });
+        }
+
         if (!token) {
             return NextResponse.json({ success: false, error: "Missing activation token." }, { status: 400 });
         }
@@ -47,10 +103,120 @@ export async function PUT(request: Request) {
     const supabase = getServerSupabase();
     try {
         const body = await request.json();
-        const { token, userId, email } = body as { token?: string; userId?: string; email?: string };
+        const {
+            token,
+            clubId,
+            key,
+            playerId,
+            firstName,
+            lastName,
+            userId,
+            email,
+        } = body as {
+            token?: string;
+            clubId?: string;
+            key?: string;
+            playerId?: string;
+            firstName?: string;
+            lastName?: string;
+            userId?: string;
+            email?: string;
+        };
 
-        if (!token || !userId) {
-            return NextResponse.json({ success: false, error: "Missing token or user ID." }, { status: 400 });
+        if (!userId) {
+            return NextResponse.json({ success: false, error: "Missing user ID." }, { status: 400 });
+        }
+
+        // Branch A: Signed Club Group Invite Link (?club=...&key=...)
+        if (clubId && key) {
+            if (key !== makeClubSignupKey(clubId)) {
+                return NextResponse.json({ success: false, error: "Invalid club invite link." }, { status: 403 });
+            }
+
+            const cleanEmail = (email || "").trim().toLowerCase();
+            let linkedFirstName = (firstName || "Player").trim();
+
+            if (playerId && playerId !== "__new__") {
+                const { data: targetPlayer } = await supabase
+                    .from("players")
+                    .select("id, club_id, first_name, user_id, email")
+                    .eq("id", playerId)
+                    .eq("club_id", clubId)
+                    .maybeSingle();
+
+                if (!targetPlayer) {
+                    return NextResponse.json({ success: false, error: "Squad profile not found." }, { status: 404 });
+                }
+                if (targetPlayer.user_id && targetPlayer.user_id !== userId) {
+                    return NextResponse.json(
+                        { success: false, error: "That squad profile is already linked to an account." },
+                        { status: 409 }
+                    );
+                }
+
+                linkedFirstName = targetPlayer.first_name || linkedFirstName;
+                const { error: updErr } = await supabase
+                    .from("players")
+                    .update({
+                        user_id: userId,
+                        email: cleanEmail || targetPlayer.email || null,
+                        status: "Registered",
+                        activation_token: null,
+                        activation_expires_at: null,
+                    })
+                    .eq("id", targetPlayer.id);
+                if (updErr) throw updErr;
+            } else {
+                const { error: insErr } = await supabase.from("players").insert({
+                    club_id: clubId,
+                    user_id: userId,
+                    first_name: (firstName || "Player").trim(),
+                    last_name: (lastName || "").trim(),
+                    email: cleanEmail || null,
+                    status: "Registered",
+                });
+                if (insErr) throw insErr;
+            }
+
+            const { data: existingMember } = await supabase
+                .from("club_members")
+                .select("id")
+                .eq("club_id", clubId)
+                .eq("user_id", userId)
+                .maybeSingle();
+
+            if (!existingMember) {
+                const { error: memberErr } = await supabase.from("club_members").insert({
+                    club_id: clubId,
+                    user_id: userId,
+                    role: "Player",
+                });
+                if (memberErr) throw memberErr;
+            }
+
+            if (cleanEmail) {
+                try {
+                    const { data: clubRow } = await supabase
+                        .from("clubs")
+                        .select("name")
+                        .eq("id", clubId)
+                        .maybeSingle();
+                    await sendWelcomeEmail({
+                        to: cleanEmail,
+                        clubName: clubRow?.name || null,
+                        recipientName: linkedFirstName,
+                        role: "player",
+                        siteOrigin: request.headers.get("origin"),
+                        dedupeKey: `player:${userId}`,
+                    });
+                } catch {}
+            }
+
+            return NextResponse.json({ success: true });
+        }
+
+        if (!token) {
+            return NextResponse.json({ success: false, error: "Missing token." }, { status: 400 });
         }
 
         const { data: player, error: fetchError } = await supabase
@@ -91,10 +257,12 @@ export async function PUT(request: Request) {
                 if (memberErr) throw memberErr;
             }
 
+            const recipientEmail = (email || player.email || "").trim().toLowerCase();
             const { error: playerUpdateErr } = await supabase
                 .from("players")
                 .update({
                     user_id: userId,
+                    email: recipientEmail || player.email || null,
                     status: "Registered",
                     activation_token: null,
                     activation_expires_at: null,
@@ -103,7 +271,6 @@ export async function PUT(request: Request) {
 
             if (playerUpdateErr) throw playerUpdateErr;
 
-            const recipientEmail = (email || player.email || "").trim().toLowerCase();
             if (recipientEmail) {
                 try {
                     const { data: clubRow } = await supabase

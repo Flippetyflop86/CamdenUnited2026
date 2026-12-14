@@ -34,8 +34,25 @@ export default function PlayerLayout({ children }: { children: React.ReactNode }
                     setPlayerName(session.user.user_metadata?.first_name || "Player");
                 } else {
                     setPlayerName(`${player.first_name} ${player.last_name}`);
-                    if (player.club_id && canAccessSubsPayments(session.user.email)) {
-                        setPaymentsHref(`/pay/club/${player.club_id}?player=${player.id}`);
+                    if (player.club_id) {
+                        const [{ count: payCount }, { data: clubRow }] = await Promise.all([
+                            unproxiedSupabase
+                                .from("player_payment_requests")
+                                .select("id", { count: "exact", head: true })
+                                .eq("player_id", player.id),
+                            unproxiedSupabase
+                                .from("clubs")
+                                .select("stripe_connect_onboarding_completed")
+                                .eq("id", player.club_id)
+                                .maybeSingle(),
+                        ]);
+                        if (
+                            (payCount || 0) > 0 ||
+                            clubRow?.stripe_connect_onboarding_completed ||
+                            canAccessSubsPayments(session.user.email)
+                        ) {
+                            setPaymentsHref(`/pay/club/${player.club_id}?player=${player.id}`);
+                        }
                     }
                 }
                 setLoading(false);

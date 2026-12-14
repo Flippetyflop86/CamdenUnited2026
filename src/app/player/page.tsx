@@ -30,9 +30,6 @@ export default function PlayerDashboard() {
                     return;
                 }
 
-                const allowPayments = canAccessSubsPayments(session.user.email);
-                setHasPrivatePaymentsAccess(allowPayments);
-
                 const { data: player, error: playerErr } = await unproxiedSupabase
                     .from("players")
                     .select("*")
@@ -41,21 +38,23 @@ export default function PlayerDashboard() {
 
                 if (playerErr || !player) {
                     setPlayerName(session.user.user_metadata?.first_name || "Player");
+                    setHasPrivatePaymentsAccess(canAccessSubsPayments(session.user.email));
                 } else {
                     setPlayerId(player.id);
                     setPlayerName(player.first_name);
 
-                    if (allowPayments) {
-                        const { data: openPayments } = await unproxiedSupabase
-                            .from("player_payment_requests")
-                            .select("*")
-                            .eq("player_id", player.id)
-                            .eq("status", "Unpaid")
-                            .order("created_at", { ascending: false });
+                    const { data: openPayments } = await unproxiedSupabase
+                        .from("player_payment_requests")
+                        .select("*")
+                        .eq("player_id", player.id)
+                        .eq("status", "Unpaid")
+                        .order("created_at", { ascending: false });
 
-                        if (openPayments) {
-                            setUnansweredPayments(openPayments);
-                        }
+                    if (openPayments && openPayments.length > 0) {
+                        setUnansweredPayments(openPayments);
+                        setHasPrivatePaymentsAccess(true);
+                    } else {
+                        setHasPrivatePaymentsAccess(canAccessSubsPayments(session.user.email));
                     }
                 }
 

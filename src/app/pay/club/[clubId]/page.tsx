@@ -45,9 +45,10 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
     const [portalTab, setPortalTab] = useState<"fines" | "quickpay">("fines");
     const [paymentBanner, setPaymentBanner] = useState<"success" | "cancelled" | null>(null);
 
-    // Quick-Pay into club state
+    // Quick-Pay into club state (supports pre-filled custom payment links via ?amount=...&for=...&locked=1)
     const [quickAmount, setQuickAmount] = useState<string>("5");
     const [quickReason, setQuickReason] = useState<string>("⚽ Matchday Sub");
+    const [lockedLinkConfig, setLockedLinkConfig] = useState<{ amount: string; reason: string } | null>(null);
     const [submittingQuickPay, setSubmittingQuickPay] = useState(false);
 
     const rememberKey = `clubflow_remembered_player_${clubId}`;
@@ -65,6 +66,29 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
         const preselectedPlayer = searchParams.get("player");
         const paymentResult = searchParams.get("payment");
         const paidIdsParam = searchParams.get("ids");
+        const tabParam = searchParams.get("tab");
+        const amountParam = searchParams.get("amount");
+        const forParam = searchParams.get("for");
+        const lockedParam = searchParams.get("locked");
+
+        if (amountParam && Number(amountParam) > 0) {
+            setQuickAmount(String(Number(amountParam)));
+            setPortalTab("quickpay");
+        }
+        if (forParam && forParam.trim()) {
+            setQuickReason(forParam.trim());
+            setPortalTab("quickpay");
+        }
+        if (tabParam === "quickpay") {
+            setPortalTab("quickpay");
+        }
+        if (lockedParam === "1" && amountParam && Number(amountParam) > 0 && forParam?.trim()) {
+            setLockedLinkConfig({
+                amount: String(Number(amountParam)),
+                reason: forParam.trim(),
+            });
+            setPortalTab("quickpay");
+        }
 
         if (preselectedPlayer) {
             setSelectedPlayerId(preselectedPlayer);
@@ -601,81 +625,88 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
                     </div>
                 )}
 
-                {/* TAB 2: QUICK PAY INTO CLUB */}
-                {selectedPlayer && portalTab === "quickpay" && (
+                {/* TAB 2: QUICK PAY / CUSTOM AMOUNT PAYMENT LINK */}
+                {(selectedPlayer || lockedLinkConfig || portalTab === "quickpay") && portalTab === "quickpay" && (
                     <Card className="border-slate-800 bg-slate-900/90 text-white">
                         <CardHeader className="pb-3 border-b border-slate-800">
                             <CardTitle className="text-base font-bold flex items-center gap-2">
-                                <Coins className="h-4 w-4 text-emerald-400" /> Pay Directly Into {club?.name || "Club"}
+                                <Coins className="h-4 w-4 text-emerald-400" />{" "}
+                                {lockedLinkConfig ? lockedLinkConfig.reason : `Pay ${club?.name || "Club"}`}
                             </CardTitle>
                             <CardDescription className="text-slate-400 text-xs">
-                                Pick a quick preset or enter any amount to pay straight into the club bank account via Link, Apple Pay, Google Pay, or Card.
+                                {lockedLinkConfig
+                                    ? `Select your name above and pay £${Number(lockedLinkConfig.amount).toFixed(2)} via Apple Pay, Google Pay, or Card.`
+                                    : "Pick a preset or enter any amount to pay via Apple Pay, Google Pay, or Card."}
                             </CardDescription>
                         </CardHeader>
                         <CardContent className="pt-4">
                             <form onSubmit={handleQuickPaySubmit} className="space-y-4">
-                                <div className="space-y-1.5">
-                                    <label className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                                        1. Quick Presets
-                                    </label>
-                                    <div className="grid grid-cols-2 gap-2">
-                                        {QUICK_PAY_PRESETS.map(preset => {
-                                            const active =
-                                                quickReason === preset.label &&
-                                                Number(quickAmount) === preset.amount;
-                                            return (
-                                                <button
-                                                    key={preset.label}
-                                                    type="button"
-                                                    onClick={() => {
-                                                        setQuickReason(preset.label);
-                                                        setQuickAmount(String(preset.amount));
-                                                    }}
-                                                    className={`p-2.5 rounded-xl border text-left text-xs transition-all cursor-pointer flex items-center justify-between ${
-                                                        active
-                                                            ? "bg-emerald-500/20 border-emerald-500 text-white font-bold"
-                                                            : "bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700"
-                                                    }`}
-                                                >
-                                                    <span className="truncate">{preset.label}</span>
-                                                    <span className="font-black text-emerald-400 ml-1">
-                                                        £{preset.amount}
-                                                    </span>
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
-                                </div>
+                                {!lockedLinkConfig && (
+                                    <>
+                                        <div className="space-y-1.5">
+                                            <label className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                                                Quick Presets
+                                            </label>
+                                            <div className="grid grid-cols-2 gap-2">
+                                                {QUICK_PAY_PRESETS.map(preset => {
+                                                    const active =
+                                                        quickReason === preset.label &&
+                                                        Number(quickAmount) === preset.amount;
+                                                    return (
+                                                        <button
+                                                            key={preset.label}
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setQuickReason(preset.label);
+                                                                setQuickAmount(String(preset.amount));
+                                                            }}
+                                                            className={`p-2.5 rounded-xl border text-left text-xs transition-all cursor-pointer flex items-center justify-between ${
+                                                                active
+                                                                    ? "bg-emerald-500/20 border-emerald-500 text-white font-bold"
+                                                                    : "bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700"
+                                                            }`}
+                                                        >
+                                                            <span className="truncate">{preset.label}</span>
+                                                            <span className="font-black text-emerald-400 ml-1">
+                                                                £{preset.amount}
+                                                            </span>
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
 
-                                <div className="grid grid-cols-3 gap-3">
-                                    <div className="col-span-1 space-y-1.5">
-                                        <label className="text-xs font-semibold text-slate-300">Amount (£)</label>
-                                        <Input
-                                            type="number"
-                                            step="0.50"
-                                            min="1"
-                                            value={quickAmount}
-                                            onChange={e => setQuickAmount(e.target.value)}
-                                            className="h-10 bg-slate-950 border-slate-700 text-white font-bold text-sm"
-                                            required
-                                        />
-                                    </div>
-                                    <div className="col-span-2 space-y-1.5">
-                                        <label className="text-xs font-semibold text-slate-300">What is this for?</label>
-                                        <Input
-                                            type="text"
-                                            value={quickReason}
-                                            onChange={e => setQuickReason(e.target.value)}
-                                            placeholder="e.g. Match Sub / Monthly Subs"
-                                            className="h-10 bg-slate-950 border-slate-700 text-white text-xs"
-                                            required
-                                        />
-                                    </div>
-                                </div>
+                                        <div className="grid grid-cols-3 gap-3">
+                                            <div className="col-span-1 space-y-1.5">
+                                                <label className="text-xs font-semibold text-slate-300">Amount (£)</label>
+                                                <Input
+                                                    type="number"
+                                                    step="0.50"
+                                                    min="0.50"
+                                                    value={quickAmount}
+                                                    onChange={e => setQuickAmount(e.target.value)}
+                                                    className="h-10 bg-slate-950 border-slate-700 text-white font-bold text-sm"
+                                                    required
+                                                />
+                                            </div>
+                                            <div className="col-span-2 space-y-1.5">
+                                                <label className="text-xs font-semibold text-slate-300">What is this for?</label>
+                                                <Input
+                                                    type="text"
+                                                    value={quickReason}
+                                                    onChange={e => setQuickReason(e.target.value)}
+                                                    placeholder="e.g. Match Sub / Fine"
+                                                    className="h-10 bg-slate-950 border-slate-700 text-white text-xs"
+                                                    required
+                                                />
+                                            </div>
+                                        </div>
+                                    </>
+                                )}
 
                                 <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3 space-y-1.5 text-xs">
                                     <div className="flex justify-between text-slate-300">
-                                        <span>Club Receives:</span>
+                                        <span>Amount:</span>
                                         <span className="font-bold text-white">
                                             £{quickPayBreakdown.basePrice.toFixed(2)}
                                         </span>
@@ -685,7 +716,7 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
                                         <span>£{quickPayBreakdown.transactionFee.toFixed(2)}</span>
                                     </div>
                                     <div className="flex justify-between text-sm font-bold pt-1.5 border-t border-slate-800">
-                                        <span className="text-white">Total Payable Today:</span>
+                                        <span className="text-white">Total Payable:</span>
                                         <span className="text-emerald-400">
                                             £{quickPayBreakdown.playerTotalPayable.toFixed(2)}
                                         </span>
@@ -694,7 +725,7 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
 
                                 <Button
                                     type="submit"
-                                    disabled={submittingQuickPay || Number(quickAmount) <= 0}
+                                    disabled={submittingQuickPay || !selectedPlayerId || Number(quickAmount) <= 0}
                                     className="w-full h-11 text-xs font-bold shadow-lg"
                                     style={{
                                         backgroundColor: getAccessibleClubPalette(primaryColor).buttonBgHex,
@@ -704,7 +735,9 @@ export default function ClubPlayerPayPortalPage({ params }: ClubPayPortalProps) 
                                     <CreditCard className="h-4 w-4 mr-1.5" />
                                     {submittingQuickPay
                                         ? "Opening Checkout..."
-                                        : `Pay £${quickPayBreakdown.playerTotalPayable.toFixed(2)} to ${club?.name || "Club"}`}
+                                        : !selectedPlayerId
+                                          ? "Choose Your Name Above to Pay"
+                                          : `Pay £${quickPayBreakdown.playerTotalPayable.toFixed(2)} Now`}
                                 </Button>
                             </form>
                         </CardContent>

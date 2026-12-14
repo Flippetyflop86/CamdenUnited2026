@@ -12,6 +12,8 @@ function PlayerSignupForm() {
     const searchParams = useSearchParams();
     const router = useRouter();
     const token = searchParams?.get("token") || "";
+    const clubParam = searchParams?.get("club") || "";
+    const keyParam = searchParams?.get("key") || "";
 
     const [firstName, setFirstName] = useState("");
     const [lastName, setLastName] = useState("");
@@ -19,41 +21,78 @@ function PlayerSignupForm() {
     const [password, setPassword] = useState("");
     const [showPassword, setShowPassword] = useState(false);
     const [loading, setLoading] = useState(false);
-    const [verifying, setVerifying] = useState(!!token);
+    const [verifying, setVerifying] = useState(Boolean(token || (clubParam && keyParam)));
     const [error, setError] = useState("");
     const [success, setSuccess] = useState(false);
     const [invitedPlayer, setInvitedPlayer] = useState<any | null>(null);
+    const [clubInfo, setClubInfo] = useState<{ id: string; name: string; logo?: string | null } | null>(null);
+    const [unclaimedPlayers, setUnclaimedPlayers] = useState<
+        Array<{ id: string; first_name: string; last_name: string; position?: string | null }>
+    >([]);
+    const [selectedPlayerId, setSelectedPlayerId] = useState<string>("");
 
     useEffect(() => {
-        if (!token) return;
+        if (!token && !(clubParam && keyParam)) return;
 
-        async function verifyToken() {
+        async function verifyInvite() {
             try {
-                const res = await fetch(`/api/player/activate?token=${encodeURIComponent(token)}`);
+                const query = token
+                    ? `token=${encodeURIComponent(token)}`
+                    : `club=${encodeURIComponent(clubParam)}&key=${encodeURIComponent(keyParam)}`;
+                const res = await fetch(`/api/player/activate?${query}`);
                 const data = await res.json();
 
-                if (!res.ok || !data?.success || !data?.player) {
-                    throw new Error(data?.error || "Invalid or expired activation link.");
+                if (!res.ok || !data?.success) {
+                    throw new Error(data?.error || "Invalid or expired invite link.");
                 }
 
-                const player = data.player;
-                setInvitedPlayer(player);
-                setFirstName(player.first_name || "");
-                setLastName(player.last_name || "");
-                setEmail(player.email || "");
+                if (data.player) {
+                    const player = data.player;
+                    setInvitedPlayer(player);
+                    setFirstName(player.first_name || "");
+                    setLastName(player.last_name || "");
+                    setEmail(player.email || "");
+                } else if (data.club) {
+                    setClubInfo(data.club);
+                    const roster = Array.isArray(data.unclaimedPlayers) ? data.unclaimedPlayers : [];
+                    setUnclaimedPlayers(roster);
+                    if (roster.length === 0) {
+                        setSelectedPlayerId("__new__");
+                    }
+                }
             } catch (err: any) {
-                setError(err.message || "Invalid activation token.");
+                setError(err.message || "Invalid invitation link.");
             } finally {
                 setVerifying(false);
             }
         }
 
-        verifyToken();
-    }, [token]);
+        verifyInvite();
+    }, [token, clubParam, keyParam]);
+
+    const handleSelectSquadProfile = (pid: string) => {
+        setSelectedPlayerId(pid);
+        if (pid && pid !== "__new__") {
+            const match = unclaimedPlayers.find(p => p.id === pid);
+            if (match) {
+                setFirstName(match.first_name || "");
+                setLastName(match.last_name || "");
+            }
+        } else {
+            setFirstName("");
+            setLastName("");
+        }
+    };
 
     const handleSignup = async (e: React.FormEvent) => {
         e.preventDefault();
         setError("");
+
+        if (clubInfo && !selectedPlayerId) {
+            setError("Please select your name from the squad list first.");
+            return;
+        }
+
         setLoading(true);
 
         try {
@@ -64,16 +103,16 @@ function PlayerSignupForm() {
                 options: {
                     data: {
                         first_name: firstName,
-                        last_name: lastName
-                    }
-                }
+                        last_name: lastName,
+                    },
+                },
             });
 
             if (signupErr) throw signupErr;
             if (!authData.user) throw new Error("Signup failed. Please try again.");
 
             const userId = authData.user.id;
-            const clubId = invitedPlayer ? invitedPlayer.club_id : null;
+            const clubId = invitedPlayer ? invitedPlayer.club_id : clubInfo?.id || null;
 
             // 2. Link invited squad player profile & club_members server-side
             if (clubId && token) {
@@ -82,6 +121,24 @@ function PlayerSignupForm() {
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
                         token,
+                        userId,
+                        email,
+                    }),
+                });
+                const linkData = await linkRes.json();
+                if (!linkRes.ok || !linkData?.success) {
+                    throw new Error(linkData?.error || "Failed to link player profile.");
+                }
+            } else if (clubInfo && keyParam) {
+                const linkRes = await fetch("/api/player/activate", {
+                    method: "PUT",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        clubId: clubInfo.id,
+                        key: keyParam,
+                        playerId: selectedPlayerId,
+                        firstName,
+                        lastName,
                         userId,
                         email,
                     }),
@@ -105,9 +162,8 @@ function PlayerSignupForm() {
 
             setSuccess(true);
             setTimeout(() => {
-                router.push("/login");
-            }, 2500);
-
+                router.push(authData.session ? "/player" : "/login");
+            }, 1800);
         } catch (err: any) {
             setError(err.message || "An error occurred during registration.");
         } finally {
@@ -133,11 +189,15 @@ function PlayerSignupForm() {
                     <div className="mx-auto h-12 w-12 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-500 mb-3">
                         <UserPlus className="h-6 w-6" />
                     </div>
-                    <CardTitle className="text-xl font-bold text-white">Join ClubFlow</CardTitle>
+                    <CardTitle className="text-xl font-bold text-white">
+                        {clubInfo ? `Join ${clubInfo.name}` : "Join ClubFlow"}
+                    </CardTitle>
                     <CardDescription className="text-xs text-slate-400">
-                        {invitedPlayer 
-                            ? `Accept invitation to join ${invitedPlayer.first_name}'s squad portal.`
-                            : "Create your lightweight Player Portal account."}
+                        {invitedPlayer
+                            ? `Create your login for ${invitedPlayer.first_name} ${invitedPlayer.last_name} — pay subs, RSVP & view fixtures.`
+                            : clubInfo
+                              ? "Pick your name from the squad list to create your player account for subs, fines & availability."
+                              : "Create your ClubFlow Player Account."}
                     </CardDescription>
                 </CardHeader>
 
@@ -147,8 +207,8 @@ function PlayerSignupForm() {
                             <div className="h-12 w-12 rounded-full bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-500">
                                 <CheckCircle2 className="h-6 w-6 animate-bounce" />
                             </div>
-                            <h3 className="font-bold text-lg text-white">Account Created!</h3>
-                            <p className="text-xs text-slate-400">Please sign in with your email and password.</p>
+                            <h3 className="font-bold text-lg text-white">Account Ready!</h3>
+                            <p className="text-xs text-slate-400">Taking you to your Player Portal...</p>
                         </div>
                     ) : (
                         <form onSubmit={handleSignup} className="space-y-4">
@@ -158,6 +218,31 @@ function PlayerSignupForm() {
                                     <span>{error}</span>
                                 </div>
                             )}
+
+                            {clubInfo && unclaimedPlayers.length > 0 && (
+                                <div className="space-y-1">
+                                    <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                        Your Squad Profile
+                                    </label>
+                                    <select
+                                        value={selectedPlayerId}
+                                        onChange={(e) => handleSelectSquadProfile(e.target.value)}
+                                        required
+                                        className="w-full h-10 rounded-md border border-slate-800 bg-slate-950 px-3 text-xs font-semibold text-white"
+                                    >
+                                        <option value="">— Select your name —</option>
+                                        {unclaimedPlayers.map((p) => (
+                                            <option key={p.id} value={p.id}>
+                                                {p.first_name} {p.last_name}
+                                                {p.position ? ` (${p.position})` : ""}
+                                            </option>
+                                        ))}
+                                        <option value="__new__">+ My name isn&apos;t listed yet</option>
+                                    </select>
+                                </div>
+                            )}
+
+                            {(!clubInfo || selectedPlayerId === "__new__" || !selectedPlayerId) && (
 
                             <div className="grid grid-cols-2 gap-3">
                                 <div className="space-y-1">
@@ -181,6 +266,7 @@ function PlayerSignupForm() {
                                     />
                                 </div>
                             </div>
+                            )}
 
                             <div className="space-y-1">
                                 <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Email Address</label>

@@ -14,7 +14,7 @@ import {
     parsePaymentDescription,
 } from "@/lib/clubflow-pay";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -28,24 +28,17 @@ import {
 } from "@/components/ui/dialog";
 import {
     CreditCard,
-    Send,
     Plus,
     Copy,
     Check,
-    ShieldCheck,
-    AlertCircle,
     RefreshCw,
     Landmark,
-    Coins,
     CheckCircle2,
     Trash2,
     Pencil,
     Sparkles,
     Search,
     Receipt,
-    RotateCcw,
-    Calendar,
-    Clock,
     Smartphone,
     Building2,
     Share2,
@@ -53,13 +46,14 @@ import {
     ChevronDown,
     ChevronUp,
     Mail,
-    Users,
     UserPlus,
     Loader2,
     Lock,
     Eye,
     ArrowLeft,
-    X,
+    Link2,
+    MoreHorizontal,
+    MessageCircle,
 } from "lucide-react";
 
 interface PaymentRequest {
@@ -75,6 +69,7 @@ interface PaymentRequest {
 
 interface Player {
     id: string;
+    user_id?: string | null;
     first_name: string;
     last_name: string;
     position?: string;
@@ -121,16 +116,11 @@ interface EventQuickSelectOption {
 const DEFAULT_STANDARD_FINES: StandardFineRule[] = [
     { id: "sub-match", title: "Saturday Match Sub", category: "Subs & Fees", amount: 5, emoji: "⚽" },
     { id: "sub-monthly", title: "Monthly Club Subs", category: "Subs & Fees", amount: 25, emoji: "📅" },
-    { id: "sub-training", title: "Training Session Sub", category: "Subs & Fees", amount: 4, emoji: "🏃" },
-    { id: "sub-signing", title: "Season Signing-On Fee", category: "Subs & Fees", amount: 30, emoji: "✍️" },
-    { id: "sub-social", title: "Club Social / Training Kit", category: "Subs & Fees", amount: 15, emoji: "👕" },
-    { id: "fine-yellow-dissent", title: "Yellow Card (Dissent / Sin Bin)", category: "Discipline", amount: 10, emoji: "🟨" },
-    { id: "fine-yellow-foul", title: "Yellow Card (Foul)", category: "Discipline", amount: 5, emoji: "🟨" },
-    { id: "fine-red-card", title: "Red Card", category: "Discipline", amount: 20, emoji: "🟥" },
-    { id: "fine-late-matchday", title: "Late on Matchday", category: "Punctuality", amount: 10, emoji: "⏰" },
-    { id: "fine-late-training", title: "Late to Training", category: "Punctuality", amount: 5, emoji: "🕒" },
-    { id: "fine-no-show", title: "No Show Without Notice", category: "Punctuality", amount: 15, emoji: "👻" },
-    { id: "fine-wrong-kit", title: "Forgotten Kit / Wrong Socks", category: "Kit & Gear", amount: 3, emoji: "🧦" },
+    { id: "sub-training", title: "Training Sub", category: "Subs & Fees", amount: 4, emoji: "🏃" },
+    { id: "sub-signing", title: "Signing-On Fee", category: "Subs & Fees", amount: 30, emoji: "✍️" },
+    { id: "fine-yellow", title: "Yellow Card Fine", category: "Discipline", amount: 5, emoji: "🟨" },
+    { id: "fine-red-card", title: "Red Card Fine", category: "Discipline", amount: 20, emoji: "🟥" },
+    { id: "fine-late", title: "Late Fine", category: "Punctuality", amount: 5, emoji: "⏰" },
 ];
 
 function getDefaultDueDateStr(daysAhead = 5): string {
@@ -143,6 +133,7 @@ export default function PlayerPaymentsPage() {
     const { user, clubId, isManager, isLoading: authLoading } = useAuth();
     const { settings } = useClub();
     const hasPrivatePaymentsAccess = canAccessSubsPayments(user?.email);
+
     const [previewComingSoonView, setPreviewComingSoonView] = useState(false);
     const [loading, setLoading] = useState(true);
     const [connectAccount, setConnectAccount] = useState<string | null>(null);
@@ -152,16 +143,44 @@ export default function PlayerPaymentsPage() {
     const [payments, setPayments] = useState<PaymentRequest[]>([]);
     const [eventOptions, setEventOptions] = useState<EventQuickSelectOption[]>([]);
 
-    // Top-level Views
-    const [activeView, setActiveView] = useState<"requests" | "players" | "presets">("requests");
+    // Main Clean Navigation & Filters
+    const [activeView, setActiveView] = useState<"requests" | "players">("requests");
     const [groupStatusFilter, setGroupStatusFilter] = useState<"ALL" | "OPEN" | "SETTLED">("ALL");
+    const [playerFilter, setPlayerFilter] = useState<"ALL" | "OWING" | "REGISTERED">("ALL");
     const [ledgerSearch, setLedgerSearch] = useState("");
-    const [playerPickerSearch, setPlayerPickerSearch] = useState("");
     const [activeSquadOnly, setActiveSquadOnly] = useState(true);
     const [expandedGroupKeys, setExpandedGroupKeys] = useState<Record<string, boolean>>({});
-    const [groupMemberFilter, setGroupMemberFilter] = useState<Record<string, "ALL" | "Unanswered" | "Paid" | "Declined">>({});
+    const [groupMemberFilter, setGroupMemberFilter] = useState<
+        Record<string, "ALL" | "Unanswered" | "Paid" | "Declined">
+    >({});
 
-    // Club Payout Account Configuration (supports multiple named accounts/pots)
+    // Header Overflow Menu
+    const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+    const moreMenuRef = useRef<HTMLDivElement>(null);
+
+    // Modals
+    const [isRequestModalOpen, setIsRequestModalOpen] = useState(false);
+    const [showMoreRequestOptions, setShowMoreRequestOptions] = useState(false);
+    const [isShareLinkModalOpen, setIsShareLinkModalOpen] = useState(false);
+    const [isInvitePlayersModalOpen, setIsInvitePlayersModalOpen] = useState(false);
+    const [isPresetsModalOpen, setIsPresetsModalOpen] = useState(false);
+    const [isEditingAccountModal, setIsEditingAccountModal] = useState(false);
+
+    // Shareable Custom-Amount Payment Link Generator State
+    const [linkMode, setLinkMode] = useState<"fixed" | "open">("fixed");
+    const [linkAmount, setLinkAmount] = useState<string>("5");
+    const [linkReason, setLinkReason] = useState<string>("Saturday Match Sub");
+    const [copiedCustomLink, setCopiedCustomLink] = useState(false);
+
+    // Spond-Style Player Signup Invites State
+    const [clubSignupUrl, setClubSignupUrl] = useState<string>("");
+    const [loadingSignupUrl, setLoadingSignupUrl] = useState(false);
+    const [copiedSignupUrl, setCopiedSignupUrl] = useState(false);
+    const [invitingPlayerId, setInvitingPlayerId] = useState<string | null>(null);
+    const [copiedInvitePlayerId, setCopiedInvitePlayerId] = useState<string | null>(null);
+    const [sendingBulkInvites, setSendingBulkInvites] = useState(false);
+
+    // Club Payout Account Configuration
     const [payoutAccount, setPayoutAccount] = useState<ClubPayoutAccountConfig>({
         accountName: "",
         sortCode: "",
@@ -175,12 +194,10 @@ export default function PlayerPaymentsPage() {
     });
     const [selectedAccountLabel, setSelectedAccountLabel] = useState<string>("");
     const [newExtraAccountName, setNewExtraAccountName] = useState<string>("");
-    const [isEditingAccountModal, setIsEditingAccountModal] = useState(false);
     const [copiedBankDetails, setCopiedBankDetails] = useState(false);
 
     // Presets / Fine Rules
     const [fineRules, setFineRules] = useState<StandardFineRule[]>(DEFAULT_STANDARD_FINES);
-    const [showFinePresetsDrawer, setShowFinePresetsDrawer] = useState(false);
     const [isAddRuleOpen, setIsAddRuleOpen] = useState(false);
     const [editingRule, setEditingRule] = useState<StandardFineRule | null>(null);
     const [ruleForm, setRuleForm] = useState<{
@@ -202,17 +219,16 @@ export default function PlayerPaymentsPage() {
     const [dueDate, setDueDate] = useState<string>(() => getDefaultDueDateStr(5));
     const [feeCoverage, setFeeCoverage] = useState<"player" | "club">("player");
     const [selectedPlayerIds, setSelectedPlayerIds] = useState<string[]>([]);
+    const [playerPickerSearch, setPlayerPickerSearch] = useState("");
     const [autoNotifyPlayers, setAutoNotifyPlayers] = useState<boolean>(true);
     const [creating, setCreating] = useState(false);
 
     // Feedback & Action states
     const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
     const [remindingGroupKey, setRemindingGroupKey] = useState<string | null>(null);
-    const [remindingPaymentId, setRemindingPaymentId] = useState<string | null>(null);
     const [copiedId, setCopiedId] = useState<string | null>(null);
     const [copiedGroupKey, setCopiedGroupKey] = useState<string | null>(null);
     const [copiedPlayerLinkId, setCopiedPlayerLinkId] = useState<string | null>(null);
-    const [copiedPortalLink, setCopiedPortalLink] = useState(false);
     const [onboardingLoading, setOnboardingLoading] = useState(false);
     const [syncingStripe, setSyncingStripe] = useState(false);
     const [syncingCardFines, setSyncingCardFines] = useState(false);
@@ -227,6 +243,16 @@ export default function PlayerPaymentsPage() {
 
     const storageKey = clubId ? `clubflow-standard-fines-${clubId}` : "clubflow-standard-fines-default";
     const accountStorageKey = clubId ? `clubflow-payout-account-${clubId}` : "clubflow-payout-account-default";
+
+    useEffect(() => {
+        const handleOutside = (e: MouseEvent) => {
+            if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+                setMoreMenuOpen(false);
+            }
+        };
+        if (moreMenuOpen) document.addEventListener("mousedown", handleOutside);
+        return () => document.removeEventListener("mousedown", handleOutside);
+    }, [moreMenuOpen]);
 
     const showFeedback = (msg: string) => {
         setFeedbackBanner(msg);
@@ -273,7 +299,7 @@ export default function PlayerPaymentsPage() {
             const raw = localStorage.getItem(storageKey);
             if (raw) {
                 const parsed = JSON.parse(raw);
-                if (Array.isArray(parsed)) {
+                if (Array.isArray(parsed) && parsed.length > 0) {
                     setFineRules(parsed);
                 }
             }
@@ -395,7 +421,7 @@ export default function PlayerPaymentsPage() {
             if (remoteCfg?.url) {
                 try {
                     const parsedRemote = JSON.parse(remoteCfg.url);
-                    if (Array.isArray(parsedRemote.fineRules)) {
+                    if (Array.isArray(parsedRemote.fineRules) && parsedRemote.fineRules.length > 0) {
                         setFineRules(parsedRemote.fineRules);
                         localStorage.setItem(storageKey, JSON.stringify(parsedRemote.fineRules));
                     }
@@ -462,14 +488,10 @@ export default function PlayerPaymentsPage() {
                         .limit(6),
                 ]);
 
-            if (playersData) {
-                setPlayers(playersData as Player[]);
-            }
-            if (paymentsData) {
-                setPayments(paymentsData as PaymentRequest[]);
-            }
+            if (playersData) setPlayers(playersData as Player[]);
+            if (paymentsData) setPayments(paymentsData as PaymentRequest[]);
 
-            // Build 1-click "Pick Players from Match / Training" options
+            // Build 1-click Spond-style "Create payment from Match / Training" options
             const quickEvents: EventQuickSelectOption[] = [];
             for (const m of recentMatches || []) {
                 const ids = new Set<string>();
@@ -502,7 +524,7 @@ export default function PlayerPaymentsPage() {
                     });
                     quickEvents.push({
                         id: `match-${m.id}`,
-                        label: `Match vs ${m.opponent} (${dateStr}) — ${ids.size} players`,
+                        label: `Match vs ${m.opponent} (${dateStr}) • ${ids.size} players`,
                         playerIds: Array.from(ids),
                         suggestedTitle: `Match Sub vs ${m.opponent} (${dateStr})`,
                     });
@@ -522,7 +544,7 @@ export default function PlayerPaymentsPage() {
                     });
                     quickEvents.push({
                         id: `train-${t.id}`,
-                        label: `Training: ${t.topic || "Session"} (${dateStr}) — ${presentIds.length} attended`,
+                        label: `Training: ${t.topic || "Session"} (${dateStr}) • ${presentIds.length} attended`,
                         playerIds: presentIds,
                         suggestedTitle: `Training Sub (${dateStr})`,
                     });
@@ -536,9 +558,105 @@ export default function PlayerPaymentsPage() {
         }
     };
 
+    const ensureClubSignupLink = async (): Promise<string> => {
+        if (clubSignupUrl) return clubSignupUrl;
+        setLoadingSignupUrl(true);
+        try {
+            const {
+                data: { session },
+            } = await supabase.auth.getSession();
+            const headers: Record<string, string> = { "Content-Type": "application/json" };
+            if (session?.access_token) headers["Authorization"] = `Bearer ${session.access_token}`;
+            const res = await fetch("/api/player/invite", {
+                method: "POST",
+                headers,
+                body: JSON.stringify({ mode: "club_link" }),
+            }).then(r => r.json());
+            if (res?.signupUrl) {
+                setClubSignupUrl(res.signupUrl);
+                return res.signupUrl;
+            }
+        } catch {} finally {
+            setLoadingSignupUrl(false);
+        }
+        return "";
+    };
+
+    useEffect(() => {
+        if (isInvitePlayersModalOpen && !clubSignupUrl) {
+            ensureClubSignupLink();
+        }
+    }, [isInvitePlayersModalOpen]);
+
+    const handleCopyPersonalInvite = async (player: Player, viaWhatsApp = false) => {
+        setInvitingPlayerId(player.id);
+        try {
+            const {
+                data: { session },
+            } = await supabase.auth.getSession();
+            const headers: Record<string, string> = { "Content-Type": "application/json" };
+            if (session?.access_token) headers["Authorization"] = `Bearer ${session.access_token}`;
+            const res = await fetch("/api/player/invite", {
+                method: "POST",
+                headers,
+                body: JSON.stringify({
+                    playerId: player.id,
+                    email: player.email || undefined,
+                }),
+            }).then(r => r.json());
+
+            if (res?.activationUrl) {
+                if (viaWhatsApp) {
+                    const msg = `⚽ *${settings.name || "Club"} — Join ClubFlow*\n\nHi ${player.first_name}, tap below to set up your ClubFlow player account to pay subs/fines, confirm availability, and view fixtures:\n🔗 ${res.activationUrl}`;
+                    window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank");
+                } else {
+                    navigator.clipboard.writeText(res.activationUrl);
+                    setCopiedInvitePlayerId(player.id);
+                    setTimeout(() => setCopiedInvitePlayerId(null), 2200);
+                    showFeedback(
+                        res.emailSent
+                            ? `Invite emailed to ${player.first_name} & link copied!`
+                            : `Copied ${player.first_name}'s signup link — paste on WhatsApp!`
+                    );
+                }
+            }
+        } catch {
+            showFeedback("Could not create invite link right now.");
+        } finally {
+            setInvitingPlayerId(null);
+        }
+    };
+
+    const handleSendAllEmailInvites = async () => {
+        if (!clubId) return;
+        setSendingBulkInvites(true);
+        try {
+            const {
+                data: { session },
+            } = await supabase.auth.getSession();
+            const headers: Record<string, string> = { "Content-Type": "application/json" };
+            if (session?.access_token) headers["Authorization"] = `Bearer ${session.access_token}`;
+            const res = await fetch("/api/player/bulk-invite", {
+                method: "POST",
+                headers,
+                body: JSON.stringify({ clubId }),
+            }).then(r => r.json());
+            showFeedback(res?.message || "Sent email invites to players with email addresses.");
+            loadData();
+        } catch {
+            showFeedback("Could not send bulk email invites right now.");
+        } finally {
+            setSendingBulkInvites(false);
+        }
+    };
+
     const eligiblePlayers = useMemo(() => {
         return players.filter(p => !activeSquadOnly || !isFormerPlayer(p.notes));
     }, [players, activeSquadOnly]);
+
+    const registeredAccountCount = useMemo(() => {
+        return eligiblePlayers.filter(p => Boolean(p.user_id || p.status === "Registered")).length;
+    }, [eligiblePlayers]);
 
     const filteredPickerPlayers = useMemo(() => {
         if (!playerPickerSearch.trim()) return eligiblePlayers;
@@ -578,15 +696,14 @@ export default function PlayerPaymentsPage() {
         }
     };
 
-    // Create Spond-Style Payment Batch + Send Instant Automatic Notifications
     const handleCreatePaymentRequests = async (e: React.FormEvent) => {
         e.preventDefault();
         if (selectedPlayerIds.length === 0) {
-            alert("Please select at least one player.");
+            alert("Select at least one player.");
             return;
         }
         if (!basePrice || Number(basePrice) <= 0 || !description.trim()) {
-            alert("Please enter what the payment is for and a valid price.");
+            alert("Enter what the payment is for and a valid amount.");
             return;
         }
 
@@ -628,9 +745,7 @@ export default function PlayerPaymentsPage() {
                         data: { session },
                     } = await supabase.auth.getSession();
                     const headers: Record<string, string> = { "Content-Type": "application/json" };
-                    if (session?.access_token) {
-                        headers["Authorization"] = `Bearer ${session.access_token}`;
-                    }
+                    if (session?.access_token) headers["Authorization"] = `Bearer ${session.access_token}`;
 
                     const notifyRes = await fetch("/api/payments/notify", {
                         method: "POST",
@@ -652,16 +767,8 @@ export default function PlayerPaymentsPage() {
                         );
                     }
 
-                    if (notifyRes?.smtpConfigured === false) {
-                        notifNote =
-                            " • Email server (SMTP) not configured yet — copy & share the 1-tap link directly";
-                    } else if (typeof notifyRes?.sentCount === "number") {
-                        notifNote =
-                            notifyRes.sentCount > 0
-                                ? ` • ${notifyRes.sentCount} player${
-                                      notifyRes.sentCount === 1 ? "" : "s"
-                                  } notified automatically`
-                                : " • Ready to share via 1-tap link";
+                    if (typeof notifyRes?.sentCount === "number" && notifyRes.sentCount > 0) {
+                        notifNote = ` • ${notifyRes.sentCount} notified by email`;
                     }
                 } catch {}
             }
@@ -671,14 +778,15 @@ export default function PlayerPaymentsPage() {
                 setExpandedGroupKeys(prev => ({ ...prev, [batchId]: true }));
                 setSelectedPlayerIds([]);
                 setDescription("");
+                setIsRequestModalOpen(false);
+                setActiveView("requests");
                 showFeedback(
-                    `Created "${cleanTitle}" (£${Number(basePrice).toFixed(2)}) for ${
+                    `Requested "${cleanTitle}" (£${Number(basePrice).toFixed(2)}) from ${
                         createdRows.length
                     } player${createdRows.length === 1 ? "" : "s"}${notifNote}.`
                 );
             }
         } catch (err: any) {
-            console.error("Failed to create payment request:", err);
             alert("Error creating payment request: " + err.message);
         } finally {
             setCreating(false);
@@ -688,16 +796,13 @@ export default function PlayerPaymentsPage() {
     const handleRemindPayments = async (paymentIds: string[], groupKey?: string) => {
         if (paymentIds.length === 0) return;
         if (groupKey) setRemindingGroupKey(groupKey);
-        else setRemindingPaymentId(paymentIds[0]);
 
         try {
             const {
                 data: { session },
             } = await supabase.auth.getSession();
             const headers: Record<string, string> = { "Content-Type": "application/json" };
-            if (session?.access_token) {
-                headers["Authorization"] = `Bearer ${session.access_token}`;
-            }
+            if (session?.access_token) headers["Authorization"] = `Bearer ${session.access_token}`;
 
             const res = await fetch("/api/payments/notify", {
                 method: "POST",
@@ -712,31 +817,16 @@ export default function PlayerPaymentsPage() {
                 );
             }
 
-            if (res?.smtpConfigured === false) {
-                showFeedback(
-                    "SMTP email credentials are not configured on the server yet — use Copy WhatsApp List or Link to remind players directly."
-                );
-                return;
-            }
-
             const sent = res?.sentCount || 0;
-            const noEmail = res?.skippedNoEmailCount || 0;
             if (sent > 0) {
-                showFeedback(
-                    `Sent "Unanswered Payment" reminder to ${sent} player${sent === 1 ? "" : "s"}${
-                        noEmail > 0 ? ` (${noEmail} without email — use WhatsApp/Link)` : ""
-                    }.`
-                );
+                showFeedback(`Sent payment reminder to ${sent} player${sent === 1 ? "" : "s"}.`);
             } else {
-                showFeedback(
-                    "Selected unanswered player(s) do not have an email on file yet — use Copy WhatsApp List or Link to send directly."
-                );
+                showFeedback("No email on file for those players — use WhatsApp Unpaid to share the 1-tap pay link.");
             }
         } catch {
             showFeedback("Could not send email reminders right now.");
         } finally {
             setRemindingGroupKey(null);
-            setRemindingPaymentId(null);
         }
     };
 
@@ -763,8 +853,7 @@ export default function PlayerPaymentsPage() {
                     category: "Player Fees",
                 },
             ]);
-        } catch (err) {
-            console.error("Failed to mark payment request as paid:", err);
+        } catch {
             loadData();
         }
     };
@@ -781,7 +870,7 @@ export default function PlayerPaymentsPage() {
     };
 
     const handleDeleteEntireGroup = async (ids: string[], title: string) => {
-        if (!confirm(`Delete the entire "${title}" payment request (${ids.length} players)?`)) return;
+        if (!confirm(`Delete "${title}" (${ids.length} players)?`)) return;
         setPayments(prev => prev.filter(p => !ids.includes(p.id)));
         try {
             const { error } = await supabase.from("player_payment_requests").delete().in("id", ids);
@@ -794,9 +883,7 @@ export default function PlayerPaymentsPage() {
     const loadConnectJsSdk = (): Promise<any> => {
         return new Promise((resolve, reject) => {
             if (typeof window === "undefined") return reject(new Error("Browser required"));
-            if ((window as any).StripeConnect) {
-                return resolve((window as any).StripeConnect);
-            }
+            if ((window as any).StripeConnect) return resolve((window as any).StripeConnect);
             const existing = document.querySelector('script[src="https://connect-js.stripe.com/v1.0/connect.js"]');
             if (existing) {
                 existing.addEventListener("load", () => resolve((window as any).StripeConnect));
@@ -821,11 +908,11 @@ export default function PlayerPaymentsPage() {
                 localStorage.setItem(accountStorageKey, JSON.stringify(updatedAcct));
             } catch {}
 
-            const { data: { session } } = await supabase.auth.getSession();
+            const {
+                data: { session },
+            } = await supabase.auth.getSession();
             const headers: Record<string, string> = { "Content-Type": "application/json" };
-            if (session?.access_token) {
-                headers["Authorization"] = `Bearer ${session.access_token}`;
-            }
+            if (session?.access_token) headers["Authorization"] = `Bearer ${session.access_token}`;
 
             const action = opts?.action || "onboarding";
             const res = await fetch("/api/checkout/connect-onboarding", {
@@ -883,7 +970,6 @@ export default function PlayerPaymentsPage() {
                 } catch {
                     setIsEmbeddedStripeOpen(false);
                     setEmbeddedStripeLoading(false);
-                    // Fall back to hosted redirect if SDK failed to mount
                     const fallbackRes = await fetch("/api/checkout/connect-onboarding", {
                         method: "POST",
                         headers,
@@ -915,18 +1001,19 @@ export default function PlayerPaymentsPage() {
 
     const handleInviteTreasurer = async () => {
         const email = payoutAccount.treasurerEmail.trim();
-        const fullName = `${payoutAccount.treasurerFirstName} ${payoutAccount.treasurerLastName}`.trim() || "Club Treasurer";
+        const fullName =
+            `${payoutAccount.treasurerFirstName} ${payoutAccount.treasurerLastName}`.trim() || "Club Treasurer";
         if (!email) {
-            alert("Please enter your Treasurer or Secretary's email address.");
+            alert("Enter your Treasurer's email address first.");
             return;
         }
         setInvitingTreasurer(true);
         try {
-            const { data: { session } } = await supabase.auth.getSession();
+            const {
+                data: { session },
+            } = await supabase.auth.getSession();
             const headers: Record<string, string> = { "Content-Type": "application/json" };
-            if (session?.access_token) {
-                headers["Authorization"] = `Bearer ${session.access_token}`;
-            }
+            if (session?.access_token) headers["Authorization"] = `Bearer ${session.access_token}`;
             const res = await fetch("/api/payments/invite-treasurer", {
                 method: "POST",
                 headers,
@@ -944,7 +1031,7 @@ export default function PlayerPaymentsPage() {
                 showFeedback(
                     res.emailSent
                         ? `Sent Treasurer bank-setup invite to ${email}!`
-                        : `Created Treasurer invite link for ${fullName} — ready to copy or share on WhatsApp.`
+                        : `Created Treasurer invite link for ${fullName}.`
                 );
             } else {
                 alert(res?.error || "Could not send Treasurer invite.");
@@ -1000,13 +1087,17 @@ export default function PlayerPaymentsPage() {
             ]);
 
             const yellowRule =
-                fineRules.find(r => r.id === "fine-yellow-foul") ||
-                fineRules.find(r => r.title.toLowerCase().includes("yellow")) ||
-                { amount: 5, emoji: "🟨", title: "Yellow Card" };
+                fineRules.find(r => r.title.toLowerCase().includes("yellow")) || {
+                    amount: 5,
+                    emoji: "🟨",
+                    title: "Yellow Card",
+                };
             const redRule =
-                fineRules.find(r => r.id === "fine-red-card") ||
-                fineRules.find(r => r.title.toLowerCase().includes("red")) ||
-                { amount: 20, emoji: "🟥", title: "Red Card" };
+                fineRules.find(r => r.title.toLowerCase().includes("red")) || {
+                    amount: 20,
+                    emoji: "🟥",
+                    title: "Red Card",
+                };
 
             const newPayloads: any[] = [];
             const existingKeys = new Set(
@@ -1094,16 +1185,9 @@ export default function PlayerPaymentsPage() {
             if (error) throw error;
             if (data) {
                 setPayments(prev => [...(data as PaymentRequest[]), ...prev]);
-                await fetch("/api/payments/notify", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                        paymentIds: (data as PaymentRequest[]).map(r => r.id),
-                        mode: "initial",
-                    }),
-                }).catch(() => {});
             }
-            showFeedback(`Synced ${newPayloads.length} matchday card payment(s) & notified players!`);
+            setIsPresetsModalOpen(false);
+            showFeedback(`Created ${newPayloads.length} matchday card fine(s)!`);
         } catch (err: any) {
             showFeedback(`Error syncing cards: ${err.message}`);
         } finally {
@@ -1111,28 +1195,35 @@ export default function PlayerPaymentsPage() {
         }
     };
 
-    const getPaymentLink = (paymentId: string) => {
-        const origin = typeof window !== "undefined" ? window.location.origin : "https://www.clubflow.org.uk";
-        return `${origin}/pay/${paymentId}`;
-    };
+    const getOrigin = () =>
+        typeof window !== "undefined" ? window.location.origin : "https://www.clubflow.org.uk";
 
-    const getClubPlayerPortalLink = (playerId?: string) => {
-        const origin = typeof window !== "undefined" ? window.location.origin : "https://www.clubflow.org.uk";
-        return playerId
-            ? `${origin}/pay/club/${clubId}?player=${playerId}`
-            : `${origin}/pay/club/${clubId}`;
-    };
+    const getPaymentLink = (paymentId: string) => `${getOrigin()}/pay/${paymentId}`;
+
+    const getClubPlayerPortalLink = (playerId?: string) =>
+        playerId ? `${getOrigin()}/pay/club/${clubId}?player=${playerId}` : `${getOrigin()}/pay/club/${clubId}`;
+
+    const generatedCustomPayLink = useMemo(() => {
+        const base = `${getOrigin()}/pay/club/${clubId}`;
+        if (linkMode === "open") {
+            return `${base}?tab=quickpay`;
+        }
+        const params = new URLSearchParams();
+        params.set("tab", "quickpay");
+        if (linkAmount && Number(linkAmount) > 0) {
+            params.set("amount", String(Number(linkAmount)));
+        }
+        if (linkReason.trim()) {
+            params.set("for", linkReason.trim());
+        }
+        params.set("locked", "1");
+        return `${base}?${params.toString()}`;
+    }, [clubId, linkMode, linkAmount, linkReason]);
 
     const handleCopyLink = (paymentId: string) => {
         navigator.clipboard.writeText(getPaymentLink(paymentId));
         setCopiedId(paymentId);
         setTimeout(() => setCopiedId(null), 2000);
-    };
-
-    const handleCopyPortalLink = () => {
-        navigator.clipboard.writeText(getClubPlayerPortalLink());
-        setCopiedPortalLink(true);
-        setTimeout(() => setCopiedPortalLink(false), 2000);
     };
 
     const handleCopyPlayerPortalLink = (playerId: string) => {
@@ -1151,11 +1242,10 @@ export default function PlayerPaymentsPage() {
             ? `\n📅 *Due:* ${new Date(meta.dueDate + "T12:00:00Z").toLocaleDateString("en-GB")}`
             : "";
 
-        const text = `⚽ *${settings.name || "Club"} — Unanswered Payment*\n\nHi ${playerName}, you have an unanswered ${meta.requirement} payment:\n📌 *For:* ${meta.cleanDescription}\n💷 *Amount:* £${breakdown.basePrice.toFixed(2)}${dueStr}\n\nPay in 1 tap (Link, Apple Pay, Google Pay, or Card):\n🔗 ${url}`;
+        const text = `⚽ *${settings.name || "Club"} — Payment Request*\n\nHi ${playerName}, here is your link for *${meta.cleanDescription}* (£${breakdown.basePrice.toFixed(2)})${dueStr}\n\nPay in 1 tap (Apple Pay, Google Pay, or Card):\n🔗 ${url}`;
         window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank");
     };
 
-    // Group payments cleanly into Spond-style Payment Request Batches
     const paymentGroups = useMemo(() => {
         const map = new Map<
             string,
@@ -1175,7 +1265,6 @@ export default function PlayerPaymentsPage() {
 
         for (const pay of payments) {
             const meta = parsePaymentDescription(pay.description);
-            // Ignore voided rows that were NOT optional declines
             if (pay.status === "Void" && !meta.declined) continue;
 
             const createdDay = (pay.created_at || "").split("T")[0];
@@ -1258,9 +1347,7 @@ export default function PlayerPaymentsPage() {
 
             if (ledgerSearch.trim()) {
                 const q = ledgerSearch.toLowerCase();
-                if (g.title.toLowerCase().includes(q) || g.accountLabel.toLowerCase().includes(q)) {
-                    return true;
-                }
+                if (g.title.toLowerCase().includes(q)) return true;
                 return g.items.some(item => {
                     const pl = players.find(x => x.id === item.player_id);
                     const name = pl ? `${pl.first_name} ${pl.last_name}`.toLowerCase() : "";
@@ -1288,19 +1375,16 @@ export default function PlayerPaymentsPage() {
 
         const msg =
             unansweredNames.length > 0
-                ? `⚽ *${settings.name || "Club"} — ${group.title} (£${group.unitPrice.toFixed(2)})*\n${
-                      group.requirement === "optional" ? "Optional" : "Required"
-                  }${dueText}\n\n⏳ *Unanswered (${unansweredNames.length}):*\n${unansweredNames.join(
+                ? `⚽ *${settings.name || "Club"} — ${group.title} (£${group.unitPrice.toFixed(2)})*${dueText}\n\n⏳ *Unpaid (${unansweredNames.length}):*\n${unansweredNames.join(
                       "\n"
-                  )}\n\n👇 *Pay in 1 tap (Link, Apple Pay, Google Pay, or Card):*\n🔗 ${portalUrl}`
-                : `⚽ *${settings.name || "Club"} — ${group.title}*\nAll ${group.paidItems.length} players settled! ✅`;
+                  )}\n\n👇 *Pay in 1 tap (Apple Pay, Google Pay, or Card):*\n🔗 ${portalUrl}`
+                : `⚽ *${settings.name || "Club"} — ${group.title}*\nAll ${group.paidItems.length} players paid! ✅`;
 
         navigator.clipboard.writeText(msg);
         setCopiedGroupKey(group.groupKey);
         setTimeout(() => setCopiedGroupKey(null), 2500);
     };
 
-    // Summary KPIs
     const kpis = useMemo(() => {
         const unpaidList = payments.filter(p => p.status === "Unpaid");
         const paidList = payments.filter(p => p.status === "Paid");
@@ -1330,9 +1414,9 @@ export default function PlayerPaymentsPage() {
         };
     }, [payments]);
 
-    // By-Player Balance Summary
-    const playerBalances = useMemo(() => {
-        const map = new Map<
+    // Full Squad Player Balances & Account Roster
+    const playerRosterRows = useMemo(() => {
+        const byPlayer = new Map<
             string,
             {
                 player: Player;
@@ -1340,22 +1424,25 @@ export default function PlayerPaymentsPage() {
                 paidAmount: number;
                 unpaidAmount: number;
                 unpaidIds: string[];
+                hasAccount: boolean;
             }
         >();
 
-        payments.forEach(pay => {
-            if (pay.status === "Void") return;
-            const p = players.find(x => x.id === pay.player_id);
-            if (!p) return;
-            if (activeSquadOnly && isFormerPlayer(p.notes)) return;
-
-            const entry = map.get(p.id) || {
+        for (const p of eligiblePlayers) {
+            byPlayer.set(p.id, {
                 player: p,
                 unpaidCount: 0,
                 paidAmount: 0,
                 unpaidAmount: 0,
                 unpaidIds: [],
-            };
+                hasAccount: Boolean(p.user_id || p.status === "Registered"),
+            });
+        }
+
+        for (const pay of payments) {
+            if (pay.status === "Void") continue;
+            const entry = byPlayer.get(pay.player_id);
+            if (!entry) continue;
             const amt = Number(pay.amount || 0);
             if (pay.status === "Paid") {
                 entry.paidAmount += amt;
@@ -1364,14 +1451,31 @@ export default function PlayerPaymentsPage() {
                 entry.unpaidAmount += amt;
                 entry.unpaidIds.push(pay.id);
             }
-            map.set(p.id, entry);
-        });
+        }
 
-        return Array.from(map.values()).sort((a, b) => {
-            if (b.unpaidAmount !== a.unpaidAmount) return b.unpaidAmount - a.unpaidAmount;
-            return b.paidAmount - a.paidAmount;
-        });
-    }, [players, payments, activeSquadOnly]);
+        const q = ledgerSearch.trim().toLowerCase();
+        return Array.from(byPlayer.values())
+            .filter(row => {
+                if (playerFilter === "OWING" && row.unpaidCount === 0) return false;
+                if (playerFilter === "REGISTERED" && !row.hasAccount) return false;
+                if (q) {
+                    const full = `${row.player.first_name} ${row.player.last_name}`.toLowerCase();
+                    return full.includes(q) || (row.player.email || "").toLowerCase().includes(q);
+                }
+                return true;
+            })
+            .sort((a, b) => {
+                if (b.unpaidAmount !== a.unpaidAmount) return b.unpaidAmount - a.unpaidAmount;
+                return `${a.player.first_name} ${a.player.last_name}`.localeCompare(
+                    `${b.player.first_name} ${b.player.last_name}`
+                );
+            });
+    }, [eligiblePlayers, payments, playerFilter, ledgerSearch]);
+
+    const owingPlayerCount = useMemo(() => {
+        const owingIds = new Set(payments.filter(p => p.status === "Unpaid").map(p => p.player_id));
+        return eligiblePlayers.filter(p => owingIds.has(p.id)).length;
+    }, [eligiblePlayers, payments]);
 
     const handleOpenNewRule = () => {
         setEditingRule(null);
@@ -1439,34 +1543,7 @@ export default function PlayerPaymentsPage() {
         });
     };
 
-    const handleDeleteRule = (id: string) => {
-        saveFineRules(fineRules.filter(r => r.id !== id));
-    };
-
-    const dynamicQuickPresets = useMemo(() => {
-        const subRules = fineRules.filter(r => r.category === "Subs & Fees");
-        return subRules.slice(0, 6).map(r => ({
-            id: r.id,
-            label: r.title
-                .replace(/^Saturday\s+/i, "")
-                .replace(/^Club\s+/i, "")
-                .replace(/\s+Club\s+/i, " ")
-                .replace(/\s+Session/i, "")
-                .replace(/^Annual\s+/i, "")
-                .replace(/^Season\s+/i, ""),
-            title: r.title,
-            amount: r.amount,
-            req: (r.title.toLowerCase().includes("social") ? "optional" : "required") as
-                | "required"
-                | "optional",
-        }));
-    }, [fineRules]);
-
     const currentPreviewBreakdown = calculateClubFlowFee(Number(basePrice || 0), feeCoverage);
-    const selectedWithEmailCount = selectedPlayerIds.filter(id => {
-        const pl = players.find(p => p.id === id);
-        return Boolean(pl?.email?.trim());
-    }).length;
 
     if (authLoading) {
         return <div className="p-8 text-center text-muted-foreground">Loading Subs &amp; Payments...</div>;
@@ -1479,14 +1556,14 @@ export default function PlayerPaymentsPage() {
                     <div className="rounded-xl bg-amber-500/10 border border-amber-500/35 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                         <div className="flex items-center gap-2 text-xs font-semibold text-amber-800 dark:text-amber-300">
                             <Eye className="h-4 w-4 shrink-0" />
-                            <span>You are previewing what other users see for Subs &amp; Payments.</span>
+                            <span>Previewing what other users currently see for Subs &amp; Payments.</span>
                         </div>
                         <Button
                             size="sm"
                             onClick={() => setPreviewComingSoonView(false)}
                             className="h-8 text-xs font-bold bg-brand text-brand-foreground hover:bg-brand/90"
                         >
-                            Return to Private Workspace
+                            Return to Subs &amp; Payments
                         </Button>
                     </div>
                 )}
@@ -1509,7 +1586,7 @@ export default function PlayerPaymentsPage() {
                                 Subs &amp; Payments
                             </h1>
                             <p className="text-sm text-muted-foreground leading-relaxed">
-                                We&apos;re putting the finishing touches on ClubFlow Subs &amp; Payments so clubs can collect match fees, monthly subs, and fines effortlessly in one place.
+                                Collect match subs, monthly fees, and club fines effortlessly via 1-tap payment links or player accounts.
                             </p>
                         </div>
 
@@ -1518,27 +1595,27 @@ export default function PlayerPaymentsPage() {
                                 <div className="h-8 w-8 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
                                     <Smartphone className="h-4 w-4" />
                                 </div>
-                                <h3 className="text-xs font-extrabold text-foreground">1-Tap Player Pay</h3>
+                                <h3 className="text-xs font-extrabold text-foreground">1-Tap Payment Links</h3>
                                 <p className="text-[11px] text-muted-foreground leading-relaxed">
-                                    Instant Apple Pay, Google Pay, and Card links sent straight via WhatsApp or email.
+                                    Share a payment link for any amount on WhatsApp — Apple Pay, Google Pay, and Card.
                                 </p>
                             </div>
                             <div className="rounded-xl bg-surface-2/80 border border-border p-4 space-y-1.5">
                                 <div className="h-8 w-8 rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center">
                                     <Receipt className="h-4 w-4" />
                                 </div>
-                                <h3 className="text-xs font-extrabold text-foreground">Subs &amp; Club Fines</h3>
+                                <h3 className="text-xs font-extrabold text-foreground">Player Accounts</h3>
                                 <p className="text-[11px] text-muted-foreground leading-relaxed">
-                                    Matchday fees, monthly subs, yellow/red card fines, and automatic overdue reminders.
+                                    Players sign in to view &amp; settle their own subs and fines in one place.
                                 </p>
                             </div>
                             <div className="rounded-xl bg-surface-2/80 border border-border p-4 space-y-1.5">
                                 <div className="h-8 w-8 rounded-lg bg-sky-500/10 text-sky-600 dark:text-sky-400 flex items-center justify-center">
                                     <Landmark className="h-4 w-4" />
                                 </div>
-                                <h3 className="text-xs font-extrabold text-foreground">Direct Club Payouts</h3>
+                                <h3 className="text-xs font-extrabold text-foreground">Direct Stripe Payouts</h3>
                                 <p className="text-[11px] text-muted-foreground leading-relaxed">
-                                    Automatic treasurer ledger tracking with payouts straight into your club bank account.
+                                    Automatic paid tracking with payouts straight into your club bank account.
                                 </p>
                             </div>
                         </div>
@@ -1562,50 +1639,21 @@ export default function PlayerPaymentsPage() {
     }
 
     return (
-        <div className="space-y-6 max-w-6xl mx-auto">
-            {/* Private Development Preview Banner (visible only to allowlisted owner emails while Coming Soon is active) */}
-            {SUBS_PAYMENTS_COMING_SOON && hasPrivatePaymentsAccess && (
-                <div className="rounded-xl bg-amber-500/10 border border-amber-500/35 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="h-7 w-7 rounded-lg bg-amber-500/20 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
-                            <Lock className="h-3.5 w-3.5" />
-                        </div>
-                        <div className="min-w-0">
-                            <div className="text-xs font-extrabold text-amber-900 dark:text-amber-200">
-                                Private Mode — Only visible to you
-                            </div>
-                            <p className="text-[11px] text-amber-800/80 dark:text-amber-300/80">
-                                All other users currently see a &ldquo;Coming Soon&rdquo; screen for Subs &amp; Payments while you work on it.
-                            </p>
-                        </div>
-                    </div>
-                    <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setPreviewComingSoonView(true)}
-                        className="h-8 text-xs font-bold border-amber-500/40 bg-surface-1 hover:bg-amber-500/10 text-amber-800 dark:text-amber-300 gap-1.5 shrink-0"
-                    >
-                        <Eye className="h-3.5 w-3.5" />
-                        Preview &ldquo;Coming Soon&rdquo;
-                    </Button>
-                </div>
-            )}
+        <div className="space-y-4 max-w-5xl mx-auto pb-16">
             {/* Stripe Connect Return Banner */}
             {connectBanner === "success" && (
-                <div className="rounded-xl bg-emerald-500/15 border border-emerald-500/40 p-4 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                        <CheckCircle2 className="h-5 w-5 text-emerald-500 shrink-0" />
-                        <div>
-                            <h4 className="text-sm font-bold text-foreground">Club Bank Account Connected!</h4>
-                            <p className="text-xs text-muted-foreground">
-                                Players can now pay in 1 tap via Link, Apple Pay, Google Pay, or Card directly into your bank account.
-                            </p>
-                        </div>
+                <div className="rounded-xl bg-emerald-500/15 border border-emerald-500/40 px-4 py-3 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                        <CheckCircle2 className="h-4 w-4 shrink-0" />
+                        <span>Stripe connected — players can now pay via Apple Pay, Google Pay, and Card.</span>
                     </div>
-                    <Button variant="ghost" size="sm" onClick={() => setConnectBanner(null)} className="text-xs">
-                        Dismiss
-                    </Button>
+                    <button
+                        type="button"
+                        onClick={() => setConnectBanner(null)}
+                        className="text-xs text-muted-foreground hover:text-foreground"
+                    >
+                        ✕
+                    </button>
                 </div>
             )}
 
@@ -1626,589 +1674,1103 @@ export default function PlayerPaymentsPage() {
                 </div>
             )}
 
-            {/* Clean Header */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div>
-                    <div className="flex items-center gap-2.5 flex-wrap">
-                        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
+            {/* Clean 1-Row Header + 1-Line Summary (matches Squad & Recruitment) */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                    <div className="flex items-center gap-2.5">
+                        <h1 className="text-2xl font-black tracking-tight text-foreground">
                             Subs &amp; Payments
                         </h1>
-                        <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-[11px] font-bold gap-1">
-                            <Bell className="h-3 w-3" /> Auto-Reminders On
-                        </Badge>
+                        {SUBS_PAYMENTS_COMING_SOON && hasPrivatePaymentsAccess && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                                <Lock className="h-2.5 w-2.5" /> Private
+                            </span>
+                        )}
                     </div>
-                    <p className="text-muted-foreground text-sm mt-1">
-                        Set what a payment is for, pick signed-up players, and let ClubFlow notify &amp; chase unanswered payments automatically.
-                    </p>
+
+                    {/* 1-Line Clickable Status Summary */}
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold text-muted-foreground">
+                        <span className="text-emerald-600 dark:text-emerald-400 font-bold">
+                            £{kpis.paidClubTotal.toFixed(2)} collected
+                        </span>
+                        <span>•</span>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setActiveView("requests");
+                                setGroupStatusFilter(prev => (prev === "OPEN" ? "ALL" : "OPEN"));
+                            }}
+                            className={`hover:underline cursor-pointer ${
+                                kpis.unpaidCount > 0
+                                    ? "text-amber-600 dark:text-amber-400 font-bold"
+                                    : "text-muted-foreground"
+                            }`}
+                        >
+                            £{kpis.unpaidClubTotal.toFixed(2)} unpaid ({kpis.unpaidCount})
+                        </button>
+                        <span>•</span>
+                        <button
+                            type="button"
+                            onClick={() => setIsInvitePlayersModalOpen(true)}
+                            className="hover:text-foreground hover:underline cursor-pointer"
+                        >
+                            {registeredAccountCount}/{eligiblePlayers.length} player accounts
+                        </button>
+                    </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+
+                {/* Primary Actions: Payment Link + Request Payment + Overflow ⋯ */}
+                <div className="flex items-center gap-2">
                     <Button
+                        type="button"
                         variant="outline"
                         size="sm"
-                        onClick={handleCopyPortalLink}
-                        className="text-xs font-semibold gap-1.5 border-brand/40 text-brand hover:bg-brand/10"
+                        onClick={() => setIsShareLinkModalOpen(true)}
+                        className="h-9 px-3 text-xs font-bold gap-1.5"
                     >
-                        <Smartphone className="h-3.5 w-3.5" />
-                        {copiedPortalLink ? "✓ Squad Pay Link Copied" : "Copy Squad Pay Link"}
+                        <Link2 className="h-3.5 w-3.5 text-brand" />
+                        Payment Link
                     </Button>
+
                     <Button
-                        variant="outline"
+                        type="button"
                         size="sm"
-                        onClick={() => setIsEditingAccountModal(true)}
-                        className="text-xs font-semibold gap-1.5"
+                        onClick={() => setIsRequestModalOpen(true)}
+                        className="h-9 px-3.5 bg-brand hover:bg-brand/90 text-white text-xs font-bold gap-1.5 shadow-xs"
                     >
-                        <Building2 className="h-3.5 w-3.5" />
-                        {onboardingComplete ? "Accounts & Bank ✓" : "Link Bank Account"}
+                        <Plus className="h-4 w-4" />
+                        Request Payment
                     </Button>
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={handleSyncWithStripe}
-                        disabled={syncingStripe}
-                        className="gap-1.5 text-xs font-semibold"
-                    >
-                        <RefreshCw className={`h-3.5 w-3.5 ${syncingStripe ? "animate-spin" : ""}`} />
-                        {syncingStripe ? "Syncing..." : "Sync"}
-                    </Button>
+
+                    <div ref={moreMenuRef} className="relative">
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setMoreMenuOpen(o => !o)}
+                            className="h-9 w-9 p-0"
+                            aria-label="More payment options"
+                        >
+                            <MoreHorizontal className="h-4 w-4" />
+                        </Button>
+
+                        {moreMenuOpen && (
+                            <div className="absolute right-0 mt-1.5 w-60 rounded-xl border border-border bg-popover shadow-xl z-40 py-1.5 text-xs">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setMoreMenuOpen(false);
+                                        setIsInvitePlayersModalOpen(true);
+                                    }}
+                                    className="w-full px-3.5 py-2 text-left font-semibold text-foreground hover:bg-surface-2 flex items-center gap-2.5"
+                                >
+                                    <UserPlus className="h-3.5 w-3.5 text-brand" />
+                                    Invite Players to ClubFlow
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setMoreMenuOpen(false);
+                                        setIsEditingAccountModal(true);
+                                    }}
+                                    className="w-full px-3.5 py-2 text-left font-semibold text-foreground hover:bg-surface-2 flex items-center justify-between gap-2"
+                                >
+                                    <span className="flex items-center gap-2.5">
+                                        <Landmark className="h-3.5 w-3.5 text-muted-foreground" />
+                                        Stripe &amp; Bank Setup
+                                    </span>
+                                    {onboardingComplete && (
+                                        <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                                            ✓ Live
+                                        </span>
+                                    )}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setMoreMenuOpen(false);
+                                        setIsPresetsModalOpen(true);
+                                    }}
+                                    className="w-full px-3.5 py-2 text-left font-semibold text-foreground hover:bg-surface-2 flex items-center gap-2.5"
+                                >
+                                    <Receipt className="h-3.5 w-3.5 text-muted-foreground" />
+                                    Presets &amp; Card Fines
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setMoreMenuOpen(false);
+                                        handleSyncWithStripe();
+                                    }}
+                                    className="w-full px-3.5 py-2 text-left font-semibold text-foreground hover:bg-surface-2 flex items-center gap-2.5"
+                                >
+                                    <RefreshCw className={`h-3.5 w-3.5 text-muted-foreground ${syncingStripe ? "animate-spin" : ""}`} />
+                                    Sync Stripe Status
+                                </button>
+
+                                <div className="my-1 border-t border-border" />
+
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setActiveSquadOnly(prev => !prev);
+                                        setMoreMenuOpen(false);
+                                    }}
+                                    className="w-full px-3.5 py-2 text-left font-medium text-muted-foreground hover:text-foreground hover:bg-surface-2 flex items-center justify-between"
+                                >
+                                    <span>Active Squad Only</span>
+                                    <span>{activeSquadOnly ? "✓" : ""}</span>
+                                </button>
+
+                                {SUBS_PAYMENTS_COMING_SOON && hasPrivatePaymentsAccess && (
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setMoreMenuOpen(false);
+                                            setPreviewComingSoonView(true);
+                                        }}
+                                        className="w-full px-3.5 py-2 text-left font-medium text-muted-foreground hover:text-foreground hover:bg-surface-2 flex items-center gap-2.5"
+                                    >
+                                        <Eye className="h-3.5 w-3.5" />
+                                        Preview &ldquo;Coming Soon&rdquo;
+                                    </button>
+                                )}
+                            </div>
+                        )}
+                    </div>
                 </div>
             </div>
 
-            {/* 1-Time Bank Setup Strip (only prominent if Stripe not yet connected and not skipped in onboarding) */}
-            {!onboardingComplete && !payoutAccount.paymentsSkippedInOnboarding && (
-                <Card className="border-amber-500/35 bg-amber-500/5">
-                    <CardContent className="p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                        <div className="flex items-center gap-3">
-                            <div className="h-10 w-10 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 flex items-center justify-center shrink-0">
-                                <Landmark className="h-5 w-5" />
-                            </div>
-                            <div>
-                                <h3 className="text-sm font-bold text-foreground">
-                                    Connect Your Club Bank Account Once to Enable 1-Tap Card &amp; Apple Pay
-                                </h3>
-                                <p className="text-xs text-muted-foreground mt-0.5">
-                                    Link your Sort Code &amp; Account Number in ~90 seconds — or invite your Club Treasurer to link it on their phone.
-                                </p>
-                            </div>
+            {/* Slim 1-Line Stripe Setup Bar (only when Stripe is not yet connected) */}
+            {!onboardingComplete && !payoutAccount.paymentsSkippedInOnboarding && isManager && (
+                <div className="rounded-xl border border-border bg-surface-1 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 text-xs">
+                        <Landmark className="h-4 w-4 text-brand shrink-0" />
+                        <span className="text-muted-foreground">
+                            <strong className="text-foreground">Stripe payouts not connected yet</strong> — connect your club bank account when ready so players can pay by Apple Pay, Google Pay, or Card.
+                        </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setIsEditingAccountModal(true)}
+                            className="h-7 px-2.5 text-xs font-bold"
+                        >
+                            Connect Stripe
+                        </Button>
+                    </div>
+                </div>
+            )}
+
+            {/* Clean 1-Row Toolbar */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1">
+                <div className="flex flex-wrap items-center gap-2">
+                    {/* Segmented View Toggle: Requests vs Players */}
+                    <div className="inline-flex items-center p-1 rounded-xl bg-surface-1 border border-border">
+                        <button
+                            type="button"
+                            onClick={() => setActiveView("requests")}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                                activeView === "requests"
+                                    ? "bg-brand text-white shadow-2xs"
+                                    : "text-muted-foreground hover:text-foreground"
+                            }`}
+                        >
+                            Requests ({paymentGroups.length})
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setActiveView("players")}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                                activeView === "players"
+                                    ? "bg-brand text-white shadow-2xs"
+                                    : "text-muted-foreground hover:text-foreground"
+                            }`}
+                        >
+                            Players ({owingPlayerCount > 0 ? `${owingPlayerCount} owing` : eligiblePlayers.length})
+                        </button>
+                    </div>
+
+                    {/* Contextual Filter Pills */}
+                    {activeView === "requests" ? (
+                        <div className="inline-flex items-center gap-1">
+                            {(
+                                [
+                                    { key: "ALL", label: "All" },
+                                    { key: "OPEN", label: "Unpaid" },
+                                    { key: "SETTLED", label: "Paid" },
+                                ] as const
+                            ).map(f => (
+                                <button
+                                    key={f.key}
+                                    type="button"
+                                    onClick={() => setGroupStatusFilter(f.key)}
+                                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors ${
+                                        groupStatusFilter === f.key
+                                            ? "bg-foreground text-background"
+                                            : "text-muted-foreground hover:text-foreground hover:bg-surface-1"
+                                    }`}
+                                >
+                                    {f.label}
+                                </button>
+                            ))}
                         </div>
-                        {isManager && (
-                            <div className="flex flex-wrap items-center gap-2 shrink-0">
-                                <Button
-                                    size="sm"
-                                    variant="outline"
-                                    onClick={() => setIsEditingAccountModal(true)}
-                                    className="text-xs font-semibold"
+                    ) : (
+                        <div className="inline-flex items-center gap-1">
+                            {(
+                                [
+                                    { key: "ALL", label: "All" },
+                                    { key: "OWING", label: "Owing" },
+                                    { key: "REGISTERED", label: "Has Account" },
+                                ] as const
+                            ).map(f => (
+                                <button
+                                    key={f.key}
+                                    type="button"
+                                    onClick={() => setPlayerFilter(f.key)}
+                                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors ${
+                                        playerFilter === f.key
+                                            ? "bg-foreground text-background"
+                                            : "text-muted-foreground hover:text-foreground hover:bg-surface-1"
+                                    }`}
                                 >
-                                    <UserPlus className="h-3.5 w-3.5 mr-1.5" />
-                                    Invite Treasurer
-                                </Button>
-                                <Button
-                                    size="sm"
-                                    onClick={() => handleConnectStripe({ action: "onboarding" })}
-                                    disabled={onboardingLoading}
-                                    className="bg-brand hover:bg-brand/90 text-white text-xs font-bold"
+                                    {f.label}
+                                </button>
+                            ))}
+                        </div>
+                    )}
+                </div>
+
+                <div className="relative sm:w-56">
+                    <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-2.5" />
+                    <Input
+                        type="text"
+                        placeholder={activeView === "requests" ? "Search requests..." : "Search players..."}
+                        value={ledgerSearch}
+                        onChange={e => setLedgerSearch(e.target.value)}
+                        className="h-8 pl-8 text-xs bg-surface-1"
+                    />
+                </div>
+            </div>
+
+            {/* ===================================================================== */}
+            {/* VIEW 1: CLEAN SPOND-STYLE PAYMENT REQUEST CARDS                       */}
+            {/* ===================================================================== */}
+            {activeView === "requests" && (
+                <div className="space-y-3">
+                    {filteredPaymentGroups.length === 0 ? (
+                        <Card className="border-border bg-surface-1">
+                            <CardContent className="py-12 px-4 text-center space-y-3">
+                                <div className="mx-auto h-11 w-11 rounded-2xl bg-brand/10 text-brand flex items-center justify-center">
+                                    <CreditCard className="h-5 w-5" />
+                                </div>
+                                <div className="space-y-1 max-w-md mx-auto">
+                                    <p className="text-sm font-bold text-foreground">
+                                        {paymentGroups.length === 0
+                                            ? "Collect subs and fines in seconds"
+                                            : "No matching payment requests"}
+                                    </p>
+                                    <p className="text-xs text-muted-foreground">
+                                        Send a tracked request to selected players (just like Spond), or share a 1-tap payment link for any custom amount on WhatsApp.
+                                    </p>
+                                </div>
+                                {paymentGroups.length === 0 && (
+                                    <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                                        <Button
+                                            size="sm"
+                                            onClick={() => setIsRequestModalOpen(true)}
+                                            className="bg-brand hover:bg-brand/90 text-white text-xs font-bold gap-1.5"
+                                        >
+                                            <Plus className="h-3.5 w-3.5" />
+                                            Request Payment
+                                        </Button>
+                                        <Button
+                                            size="sm"
+                                            variant="outline"
+                                            onClick={() => setIsShareLinkModalOpen(true)}
+                                            className="text-xs font-bold gap-1.5"
+                                        >
+                                            <Link2 className="h-3.5 w-3.5 text-brand" />
+                                            Share Payment Link
+                                        </Button>
+                                    </div>
+                                )}
+                            </CardContent>
+                        </Card>
+                    ) : (
+                        filteredPaymentGroups.map(group => {
+                            const isExpanded = Boolean(expandedGroupKeys[group.groupKey]);
+                            const subFilter = groupMemberFilter[group.groupKey] || "ALL";
+                            const visibleMembers = group.items.filter(item => {
+                                const m = parsePaymentDescription(item.description);
+                                if (subFilter === "Unanswered") return item.status === "Unpaid";
+                                if (subFilter === "Paid") return item.status === "Paid";
+                                if (subFilter === "Declined") return item.status === "Void" && m.declined;
+                                return true;
+                            });
+
+                            return (
+                                <Card
+                                    key={group.groupKey}
+                                    className="border-border bg-surface-1 overflow-hidden shadow-2xs"
                                 >
-                                    <CreditCard className="h-3.5 w-3.5 mr-1.5" />
-                                    {onboardingLoading ? "Opening Setup..." : "Link Bank Account"}
-                                </Button>
+                                    <div className="p-4 space-y-3">
+                                        <div className="flex items-start justify-between gap-3">
+                                            <div className="space-y-1 min-w-0">
+                                                <div className="flex items-center gap-2 flex-wrap">
+                                                    <h3 className="font-extrabold text-sm sm:text-base text-foreground">
+                                                        {group.title}
+                                                    </h3>
+                                                    {group.requirement === "optional" && (
+                                                        <Badge
+                                                            variant="outline"
+                                                            className="bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/30 text-[10px] font-bold"
+                                                        >
+                                                            Optional
+                                                        </Badge>
+                                                    )}
+                                                    {group.unansweredItems.length === 0 ? (
+                                                        <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 text-[10px] font-bold">
+                                                            ✓ All Paid
+                                                        </Badge>
+                                                    ) : group.isOverdue ? (
+                                                        <Badge className="bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30 text-[10px] font-bold">
+                                                            Overdue
+                                                        </Badge>
+                                                    ) : null}
+                                                </div>
+
+                                                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
+                                                    <span className="font-bold text-foreground">
+                                                        £{group.unitPrice.toFixed(2)} each
+                                                    </span>
+                                                    {group.dueDate && (
+                                                        <>
+                                                            <span>•</span>
+                                                            <span
+                                                                className={
+                                                                    group.isOverdue
+                                                                        ? "text-rose-500 font-semibold"
+                                                                        : ""
+                                                                }
+                                                            >
+                                                                Due{" "}
+                                                                {new Date(
+                                                                    group.dueDate + "T12:00:00Z"
+                                                                ).toLocaleDateString("en-GB", {
+                                                                    day: "numeric",
+                                                                    month: "short",
+                                                                })}
+                                                            </span>
+                                                        </>
+                                                    )}
+                                                </div>
+                                            </div>
+
+                                            <div className="text-right shrink-0">
+                                                <span className="text-sm sm:text-base font-black text-foreground block">
+                                                    £{group.collectedAmount.toFixed(2)}{" "}
+                                                    <span className="text-xs font-semibold text-muted-foreground">
+                                                        / £{group.expectedAmount.toFixed(2)}
+                                                    </span>
+                                                </span>
+                                                <span className="text-[11px] text-muted-foreground">
+                                                    {group.paidItems.length} of{" "}
+                                                    {group.paidItems.length + group.unansweredItems.length} paid
+                                                </span>
+                                            </div>
+                                        </div>
+
+                                        {/* Clean Slim Progress Bar */}
+                                        <div className="h-1.5 w-full rounded-full bg-surface-2 overflow-hidden">
+                                            <div
+                                                className="h-full bg-emerald-500 transition-all duration-300"
+                                                style={{ width: `${group.progressPct}%` }}
+                                            />
+                                        </div>
+
+                                        {/* Compact Action Row */}
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                <Button
+                                                    size="sm"
+                                                    variant="outline"
+                                                    onClick={() => handleCopyGroupWhatsApp(group)}
+                                                    className="h-7 px-2.5 text-xs font-semibold gap-1.5"
+                                                >
+                                                    <Share2 className="h-3 w-3" />
+                                                    {copiedGroupKey === group.groupKey
+                                                        ? "✓ Copied for WhatsApp"
+                                                        : group.unansweredItems.length > 0
+                                                          ? `WhatsApp Unpaid (${group.unansweredItems.length})`
+                                                          : "Copy Summary"}
+                                                </Button>
+
+                                                {group.unansweredItems.length > 0 && (
+                                                    <Button
+                                                        size="sm"
+                                                        variant="outline"
+                                                        disabled={remindingGroupKey === group.groupKey}
+                                                        onClick={() =>
+                                                            handleRemindPayments(
+                                                                group.unansweredItems.map(i => i.id),
+                                                                group.groupKey
+                                                            )
+                                                        }
+                                                        className="h-7 px-2.5 text-xs font-semibold gap-1.5"
+                                                    >
+                                                        <Bell className="h-3 w-3" />
+                                                        {remindingGroupKey === group.groupKey
+                                                            ? "Sending..."
+                                                            : "Email Remind"}
+                                                    </Button>
+                                                )}
+                                            </div>
+
+                                            <div className="flex items-center gap-1">
+                                                <Button
+                                                    size="sm"
+                                                    variant="ghost"
+                                                    onClick={() =>
+                                                        setExpandedGroupKeys(prev => ({
+                                                            ...prev,
+                                                            [group.groupKey]: !prev[group.groupKey],
+                                                        }))
+                                                    }
+                                                    className="h-7 px-2 text-xs font-bold gap-1"
+                                                >
+                                                    {isExpanded ? (
+                                                        <>
+                                                            Hide <ChevronUp className="h-3.5 w-3.5" />
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            Players ({group.items.length}){" "}
+                                                            <ChevronDown className="h-3.5 w-3.5" />
+                                                        </>
+                                                    )}
+                                                </Button>
+                                                <Button
+                                                    size="sm"
+                                                    variant="ghost"
+                                                    onClick={() =>
+                                                        handleDeleteEntireGroup(
+                                                            group.items.map(i => i.id),
+                                                            group.title
+                                                        )
+                                                    }
+                                                    className="h-7 w-7 p-0 text-muted-foreground hover:text-rose-500"
+                                                    title="Delete payment request"
+                                                >
+                                                    <Trash2 className="h-3.5 w-3.5" />
+                                                </Button>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {isExpanded && (
+                                        <div className="border-t border-border bg-surface-2/40 p-3 space-y-2">
+                                            <div className="flex flex-wrap items-center gap-1">
+                                                {(
+                                                    [
+                                                        { key: "ALL", label: `All (${group.items.length})` },
+                                                        {
+                                                            key: "Unanswered",
+                                                            label: `Unpaid (${group.unansweredItems.length})`,
+                                                        },
+                                                        { key: "Paid", label: `Paid (${group.paidItems.length})` },
+                                                        ...(group.declinedItems.length > 0
+                                                            ? [
+                                                                  {
+                                                                      key: "Declined" as const,
+                                                                      label: `Declined (${group.declinedItems.length})`,
+                                                                  },
+                                                              ]
+                                                            : []),
+                                                    ] as const
+                                                ).map(tab => (
+                                                    <button
+                                                        key={tab.key}
+                                                        type="button"
+                                                        onClick={() =>
+                                                            setGroupMemberFilter(prev => ({
+                                                                ...prev,
+                                                                [group.groupKey]: tab.key,
+                                                            }))
+                                                        }
+                                                        className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors ${
+                                                            subFilter === tab.key
+                                                                ? "bg-foreground text-background"
+                                                                : "bg-background text-muted-foreground hover:text-foreground border border-border"
+                                                        }`}
+                                                    >
+                                                        {tab.label}
+                                                    </button>
+                                                ))}
+                                            </div>
+
+                                            <div className="divide-y divide-border rounded-xl border border-border bg-background overflow-hidden">
+                                                {visibleMembers.map(pay => {
+                                                    const pl = players.find(x => x.id === pay.player_id);
+                                                    const fullName = pl
+                                                        ? `${pl.first_name} ${pl.last_name}`
+                                                        : "Squad Player";
+                                                    const m = parsePaymentDescription(pay.description);
+                                                    const isDeclined = pay.status === "Void" && m.declined;
+
+                                                    return (
+                                                        <div
+                                                            key={pay.id}
+                                                            className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                                                        >
+                                                            <div className="flex items-center gap-2 min-w-0">
+                                                                <span className="font-bold text-foreground truncate">
+                                                                    {fullName}
+                                                                </span>
+                                                                {pay.status === "Paid" ? (
+                                                                    <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                                                                        ✓ Paid
+                                                                    </span>
+                                                                ) : isDeclined ? (
+                                                                    <span className="text-[11px] text-muted-foreground">
+                                                                        Declined
+                                                                    </span>
+                                                                ) : (
+                                                                    <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                                                                        Unpaid
+                                                                    </span>
+                                                                )}
+                                                            </div>
+
+                                                            <div className="flex items-center gap-1">
+                                                                {pay.status === "Unpaid" && (
+                                                                    <>
+                                                                        <Button
+                                                                            size="sm"
+                                                                            variant="outline"
+                                                                            onClick={() => handleMarkAsPaidManual(pay)}
+                                                                            className="h-7 px-2 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/10"
+                                                                        >
+                                                                            Mark Paid
+                                                                        </Button>
+                                                                        <Button
+                                                                            size="sm"
+                                                                            variant="outline"
+                                                                            onClick={() => handleSendWhatsApp(pay)}
+                                                                            className="h-7 px-2 text-[11px] font-semibold"
+                                                                            title="Send payment link on WhatsApp"
+                                                                        >
+                                                                            WhatsApp
+                                                                        </Button>
+                                                                        <Button
+                                                                            size="sm"
+                                                                            variant="ghost"
+                                                                            onClick={() => handleCopyLink(pay.id)}
+                                                                            className="h-7 px-2 text-[11px]"
+                                                                            title="Copy direct payment link"
+                                                                        >
+                                                                            {copiedId === pay.id ? (
+                                                                                <Check className="h-3 w-3 text-emerald-500" />
+                                                                            ) : (
+                                                                                <Copy className="h-3 w-3" />
+                                                                            )}
+                                                                        </Button>
+                                                                    </>
+                                                                )}
+                                                                <Button
+                                                                    size="sm"
+                                                                    variant="ghost"
+                                                                    onClick={() => handleDeletePayment(pay.id)}
+                                                                    className="h-7 w-7 p-0 text-muted-foreground hover:text-rose-500"
+                                                                    title="Remove player"
+                                                                >
+                                                                    <Trash2 className="h-3 w-3" />
+                                                                </Button>
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+                                    )}
+                                </Card>
+                            );
+                        })
+                    )}
+                </div>
+            )}
+
+            {/* ===================================================================== */}
+            {/* VIEW 2: PLAYERS (BALANCES + PLAYER ACCOUNTS + PERSONAL PAY LINKS)     */}
+            {/* ===================================================================== */}
+            {activeView === "players" && (
+                <Card className="border-border bg-surface-1 overflow-hidden">
+                    <div className="px-4 py-3 border-b border-border flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-muted-foreground">
+                            {playerRosterRows.length} player{playerRosterRows.length === 1 ? "" : "s"} •{" "}
+                            {registeredAccountCount} signed up to ClubFlow
+                        </span>
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setIsInvitePlayersModalOpen(true)}
+                            className="h-7 px-2.5 text-xs font-bold gap-1.5"
+                        >
+                            <UserPlus className="h-3 w-3 text-brand" />
+                            Invite Squad to Sign Up
+                        </Button>
+                    </div>
+
+                    <div className="divide-y divide-border">
+                        {playerRosterRows.length === 0 ? (
+                            <div className="p-10 text-center text-xs text-muted-foreground">
+                                No matching players.
                             </div>
+                        ) : (
+                            playerRosterRows.map(row => (
+                                <div
+                                    key={row.player.id}
+                                    className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 hover:bg-surface-2/40 transition-colors"
+                                >
+                                    <div className="min-w-0 space-y-0.5">
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            <span className="text-sm font-bold text-foreground">
+                                                {row.player.first_name} {row.player.last_name}
+                                            </span>
+                                            {row.hasAccount ? (
+                                                <span className="px-2 py-0.5 rounded-full bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                                                    ✓ ClubFlow Account
+                                                </span>
+                                            ) : (
+                                                <button
+                                                    type="button"
+                                                    disabled={invitingPlayerId === row.player.id}
+                                                    onClick={() => handleCopyPersonalInvite(row.player, false)}
+                                                    className="px-2 py-0.5 rounded-full bg-surface-2 hover:bg-accent border border-border text-[10px] font-semibold text-muted-foreground hover:text-foreground cursor-pointer"
+                                                >
+                                                    {copiedInvitePlayerId === row.player.id
+                                                        ? "✓ Signup Link Copied"
+                                                        : invitingPlayerId === row.player.id
+                                                          ? "Creating..."
+                                                          : "+ Copy Signup Link"}
+                                                </button>
+                                            )}
+                                        </div>
+                                        <div className="text-xs text-muted-foreground flex items-center gap-2">
+                                            {row.unpaidCount > 0 ? (
+                                                <span className="font-bold text-amber-600 dark:text-amber-400">
+                                                    £{row.unpaidAmount.toFixed(2)} unpaid ({row.unpaidCount})
+                                                </span>
+                                            ) : (
+                                                <span>Up to date ✓</span>
+                                            )}
+                                            {row.paidAmount > 0 && (
+                                                <>
+                                                    <span>•</span>
+                                                    <span>£{row.paidAmount.toFixed(2)} paid</span>
+                                                </>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    <div className="flex items-center gap-1.5">
+                                        <Button
+                                            size="sm"
+                                            variant="outline"
+                                            onClick={() => handleCopyPlayerPortalLink(row.player.id)}
+                                            className="h-7 px-2.5 text-xs font-semibold gap-1"
+                                        >
+                                            {copiedPlayerLinkId === row.player.id ? (
+                                                <Check className="h-3 w-3 text-emerald-500" />
+                                            ) : (
+                                                <Copy className="h-3 w-3" />
+                                            )}
+                                            {copiedPlayerLinkId === row.player.id ? "Copied" : "Pay Link"}
+                                        </Button>
+                                        {!row.hasAccount && (
+                                            <Button
+                                                size="sm"
+                                                variant="ghost"
+                                                disabled={invitingPlayerId === row.player.id}
+                                                onClick={() => handleCopyPersonalInvite(row.player, true)}
+                                                className="h-7 px-2 text-xs font-semibold text-muted-foreground hover:text-foreground"
+                                                title="Send account invite on WhatsApp"
+                                            >
+                                                <MessageCircle className="h-3.5 w-3.5" />
+                                            </Button>
+                                        )}
+                                    </div>
+                                </div>
+                            ))
                         )}
-                    </CardContent>
+                    </div>
                 </Card>
             )}
 
-            {/* Compact 3-Stat Overview Strip */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <Card className="border-border bg-card shadow-xs">
-                    <CardContent className="p-4 flex items-center justify-between">
-                        <div>
-                            <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                                Unanswered Payments
-                            </p>
-                            <p className="text-2xl font-black text-amber-600 dark:text-amber-400 mt-1">
-                                {kpis.unpaidCount}{" "}
-                                <span className="text-sm font-bold text-muted-foreground">
-                                    (£{kpis.unpaidClubTotal.toFixed(2)})
-                                </span>
-                            </p>
-                            <p className="text-[11px] text-muted-foreground mt-0.5">
-                                {kpis.overdueCount > 0
-                                    ? `${kpis.overdueCount} past due date • auto-reminding`
-                                    : "Monitored automatically by due date"}
-                            </p>
-                        </div>
-                        <div className="h-10 w-10 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-600 dark:text-amber-400">
-                            <Clock className="h-5 w-5" />
-                        </div>
-                    </CardContent>
-                </Card>
+            {/* ===================================================================== */}
+            {/* MODAL 1: SHARE CUSTOM-AMOUNT PAYMENT LINK                             */}
+            {/* ===================================================================== */}
+            <Dialog open={isShareLinkModalOpen} onOpenChange={setIsShareLinkModalOpen}>
+                <DialogContent className="sm:max-w-[460px]">
+                    <DialogHeader>
+                        <DialogTitle className="flex items-center gap-2">
+                            <Link2 className="h-5 w-5 text-brand" /> Share Payment Link
+                        </DialogTitle>
+                        <DialogDescription className="text-xs">
+                            Give players a 1-tap link for an exact amount of your choosing (or let them enter an amount). No login required.
+                        </DialogDescription>
+                    </DialogHeader>
 
-                <Card className="border-border bg-card shadow-xs">
-                    <CardContent className="p-4 flex items-center justify-between">
-                        <div>
-                            <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                                Collected
-                            </p>
-                            <p className="text-2xl font-black text-emerald-600 dark:text-emerald-400 mt-1">
-                                £{kpis.paidClubTotal.toFixed(2)}
-                            </p>
-                            <p className="text-[11px] text-muted-foreground mt-0.5">
-                                {kpis.paidCount} payment{kpis.paidCount === 1 ? "" : "s"} settled
-                            </p>
-                        </div>
-                        <div className="h-10 w-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
-                            <Coins className="h-5 w-5" />
-                        </div>
-                    </CardContent>
-                </Card>
-
-                <Card className="border-border bg-card shadow-xs">
-                    <CardContent className="p-4 flex items-center justify-between">
-                        <div className="min-w-0">
-                            <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                                Receiving Account
-                            </p>
-                            <p className="text-sm font-bold text-foreground mt-1 truncate">
-                                {selectedAccountLabel || formattedPrimaryAccountLabel}
-                            </p>
+                    <div className="space-y-4 py-1">
+                        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-surface-2 border border-border">
                             <button
                                 type="button"
-                                onClick={() => setIsEditingAccountModal(true)}
-                                className="text-[11px] text-brand font-semibold hover:underline mt-0.5"
+                                onClick={() => setLinkMode("fixed")}
+                                className={`py-2 px-3 rounded-lg text-xs font-bold transition-all ${
+                                    linkMode === "fixed"
+                                        ? "bg-brand text-white shadow-2xs"
+                                        : "text-muted-foreground hover:text-foreground"
+                                }`}
                             >
-                                {onboardingComplete
-                                    ? `✓ Stripe Active • ${availableAccounts.length} Account(s)`
-                                    : "Configure Club Accounts →"}
+                                Set Exact Amount
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setLinkMode("open")}
+                                className={`py-2 px-3 rounded-lg text-xs font-bold transition-all ${
+                                    linkMode === "open"
+                                        ? "bg-brand text-white shadow-2xs"
+                                        : "text-muted-foreground hover:text-foreground"
+                                }`}
+                            >
+                                Player Chooses Amount
                             </button>
                         </div>
-                        <div className="h-10 w-10 rounded-xl bg-brand/15 border border-brand/30 flex items-center justify-center text-brand shrink-0">
-                            <Building2 className="h-5 w-5" />
-                        </div>
-                    </CardContent>
-                </Card>
-            </div>
 
-            {/* Clean View Switcher */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-                <div className="flex flex-wrap items-center gap-2">
-                    <button
-                        type="button"
-                        onClick={() => setActiveView("requests")}
-                        className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
-                            activeView === "requests"
-                                ? "bg-brand text-white shadow-xs"
-                                : "bg-surface-1 text-muted-foreground hover:text-foreground border border-border"
-                        }`}
-                    >
-                        <CreditCard className="h-4 w-4" />
-                        Payment Requests ({paymentGroups.length})
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => setActiveView("players")}
-                        className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
-                            activeView === "players"
-                                ? "bg-brand text-white shadow-xs"
-                                : "bg-surface-1 text-muted-foreground hover:text-foreground border border-border"
-                        }`}
-                    >
-                        <Users className="h-4 w-4" />
-                        By Player ({playerBalances.filter(b => b.unpaidCount > 0).length} owing)
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => setActiveView("presets")}
-                        className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
-                            activeView === "presets"
-                                ? "bg-brand text-white shadow-xs"
-                                : "bg-surface-1 text-muted-foreground hover:text-foreground border border-border"
-                        }`}
-                    >
-                        <Receipt className="h-4 w-4" />
-                        Saved Presets &amp; Card Sync
-                    </button>
-                </div>
-
-                <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setActiveSquadOnly(prev => !prev)}
-                    className={`text-xs font-semibold ${
-                        activeSquadOnly
-                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35"
-                            : "border-border text-muted-foreground"
-                    }`}
-                >
-                    {activeSquadOnly ? "✓ Active Squad Only" : "Including Former Players"}
-                </Button>
-            </div>
-
-            {/* ===================================================================== */}
-            {/* VIEW 1: SPOND-STYLE CREATE PAYMENT + GROUPED REQUESTS TRACKER         */}
-            {/* ===================================================================== */}
-            {activeView === "requests" && (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                    {/* Left Column: Dead-Simple Spond-Style Payment Creator */}
-                    <Card className="lg:col-span-5 border-border h-fit">
-                        <CardHeader className="pb-3 border-b border-border bg-surface-1/50">
-                            <CardTitle className="text-base font-bold flex items-center gap-2">
-                                <Plus className="h-4 w-4 text-brand" /> New Payment Request
-                            </CardTitle>
-                            <CardDescription className="text-xs">
-                                Set what it&apos;s for, required or optional, due date, account, price, and players.
-                            </CardDescription>
-                        </CardHeader>
-                        <CardContent className="pt-4">
-                            <form onSubmit={handleCreatePaymentRequests} className="space-y-4">
-                                {/* 1. Required vs Optional Toggle */}
-                                <div className="space-y-1.5">
-                                    <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                                        1. Payment Type
-                                    </Label>
-                                    <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-surface-1 border border-border">
+                        {linkMode === "fixed" && (
+                            <div className="space-y-3">
+                                <div className="flex flex-wrap gap-1.5">
+                                    {fineRules.slice(0, 5).map(r => (
                                         <button
+                                            key={r.id}
                                             type="button"
-                                            onClick={() => setRequirement("required")}
-                                            className={`py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                                                requirement === "required"
-                                                    ? "bg-brand text-white shadow-xs"
-                                                    : "text-muted-foreground hover:text-foreground"
-                                            }`}
+                                            onClick={() => {
+                                                setLinkReason(r.title);
+                                                setLinkAmount(String(r.amount));
+                                            }}
+                                            className="px-2.5 py-1 rounded-full border border-border bg-surface-1 hover:border-brand/50 text-[11px] font-semibold text-foreground cursor-pointer"
                                         >
-                                            Required
+                                            {r.emoji} {r.title} (£{r.amount})
                                         </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => setRequirement("optional")}
-                                            className={`py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                                                requirement === "optional"
-                                                    ? "bg-sky-600 text-white shadow-xs"
-                                                    : "text-muted-foreground hover:text-foreground"
-                                            }`}
-                                        >
-                                            Optional
-                                        </button>
-                                    </div>
-                                    <p className="text-[11px] text-muted-foreground">
-                                        {requirement === "required"
-                                            ? "Players must pay — unanswered players get automatic reminders."
-                                            : "Players can either pay or tap Decline (ideal for kit orders or socials)."}
-                                    </p>
+                                    ))}
                                 </div>
 
-                                {/* 2. What the payment is for + Quick Chips */}
-                                <div className="space-y-2">
-                                    <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                                        2. What is the payment for?
-                                    </Label>
-                                    <Input
-                                        type="text"
-                                        value={description}
-                                        onChange={e => setDescription(e.target.value)}
-                                        placeholder="e.g. Saturday Match Sub, November Subs, Training Top..."
-                                        className="h-10 text-xs font-medium"
-                                        required
-                                    />
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                        {dynamicQuickPresets.map(p => (
-                                            <span
-                                                key={p.id}
-                                                className="inline-flex items-center rounded-full border border-border bg-surface-1/70 text-[11px] font-semibold text-muted-foreground hover:border-brand/50 transition-colors"
-                                            >
-                                                <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                        setDescription(p.title);
-                                                        setBasePrice(String(p.amount));
-                                                        setRequirement(p.req);
-                                                    }}
-                                                    className="pl-2.5 pr-1.5 py-1 hover:text-foreground cursor-pointer"
-                                                >
-                                                    {p.label} (£{p.amount})
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={e => {
-                                                        e.stopPropagation();
-                                                        handleDeleteRule(p.id);
-                                                    }}
-                                                    title={`Delete "${p.label}" preset`}
-                                                    aria-label={`Delete ${p.label} preset`}
-                                                    className="pr-2 pl-0.5 py-1 text-muted-foreground/70 hover:text-rose-500 transition-colors cursor-pointer"
-                                                >
-                                                    <X className="h-3 w-3" />
-                                                </button>
-                                            </span>
-                                        ))}
+                                <div className="grid grid-cols-3 gap-3">
+                                    <div className="col-span-1 space-y-1.5">
+                                        <Label className="text-xs font-semibold">Amount (£)</Label>
+                                        <Input
+                                            type="number"
+                                            step="0.50"
+                                            min="0.50"
+                                            value={linkAmount}
+                                            onChange={e => setLinkAmount(e.target.value)}
+                                            className="h-10 text-sm font-black"
+                                        />
+                                    </div>
+                                    <div className="col-span-2 space-y-1.5">
+                                        <Label className="text-xs font-semibold">What is it for?</Label>
+                                        <Input
+                                            type="text"
+                                            value={linkReason}
+                                            onChange={e => setLinkReason(e.target.value)}
+                                            placeholder="e.g. Saturday Match Sub"
+                                            className="h-10 text-xs font-medium"
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        <div className="rounded-xl bg-surface-2/70 border border-border p-3 space-y-2">
+                            <div className="text-[11px] font-semibold text-muted-foreground break-all">
+                                {generatedCustomPayLink}
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => {
+                                        navigator.clipboard.writeText(generatedCustomPayLink);
+                                        setCopiedCustomLink(true);
+                                        setTimeout(() => setCopiedCustomLink(false), 2200);
+                                    }}
+                                    className="h-9 text-xs font-bold gap-1.5"
+                                >
+                                    {copiedCustomLink ? (
+                                        <>
+                                            <Check className="h-3.5 w-3.5 text-emerald-500" />
+                                            Copied!
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Copy className="h-3.5 w-3.5" />
+                                            Copy Link
+                                        </>
+                                    )}
+                                </Button>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    onClick={() => {
+                                        const header =
+                                            linkMode === "fixed" && linkReason.trim()
+                                                ? `⚽ *${settings.name || "Club"} — ${linkReason.trim()} (£${Number(linkAmount || 0).toFixed(2)})*`
+                                                : `⚽ *${settings.name || "Club"} — Pay Subs & Fines*`;
+                                        const msg = `${header}\n\nTap below, choose your name, and pay in 1 tap (Apple Pay, Google Pay, or Card):\n🔗 ${generatedCustomPayLink}`;
+                                        window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank");
+                                    }}
+                                    className="h-9 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold gap-1.5"
+                                >
+                                    <Share2 className="h-3.5 w-3.5" />
+                                    Send to WhatsApp
+                                </Button>
+                            </div>
+                        </div>
+                    </div>
+                </DialogContent>
+            </Dialog>
+
+            {/* ===================================================================== */}
+            {/* MODAL 2: CLEAN SPOND-STYLE REQUEST PAYMENT                            */}
+            {/* ===================================================================== */}
+            <Dialog open={isRequestModalOpen} onOpenChange={setIsRequestModalOpen}>
+                <DialogContent className="sm:max-w-[500px] max-h-[90vh] overflow-y-auto">
+                    <DialogHeader>
+                        <DialogTitle className="flex items-center gap-2">
+                            <Plus className="h-5 w-5 text-brand" /> Request Payment
+                        </DialogTitle>
+                        <DialogDescription className="text-xs">
+                            Choose what it&apos;s for, set the amount, and select who owes it.
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    <form onSubmit={handleCreatePaymentRequests} className="space-y-4 py-1">
+                        {/* Quick Presets */}
+                        <div className="flex flex-wrap gap-1.5">
+                            {fineRules.slice(0, 6).map(r => (
+                                <button
+                                    key={r.id}
+                                    type="button"
+                                    onClick={() => {
+                                        setDescription(`${r.emoji} ${r.title}`);
+                                        setBasePrice(String(r.amount));
+                                    }}
+                                    className="px-2.5 py-1 rounded-full border border-border bg-surface-1 hover:border-brand/50 text-[11px] font-semibold text-foreground cursor-pointer"
+                                >
+                                    {r.emoji} {r.title} (£{r.amount})
+                                </button>
+                            ))}
+                        </div>
+
+                        {/* Reason + Amount */}
+                        <div className="grid grid-cols-3 gap-3">
+                            <div className="col-span-2 space-y-1.5">
+                                <Label className="text-xs font-semibold">What is it for?</Label>
+                                <Input
+                                    type="text"
+                                    value={description}
+                                    onChange={e => setDescription(e.target.value)}
+                                    placeholder="e.g. Saturday Match Sub"
+                                    className="h-10 text-xs font-medium"
+                                    required
+                                />
+                            </div>
+                            <div className="col-span-1 space-y-1.5">
+                                <Label className="text-xs font-semibold">Amount (£)</Label>
+                                <Input
+                                    type="number"
+                                    step="0.50"
+                                    min="0.50"
+                                    value={basePrice}
+                                    onChange={e => setBasePrice(e.target.value)}
+                                    className="h-10 text-sm font-black"
+                                    required
+                                />
+                            </div>
+                        </div>
+
+                        {/* Player Selection (Whole Squad, From Match/Training Event, or Individual) */}
+                        <div className="space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                                <Label className="text-xs font-semibold">
+                                    Who pays? ({selectedPlayerIds.length} selected)
+                                </Label>
+                                <div className="flex items-center gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={handleSelectAllFilteredPlayers}
+                                        className="text-xs font-bold text-brand hover:underline"
+                                    >
+                                        {filteredPickerPlayers.length > 0 &&
+                                        filteredPickerPlayers.every(p => selectedPlayerIds.includes(p.id))
+                                            ? "Unselect All"
+                                            : `Whole Squad (${filteredPickerPlayers.length})`}
+                                    </button>
+                                    {selectedPlayerIds.length > 0 && (
                                         <button
                                             type="button"
-                                            onClick={() => setShowFinePresetsDrawer(prev => !prev)}
-                                            className="px-2.5 py-1 rounded-full text-[11px] font-semibold text-brand hover:underline cursor-pointer"
+                                            onClick={() => setSelectedPlayerIds([])}
+                                            className="text-xs text-muted-foreground hover:text-foreground underline"
                                         >
-                                            {showFinePresetsDrawer ? "Hide Presets" : "+ Saved Presets"}
+                                            Clear
                                         </button>
-                                    </div>
-
-                                    {showFinePresetsDrawer && (
-                                        <div className="space-y-2 p-2.5 rounded-xl bg-surface-1/60 border border-border">
-                                            <div className="flex items-center justify-between gap-2 px-0.5">
-                                                <span className="text-[11px] font-bold text-muted-foreground">
-                                                    Saved Presets ({fineRules.length})
-                                                </span>
-                                                <button
-                                                    type="button"
-                                                    onClick={handleOpenNewRule}
-                                                    className="text-[11px] font-bold text-brand hover:underline cursor-pointer"
-                                                >
-                                                    + New Preset
-                                                </button>
-                                            </div>
-                                            {fineRules.length === 0 ? (
-                                                <p className="text-[11px] text-muted-foreground text-center py-3">
-                                                    No saved presets yet. Click <strong>+ New Preset</strong> to create one.
-                                                </p>
-                                            ) : (
-                                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-44 overflow-y-auto">
-                                                    {fineRules.map(rule => (
-                                                        <div
-                                                            key={rule.id}
-                                                            className="flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg border border-border bg-background hover:border-brand/60 text-[11px]"
-                                                        >
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => {
-                                                                    setDescription(`${rule.emoji} ${rule.title}`);
-                                                                    setBasePrice(String(rule.amount));
-                                                                    setShowFinePresetsDrawer(false);
-                                                                }}
-                                                                className="flex items-center justify-between gap-1.5 flex-1 min-w-0 text-left cursor-pointer"
-                                                            >
-                                                                <span className="truncate">
-                                                                    {rule.emoji} {rule.title}
-                                                                </span>
-                                                                <span className="font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
-                                                                    £{rule.amount}
-                                                                </span>
-                                                            </button>
-                                                            <div className="flex items-center gap-0.5 shrink-0 border-l border-border pl-1">
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => handleOpenEditRule(rule)}
-                                                                    title="Edit preset"
-                                                                    className="p-1 text-muted-foreground hover:text-foreground cursor-pointer"
-                                                                >
-                                                                    <Pencil className="h-3 w-3" />
-                                                                </button>
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => handleDeleteRule(rule.id)}
-                                                                    title="Delete preset"
-                                                                    className="p-1 text-muted-foreground hover:text-rose-500 cursor-pointer"
-                                                                >
-                                                                    <Trash2 className="h-3 w-3" />
-                                                                </button>
-                                                            </div>
-                                                        </div>
-                                                    ))}
-                                                </div>
-                                            )}
-                                        </div>
                                     )}
                                 </div>
+                            </div>
 
-                                {/* 3. Price, Due Date & Account */}
-                                <div className="space-y-3">
+                            {eventOptions.length > 0 && (
+                                <select
+                                    defaultValue=""
+                                    onChange={e => {
+                                        handleSelectFromEvent(e.target.value);
+                                        e.target.value = "";
+                                    }}
+                                    className="flex h-8 w-full rounded-lg border border-border bg-surface-1 px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+                                >
+                                    <option value="">⚡ Pick players from a recent Match or Training...</option>
+                                    {eventOptions.map(ev => (
+                                        <option key={ev.id} value={ev.id}>
+                                            {ev.label}
+                                        </option>
+                                    ))}
+                                </select>
+                            )}
+
+                            <div className="relative">
+                                <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-2.5" />
+                                <Input
+                                    type="text"
+                                    placeholder="Search squad..."
+                                    value={playerPickerSearch}
+                                    onChange={e => setPlayerPickerSearch(e.target.value)}
+                                    className="h-8 pl-8 text-xs"
+                                />
+                            </div>
+
+                            <div className="divide-y divide-border max-h-48 overflow-y-auto rounded-xl border border-border bg-surface-1/40">
+                                {filteredPickerPlayers.length === 0 ? (
+                                    <p className="p-4 text-center text-xs text-muted-foreground">No players found.</p>
+                                ) : (
+                                    filteredPickerPlayers.map(p => {
+                                        const checked = selectedPlayerIds.includes(p.id);
+                                        return (
+                                            <button
+                                                key={p.id}
+                                                type="button"
+                                                onClick={() => togglePlayerSelection(p.id)}
+                                                className={`w-full px-3 py-2 text-xs text-left transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                                                    checked
+                                                        ? "bg-brand/10 text-foreground font-bold"
+                                                        : "hover:bg-surface-1 text-foreground"
+                                                }`}
+                                            >
+                                                <div className="flex items-center gap-2 min-w-0">
+                                                    <div
+                                                        className={`h-4 w-4 rounded flex items-center justify-center border shrink-0 ${
+                                                            checked
+                                                                ? "bg-brand border-brand text-white"
+                                                                : "border-muted-foreground/40 bg-background"
+                                                        }`}
+                                                    >
+                                                        {checked && <Check className="h-3 w-3" />}
+                                                    </div>
+                                                    <span className="truncate">
+                                                        {p.first_name} {p.last_name}
+                                                    </span>
+                                                    {p.position && (
+                                                        <span className="text-[10px] text-muted-foreground font-normal">
+                                                            {p.position}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                {(p.user_id || p.email) && (
+                                                    <Mail className="h-3 w-3 text-emerald-500 shrink-0" />
+                                                )}
+                                            </button>
+                                        );
+                                    })
+                                )}
+                            </div>
+                        </div>
+
+                        {/* Progressive Disclosure for Due Date, Optional vs Mandatory, Fee Split */}
+                        <div className="space-y-2.5">
+                            <button
+                                type="button"
+                                onClick={() => setShowMoreRequestOptions(v => !v)}
+                                className="text-xs font-bold text-muted-foreground hover:text-foreground flex items-center gap-1"
+                            >
+                                {showMoreRequestOptions ? (
+                                    <>
+                                        Hide extra options <ChevronUp className="h-3.5 w-3.5" />
+                                    </>
+                                ) : (
+                                    <>
+                                        Due date, optional/mandatory &amp; fee settings{" "}
+                                        <ChevronDown className="h-3.5 w-3.5" />
+                                    </>
+                                )}
+                            </button>
+
+                            {showMoreRequestOptions && (
+                                <div className="rounded-xl border border-border bg-surface-1 p-3 space-y-3 text-xs">
                                     <div className="grid grid-cols-2 gap-3">
-                                        <div className="space-y-1.5">
-                                            <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                                                3. Price (£)
-                                            </Label>
-                                            <Input
-                                                type="number"
-                                                step="0.50"
-                                                min="0.50"
-                                                value={basePrice}
-                                                onChange={e => setBasePrice(e.target.value)}
-                                                className="h-10 text-sm font-black"
-                                                required
-                                            />
-                                        </div>
-                                        <div className="space-y-1.5">
-                                            <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
-                                                <Calendar className="h-3 w-3" /> Due Date
-                                            </Label>
+                                        <div className="space-y-1">
+                                            <Label className="text-[11px] font-semibold">Due Date</Label>
                                             <Input
                                                 type="date"
                                                 value={dueDate}
                                                 onChange={e => setDueDate(e.target.value)}
-                                                className="h-10 text-xs"
-                                                required
+                                                className="h-9 text-xs"
                                             />
                                         </div>
-                                    </div>
-
-                                    <div className="space-y-1.5">
-                                        <div className="flex items-center justify-between">
-                                            <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                                                4. Account Receiving Payment
-                                            </Label>
-                                            <button
-                                                type="button"
-                                                onClick={() => setIsEditingAccountModal(true)}
-                                                className="text-[11px] font-semibold text-brand hover:underline"
+                                        <div className="space-y-1">
+                                            <Label className="text-[11px] font-semibold">Requirement</Label>
+                                            <select
+                                                value={requirement}
+                                                onChange={e =>
+                                                    setRequirement(e.target.value as "required" | "optional")
+                                                }
+                                                className="flex h-9 w-full rounded-md border border-border bg-background px-2.5 text-xs font-semibold"
                                             >
-                                                + Manage Accounts
-                                            </button>
-                                        </div>
-                                        <select
-                                            value={selectedAccountLabel}
-                                            onChange={e => setSelectedAccountLabel(e.target.value)}
-                                            className="flex h-10 w-full rounded-lg border border-border bg-background px-3 text-xs font-semibold text-foreground"
-                                        >
-                                            {availableAccounts.map(acct => (
-                                                <option key={acct} value={acct}>
-                                                    {acct}
-                                                </option>
-                                            ))}
-                                        </select>
-                                    </div>
-                                </div>
-
-                                {/* 5. Select Signed-Up Players */}
-                                <div className="space-y-2 pt-1">
-                                    <div className="flex items-center justify-between gap-2">
-                                        <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                                            5. Players ({selectedPlayerIds.length} selected)
-                                        </Label>
-                                        <div className="flex items-center gap-2">
-                                            <button
-                                                type="button"
-                                                onClick={handleSelectAllFilteredPlayers}
-                                                className="text-[11px] font-semibold text-brand hover:underline"
-                                            >
-                                                {filteredPickerPlayers.length > 0 &&
-                                                filteredPickerPlayers.every(p => selectedPlayerIds.includes(p.id))
-                                                    ? "Unselect All"
-                                                    : `Select All (${filteredPickerPlayers.length})`}
-                                            </button>
-                                            {selectedPlayerIds.length > 0 && (
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setSelectedPlayerIds([])}
-                                                    className="text-[11px] text-muted-foreground hover:text-foreground underline"
-                                                >
-                                                    Clear
-                                                </button>
-                                            )}
+                                                <option value="required">Mandatory</option>
+                                                <option value="optional">Optional (can decline)</option>
+                                            </select>
                                         </div>
                                     </div>
 
-                                    {eventOptions.length > 0 && (
-                                        <select
-                                            defaultValue=""
-                                            onChange={e => {
-                                                handleSelectFromEvent(e.target.value);
-                                                e.target.value = "";
-                                            }}
-                                            className="flex h-8 w-full rounded-lg border border-border bg-surface-1/70 px-2.5 text-[11px] font-medium text-muted-foreground hover:text-foreground"
-                                        >
-                                            <option value="">
-                                                ⚡ Quick-select players from a Match or Training session...
-                                            </option>
-                                            {eventOptions.map(ev => (
-                                                <option key={ev.id} value={ev.id}>
-                                                    {ev.label}
-                                                </option>
-                                            ))}
-                                        </select>
+                                    {availableAccounts.length > 1 && (
+                                        <div className="space-y-1">
+                                            <Label className="text-[11px] font-semibold">Receiving Pot</Label>
+                                            <select
+                                                value={selectedAccountLabel}
+                                                onChange={e => setSelectedAccountLabel(e.target.value)}
+                                                className="flex h-9 w-full rounded-md border border-border bg-background px-2.5 text-xs"
+                                            >
+                                                {availableAccounts.map(acct => (
+                                                    <option key={acct} value={acct}>
+                                                        {acct}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
                                     )}
 
-                                    <div className="relative">
-                                        <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-2.5" />
-                                        <Input
-                                            type="text"
-                                            placeholder="Search signed-up players..."
-                                            value={playerPickerSearch}
-                                            onChange={e => setPlayerPickerSearch(e.target.value)}
-                                            className="h-8 pl-8 text-xs"
-                                        />
-                                    </div>
-
-                                    <div className="divide-y divide-border max-h-52 overflow-y-auto rounded-xl border border-border bg-surface-1/30">
-                                        {filteredPickerPlayers.length === 0 ? (
-                                            <p className="p-4 text-center text-xs text-muted-foreground">
-                                                No players found.
-                                            </p>
-                                        ) : (
-                                            filteredPickerPlayers.map(p => {
-                                                const checked = selectedPlayerIds.includes(p.id);
-                                                const hasEmail = Boolean(p.email?.trim());
-                                                return (
-                                                    <button
-                                                        key={p.id}
-                                                        type="button"
-                                                        onClick={() => togglePlayerSelection(p.id)}
-                                                        className={`w-full px-3 py-2 text-xs text-left transition-colors cursor-pointer flex items-center justify-between gap-2 ${
-                                                            checked
-                                                                ? "bg-brand/10 text-foreground font-bold"
-                                                                : "hover:bg-surface-1 text-foreground"
-                                                        }`}
-                                                    >
-                                                        <div className="flex items-center gap-2 min-w-0">
-                                                            <div
-                                                                className={`h-4 w-4 rounded flex items-center justify-center border shrink-0 ${
-                                                                    checked
-                                                                        ? "bg-brand border-brand text-white"
-                                                                        : "border-muted-foreground/40 bg-background"
-                                                                }`}
-                                                            >
-                                                                {checked && <Check className="h-3 w-3" />}
-                                                            </div>
-                                                            <span className="truncate">
-                                                                {p.first_name} {p.last_name}
-                                                            </span>
-                                                            {p.position && (
-                                                                <span className="text-[10px] text-muted-foreground font-normal shrink-0">
-                                                                    {p.position}
-                                                                </span>
-                                                            )}
-                                                        </div>
-                                                        {hasEmail && (
-                                                            <span
-                                                                title="Email connected — receives automatic notification & reminders"
-                                                                className="text-[10px] text-emerald-600 dark:text-emerald-400 flex items-center gap-0.5 shrink-0"
-                                                            >
-                                                                <Mail className="h-3 w-3" />
-                                                            </span>
-                                                        )}
-                                                    </button>
-                                                );
-                                            })
-                                        )}
-                                    </div>
-                                </div>
-
-                                {/* Compact Fee & Auto-Reminder Controls */}
-                                <div className="rounded-xl border border-border bg-surface-1/60 p-3 space-y-2.5 text-xs">
-                                    <label className="flex items-start gap-2.5 cursor-pointer">
-                                        <input
-                                            type="checkbox"
-                                            checked={autoNotifyPlayers}
-                                            onChange={e => setAutoNotifyPlayers(e.target.checked)}
-                                            className="mt-0.5 rounded border-border accent-emerald-600"
-                                        />
-                                        <span className="leading-snug">
-                                            <strong className="text-foreground block">
-                                                Send &ldquo;Unanswered Payment&rdquo; alert &amp; auto-reminders
-                                            </strong>
-                                            <span className="text-[11px] text-muted-foreground">
-                                                Notifies players immediately and auto-nudges unpaid players around the due date.
-                                            </span>
-                                        </span>
-                                    </label>
-
-                                    <div className="border-t border-border pt-2 flex items-center justify-between text-[11px] text-muted-foreground">
+                                    <div className="flex items-center justify-between pt-1 border-t border-border text-[11px] text-muted-foreground">
                                         <span>
-                                            Club gets{" "}
+                                            Club receives{" "}
                                             <strong className="text-emerald-600 dark:text-emerald-400">
                                                 £{currentPreviewBreakdown.clubNetReceived.toFixed(2)}
                                             </strong>{" "}
@@ -2222,661 +2784,300 @@ export default function PlayerPaymentsPage() {
                                             onClick={() =>
                                                 setFeeCoverage(prev => (prev === "player" ? "club" : "player"))
                                             }
-                                            className="text-brand font-semibold hover:underline"
+                                            className="text-brand font-bold hover:underline"
                                         >
                                             {feeCoverage === "player" ? "Player pays fee" : "Club absorbs fee"}
                                         </button>
                                     </div>
                                 </div>
+                            )}
+                        </div>
 
+                        <Button
+                            type="submit"
+                            disabled={creating || selectedPlayerIds.length === 0}
+                            className="w-full h-10 bg-brand hover:bg-brand/90 text-white font-bold text-xs"
+                        >
+                            {creating
+                                ? "Creating..."
+                                : selectedPlayerIds.length > 0
+                                  ? `Send Request to ${selectedPlayerIds.length} Player${
+                                        selectedPlayerIds.length === 1 ? "" : "s"
+                                    } (£${Number(basePrice || 0).toFixed(2)})`
+                                  : "Select Players Above"}
+                        </Button>
+                    </form>
+                </DialogContent>
+            </Dialog>
+
+            {/* ===================================================================== */}
+            {/* MODAL 3: INVITE PLAYERS TO SIGN UP TO CLUBFLOW (SPOND-STYLE)          */}
+            {/* ===================================================================== */}
+            <Dialog open={isInvitePlayersModalOpen} onOpenChange={setIsInvitePlayersModalOpen}>
+                <DialogContent className="sm:max-w-[460px]">
+                    <DialogHeader>
+                        <DialogTitle className="flex items-center gap-2">
+                            <UserPlus className="h-5 w-5 text-brand" /> Invite Players to ClubFlow
+                        </DialogTitle>
+                        <DialogDescription className="text-xs">
+                            Share one group link in your squad WhatsApp chat — players pick their name, create their login, and can pay subs/fines and RSVP from their own account.
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    <div className="space-y-4 py-1">
+                        <div className="rounded-xl bg-surface-2/70 border border-border p-3.5 space-y-2.5">
+                            <div className="text-xs font-bold text-foreground">
+                                Squad Group Signup Link ({registeredAccountCount}/{eligiblePlayers.length} signed up)
+                            </div>
+                            <div className="text-[11px] text-muted-foreground break-all">
+                                {loadingSignupUrl
+                                    ? "Generating secure squad link..."
+                                    : clubSignupUrl || "Tap Copy Link below to generate"}
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
                                 <Button
-                                    type="submit"
-                                    disabled={creating || selectedPlayerIds.length === 0}
-                                    className="w-full h-11 bg-brand hover:bg-brand/90 text-white font-bold text-xs shadow-sm"
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={async () => {
+                                        const url = await ensureClubSignupLink();
+                                        if (url) {
+                                            navigator.clipboard.writeText(url);
+                                            setCopiedSignupUrl(true);
+                                            setTimeout(() => setCopiedSignupUrl(false), 2200);
+                                        }
+                                    }}
+                                    className="h-9 text-xs font-bold gap-1.5"
                                 >
-                                    {creating
-                                        ? "Sending Payment Request..."
-                                        : selectedPlayerIds.length > 0
-                                        ? `Send ${
-                                              requirement === "optional" ? "Optional" : "Required"
-                                          } Payment to ${selectedPlayerIds.length} Player${
-                                              selectedPlayerIds.length === 1 ? "" : "s"
-                                          }${
-                                              autoNotifyPlayers && selectedWithEmailCount > 0
-                                                  ? ` (${selectedWithEmailCount} auto-emailed)`
-                                                  : ""
-                                          }`
-                                        : "Select Players to Send Request"}
+                                    {copiedSignupUrl ? (
+                                        <>
+                                            <Check className="h-3.5 w-3.5 text-emerald-500" />
+                                            Copied!
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Copy className="h-3.5 w-3.5" />
+                                            Copy Group Link
+                                        </>
+                                    )}
                                 </Button>
-                            </form>
-                        </CardContent>
-                    </Card>
-
-                    {/* Right Column: Spond-Style Grouped Payment Cards */}
-                    <div className="lg:col-span-7 space-y-4">
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5">
-                                {(["ALL", "OPEN", "SETTLED"] as const).map(st => (
-                                    <button
-                                        key={st}
-                                        type="button"
-                                        onClick={() => setGroupStatusFilter(st)}
-                                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
-                                            groupStatusFilter === st
-                                                ? "bg-foreground text-background"
-                                                : "bg-surface-1 text-muted-foreground hover:text-foreground border border-border"
-                                        }`}
-                                    >
-                                        {st === "ALL"
-                                            ? `All (${paymentGroups.length})`
-                                            : st === "OPEN"
-                                            ? `Has Unanswered (${
-                                                  paymentGroups.filter(g => g.unansweredItems.length > 0).length
-                                              })`
-                                            : `All Paid (${
-                                                  paymentGroups.filter(g => g.unansweredItems.length === 0).length
-                                              })`}
-                                    </button>
-                                ))}
-                            </div>
-
-                            <div className="relative sm:w-56">
-                                <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-2.5" />
-                                <Input
-                                    type="text"
-                                    placeholder="Search payment or player..."
-                                    value={ledgerSearch}
-                                    onChange={e => setLedgerSearch(e.target.value)}
-                                    className="h-8 pl-8 text-xs"
-                                />
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    onClick={async () => {
+                                        const url = await ensureClubSignupLink();
+                                        if (!url) return;
+                                        const msg = `⚽ *${settings.name || "Club"} — Join Our ClubFlow Squad*\n\nTap below, select your name, and set up your player account for match/training availability and subs & fines:\n🔗 ${url}`;
+                                        window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank");
+                                    }}
+                                    className="h-9 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold gap-1.5"
+                                >
+                                    <Share2 className="h-3.5 w-3.5" />
+                                    Share to WhatsApp
+                                </Button>
                             </div>
                         </div>
 
-                        {filteredPaymentGroups.length === 0 ? (
-                            <Card className="border-border">
-                                <CardContent className="py-14 text-center space-y-2">
-                                    <CreditCard className="h-10 w-10 text-muted-foreground/50 mx-auto" />
-                                    <p className="text-sm font-bold text-foreground">No payment requests yet</p>
-                                    <p className="text-xs text-muted-foreground max-w-sm mx-auto">
-                                        Create a payment request on the left — selected players will get an instant 1-tap link to pay by saved card, Apple Pay, or Google Pay.
-                                    </p>
-                                </CardContent>
-                            </Card>
-                        ) : (
-                            filteredPaymentGroups.map(group => {
-                                const isExpanded = Boolean(expandedGroupKeys[group.groupKey]);
-                                const subFilter = groupMemberFilter[group.groupKey] || "ALL";
-                                const visibleMembers = group.items.filter(item => {
-                                    const m = parsePaymentDescription(item.description);
-                                    if (subFilter === "Unanswered") return item.status === "Unpaid";
-                                    if (subFilter === "Paid") return item.status === "Paid";
-                                    if (subFilter === "Declined") return item.status === "Void" && m.declined;
-                                    return true;
-                                });
-
-                                return (
-                                    <Card
-                                        key={group.groupKey}
-                                        className="border-border bg-card overflow-hidden shadow-2xs"
-                                    >
-                                        <div className="p-4 space-y-3">
-                                            {/* Top Row: Title, Badges & Price */}
-                                            <div className="flex items-start justify-between gap-3">
-                                                <div className="space-y-1 min-w-0">
-                                                    <div className="flex items-center gap-2 flex-wrap">
-                                                        <h3 className="font-bold text-base text-foreground">
-                                                            {group.title}
-                                                        </h3>
-                                                        <Badge
-                                                            variant="outline"
-                                                            className={
-                                                                group.requirement === "optional"
-                                                                    ? "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/35 text-[10px] font-bold"
-                                                                    : "bg-surface-1 text-foreground border-border text-[10px] font-bold"
-                                                            }
-                                                        >
-                                                            {group.requirement === "optional"
-                                                                ? "Optional"
-                                                                : "Required"}
-                                                        </Badge>
-                                                        {group.unansweredItems.length === 0 ? (
-                                                            <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35 text-[10px] font-bold">
-                                                                ✓ All Settled
-                                                            </Badge>
-                                                        ) : group.isOverdue ? (
-                                                            <Badge className="bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/35 text-[10px] font-bold">
-                                                                Overdue ({group.unansweredItems.length} Unanswered)
-                                                            </Badge>
-                                                        ) : (
-                                                            <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35 text-[10px] font-bold">
-                                                                {group.unansweredItems.length} Unanswered
-                                                            </Badge>
-                                                        )}
-                                                    </div>
-
-                                                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                                                        {group.dueDate && (
-                                                            <span
-                                                                className={
-                                                                    group.isOverdue
-                                                                        ? "text-rose-500 font-bold"
-                                                                        : "font-medium text-foreground/80"
-                                                                }
-                                                            >
-                                                                Due{" "}
-                                                                {new Date(
-                                                                    group.dueDate + "T12:00:00Z"
-                                                                ).toLocaleDateString("en-GB", {
-                                                                    day: "numeric",
-                                                                    month: "short",
-                                                                    year: "numeric",
-                                                                })}
-                                                            </span>
-                                                        )}
-                                                        <span>•</span>
-                                                        <span className="truncate max-w-[230px]">
-                                                            {group.accountLabel}
-                                                        </span>
-                                                        {group.lastReminderAt && group.unansweredItems.length > 0 && (
-                                                            <>
-                                                                <span>•</span>
-                                                                <span className="text-[11px]">
-                                                                    Last notified{" "}
-                                                                    {new Date(group.lastReminderAt).toLocaleDateString(
-                                                                        "en-GB",
-                                                                        { day: "numeric", month: "short" }
-                                                                    )}
-                                                                </span>
-                                                            </>
-                                                        )}
-                                                    </div>
-                                                </div>
-
-                                                <div className="text-right shrink-0">
-                                                    <span className="text-lg font-black text-foreground block">
-                                                        £{group.unitPrice.toFixed(2)}
-                                                    </span>
-                                                    <span className="text-[10px] text-muted-foreground block">
-                                                        per player
-                                                    </span>
-                                                </div>
-                                            </div>
-
-                                            {/* Progress Bar + Paid vs Unanswered Counts */}
-                                            <div className="space-y-1.5">
-                                                <div className="flex items-center justify-between text-xs">
-                                                    <div className="flex items-center gap-3 font-semibold">
-                                                        <span className="text-emerald-600 dark:text-emerald-400">
-                                                            {group.paidItems.length} Paid
-                                                        </span>
-                                                        <span className="text-amber-600 dark:text-amber-400">
-                                                            {group.unansweredItems.length} Unanswered
-                                                        </span>
-                                                        {group.declinedItems.length > 0 && (
-                                                            <span className="text-muted-foreground">
-                                                                {group.declinedItems.length} Declined
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                    <span className="text-xs font-bold text-foreground">
-                                                        £{group.collectedAmount.toFixed(2)} / £
-                                                        {group.expectedAmount.toFixed(2)}
-                                                    </span>
-                                                </div>
-                                                <div className="h-2 w-full rounded-full bg-surface-1 overflow-hidden border border-border/60">
-                                                    <div
-                                                        className="h-full bg-emerald-500 transition-all duration-300"
-                                                        style={{ width: `${group.progressPct}%` }}
-                                                    />
-                                                </div>
-                                            </div>
-
-                                            {/* Action Bar */}
-                                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                                                <div className="flex flex-wrap items-center gap-1.5">
-                                                    {group.unansweredItems.length > 0 && (
-                                                        <Button
-                                                            size="sm"
-                                                            variant="outline"
-                                                            disabled={remindingGroupKey === group.groupKey}
-                                                            onClick={() =>
-                                                                handleRemindPayments(
-                                                                    group.unansweredItems.map(i => i.id),
-                                                                    group.groupKey
-                                                                )
-                                                            }
-                                                            className="h-8 text-xs font-bold gap-1.5 border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10"
-                                                        >
-                                                            <Bell className="h-3.5 w-3.5" />
-                                                            {remindingGroupKey === group.groupKey
-                                                                ? "Sending..."
-                                                                : `Remind Unanswered (${group.unansweredItems.length})`}
-                                                        </Button>
-                                                    )}
-                                                    <Button
-                                                        size="sm"
-                                                        variant="outline"
-                                                        onClick={() => handleCopyGroupWhatsApp(group)}
-                                                        className="h-8 text-xs font-semibold gap-1.5"
-                                                    >
-                                                        <Share2 className="h-3.5 w-3.5" />
-                                                        {copiedGroupKey === group.groupKey
-                                                            ? "✓ Copied"
-                                                            : "WhatsApp Summary"}
-                                                    </Button>
-                                                </div>
-
-                                                <div className="flex items-center gap-1">
-                                                    <Button
-                                                        size="sm"
-                                                        variant="ghost"
-                                                        onClick={() =>
-                                                            setExpandedGroupKeys(prev => ({
-                                                                ...prev,
-                                                                [group.groupKey]: !prev[group.groupKey],
-                                                            }))
-                                                        }
-                                                        className="h-8 text-xs font-bold gap-1"
-                                                    >
-                                                        {isExpanded ? (
-                                                            <>
-                                                                Hide Players <ChevronUp className="h-3.5 w-3.5" />
-                                                            </>
-                                                        ) : (
-                                                            <>
-                                                                View Players ({group.items.length}){" "}
-                                                                <ChevronDown className="h-3.5 w-3.5" />
-                                                            </>
-                                                        )}
-                                                    </Button>
-                                                    <Button
-                                                        size="sm"
-                                                        variant="ghost"
-                                                        onClick={() =>
-                                                            handleDeleteEntireGroup(
-                                                                group.items.map(i => i.id),
-                                                                group.title
-                                                            )
-                                                        }
-                                                        className="h-8 w-8 p-0 text-muted-foreground hover:text-rose-500"
-                                                        title="Delete entire payment request"
-                                                    >
-                                                        <Trash2 className="h-3.5 w-3.5" />
-                                                    </Button>
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                        {/* Expanded Player Roster inside Payment Card */}
-                                        {isExpanded && (
-                                            <div className="border-t border-border bg-surface-1/40 p-3 space-y-2.5">
-                                                <div className="flex flex-wrap items-center gap-1.5">
-                                                    {(
-                                                        [
-                                                            {
-                                                                key: "ALL",
-                                                                label: `All (${group.items.length})`,
-                                                            },
-                                                            {
-                                                                key: "Unanswered",
-                                                                label: `Unanswered (${group.unansweredItems.length})`,
-                                                            },
-                                                            {
-                                                                key: "Paid",
-                                                                label: `Paid (${group.paidItems.length})`,
-                                                            },
-                                                            ...(group.requirement === "optional" ||
-                                                            group.declinedItems.length > 0
-                                                                ? [
-                                                                      {
-                                                                          key: "Declined" as const,
-                                                                          label: `Declined (${group.declinedItems.length})`,
-                                                                      },
-                                                                  ]
-                                                                : []),
-                                                        ] as const
-                                                    ).map(tab => (
-                                                        <button
-                                                            key={tab.key}
-                                                            type="button"
-                                                            onClick={() =>
-                                                                setGroupMemberFilter(prev => ({
-                                                                    ...prev,
-                                                                    [group.groupKey]: tab.key,
-                                                                }))
-                                                            }
-                                                            className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors ${
-                                                                subFilter === tab.key
-                                                                    ? "bg-brand text-white"
-                                                                    : "bg-background text-muted-foreground hover:text-foreground border border-border"
-                                                            }`}
-                                                        >
-                                                            {tab.label}
-                                                        </button>
-                                                    ))}
-                                                </div>
-
-                                                <div className="divide-y divide-border rounded-xl border border-border bg-card overflow-hidden">
-                                                    {visibleMembers.map(pay => {
-                                                        const pl = players.find(x => x.id === pay.player_id);
-                                                        const meta = parsePaymentDescription(pay.description);
-                                                        const isPaid = pay.status === "Paid";
-                                                        const isDeclined =
-                                                            pay.status === "Void" && meta.declined;
-
-                                                        return (
-                                                            <div
-                                                                key={pay.id}
-                                                                className="px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
-                                                            >
-                                                                <div className="flex items-center gap-2 flex-wrap min-w-0">
-                                                                    <span className="font-bold text-foreground">
-                                                                        {pl
-                                                                            ? `${pl.first_name} ${pl.last_name}`
-                                                                            : "Squad Member"}
-                                                                    </span>
-                                                                    {isPaid ? (
-                                                                        <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35 text-[10px]">
-                                                                            ✓ Paid
-                                                                            {pay.paid_at
-                                                                                ? ` • ${new Date(
-                                                                                      pay.paid_at
-                                                                                  ).toLocaleDateString("en-GB", {
-                                                                                      day: "numeric",
-                                                                                      month: "short",
-                                                                                  })}`
-                                                                                : ""}
-                                                                        </Badge>
-                                                                    ) : isDeclined ? (
-                                                                        <Badge variant="outline" className="text-[10px]">
-                                                                            Declined
-                                                                        </Badge>
-                                                                    ) : (
-                                                                        <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35 text-[10px]">
-                                                                            Unanswered
-                                                                        </Badge>
-                                                                    )}
-                                                                </div>
-
-                                                                <div className="flex items-center gap-1.5 justify-end shrink-0">
-                                                                    {!isPaid && !isDeclined && (
-                                                                        <>
-                                                                            <Button
-                                                                                size="sm"
-                                                                                variant="outline"
-                                                                                onClick={() => handleMarkAsPaidManual(pay)}
-                                                                                className="h-7 px-2 text-[11px] font-semibold border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 gap-1"
-                                                                                title="Mark settled offline (Cash / Bank Transfer)"
-                                                                            >
-                                                                                <CheckCircle2 className="h-3 w-3" /> Mark Paid
-                                                                            </Button>
-                                                                            {pl?.email ? (
-                                                                                <Button
-                                                                                    size="sm"
-                                                                                    variant="outline"
-                                                                                    disabled={remindingPaymentId === pay.id}
-                                                                                    onClick={() =>
-                                                                                        handleRemindPayments([pay.id])
-                                                                                    }
-                                                                                    className="h-7 px-2 text-[11px] gap-1"
-                                                                                    title="Send email reminder"
-                                                                                >
-                                                                                    <Mail className="h-3 w-3" />
-                                                                                    {remindingPaymentId === pay.id
-                                                                                        ? "..."
-                                                                                        : "Remind"}
-                                                                                </Button>
-                                                                            ) : (
-                                                                                <Button
-                                                                                    size="sm"
-                                                                                    variant="outline"
-                                                                                    onClick={() => handleSendWhatsApp(pay)}
-                                                                                    className="h-7 px-2 text-[11px] gap-1"
-                                                                                    title="Send via WhatsApp"
-                                                                                >
-                                                                                    <Send className="h-3 w-3" /> WhatsApp
-                                                                                </Button>
-                                                                            )}
-                                                                            <Button
-                                                                                size="sm"
-                                                                                variant="ghost"
-                                                                                onClick={() => handleCopyLink(pay.id)}
-                                                                                className="h-7 px-2 text-[11px]"
-                                                                                title="Copy direct 1-tap pay link"
-                                                                            >
-                                                                                {copiedId === pay.id ? (
-                                                                                    <Check className="h-3 w-3 text-emerald-500" />
-                                                                                ) : (
-                                                                                    <Copy className="h-3 w-3" />
-                                                                                )}
-                                                                            </Button>
-                                                                        </>
-                                                                    )}
-                                                                    <Button
-                                                                        size="sm"
-                                                                        variant="ghost"
-                                                                        onClick={() => handleDeletePayment(pay.id)}
-                                                                        className="h-7 w-7 p-0 text-muted-foreground hover:text-rose-500"
-                                                                        title="Remove player from request"
-                                                                    >
-                                                                        <Trash2 className="h-3 w-3" />
-                                                                    </Button>
-                                                                </div>
-                                                            </div>
-                                                        );
-                                                    })}
-                                                </div>
-                                            </div>
-                                        )}
-                                    </Card>
-                                );
-                            })
-                        )}
+                        <div className="flex items-center justify-between rounded-xl border border-border bg-surface-1 p-3 text-xs">
+                            <div className="pr-2">
+                                <div className="font-bold text-foreground">Email pending players</div>
+                                <div className="text-[11px] text-muted-foreground">
+                                    Sends personal invites to squad players who already have an email saved.
+                                </div>
+                            </div>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={sendingBulkInvites}
+                                onClick={handleSendAllEmailInvites}
+                                className="h-8 text-xs font-bold shrink-0"
+                            >
+                                {sendingBulkInvites ? "Sending..." : "Email All"}
+                            </Button>
+                        </div>
                     </div>
-                </div>
-            )}
+                </DialogContent>
+            </Dialog>
 
             {/* ===================================================================== */}
-            {/* VIEW 2: BY PLAYER BALANCES                                            */}
+            {/* MODAL 4: SAVED PRESETS & MATCHDAY CARD FINES                          */}
             {/* ===================================================================== */}
-            {activeView === "players" && (
-                <Card className="border-border overflow-hidden">
-                    <CardHeader className="border-b border-border bg-surface-1/50">
-                        <CardTitle className="text-base font-bold">Player Payment Balances</CardTitle>
-                        <CardDescription className="text-xs">
-                            Overview of total paid vs unanswered payments per player across all requests.
-                        </CardDescription>
-                    </CardHeader>
-                    <CardContent className="p-0">
-                        {playerBalances.length === 0 ? (
-                            <div className="p-12 text-center text-muted-foreground text-sm">
-                                No payments recorded yet.
-                            </div>
-                        ) : (
-                            <div className="overflow-x-auto">
-                                <table className="w-full text-sm text-left">
-                                    <thead className="bg-surface-1 text-muted-foreground uppercase text-xs font-bold border-b border-border">
-                                        <tr>
-                                            <th className="px-4 py-3">Player</th>
-                                            <th className="px-3 py-3 text-center">Paid</th>
-                                            <th className="px-3 py-3 text-center">Unanswered</th>
-                                            <th className="px-4 py-3 text-right">Actions</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody className="divide-y divide-border">
-                                        {playerBalances.map(row => (
-                                            <tr key={row.player.id} className="hover:bg-surface-1/50 transition-colors">
-                                                <td className="px-4 py-3 font-bold text-foreground">
-                                                    {row.player.first_name} {row.player.last_name}
-                                                    {row.player.email && (
-                                                        <span className="ml-2 text-[10px] font-normal text-muted-foreground">
-                                                            ✉ auto-remind
-                                                        </span>
-                                                    )}
-                                                </td>
-                                                <td className="px-3 py-3 text-center font-bold text-emerald-600 dark:text-emerald-400">
-                                                    £{row.paidAmount.toFixed(2)}
-                                                </td>
-                                                <td className="px-3 py-3 text-center">
-                                                    {row.unpaidCount > 0 ? (
-                                                        <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35 font-bold">
-                                                            £{row.unpaidAmount.toFixed(2)} ({row.unpaidCount} unanswered)
-                                                        </Badge>
-                                                    ) : (
-                                                        <span className="text-xs text-muted-foreground">Up to date ✓</span>
-                                                    )}
-                                                </td>
-                                                <td className="px-4 py-3 text-right">
-                                                    <div className="inline-flex items-center gap-1.5">
-                                                        <Button
-                                                            size="sm"
-                                                            variant="outline"
-                                                            className="h-7 px-2.5 text-xs gap-1"
-                                                            onClick={() => handleCopyPlayerPortalLink(row.player.id)}
-                                                        >
-                                                            {copiedPlayerLinkId === row.player.id ? (
-                                                                <Check className="h-3 w-3 text-emerald-500" />
-                                                            ) : (
-                                                                <Copy className="h-3 w-3" />
-                                                            )}
-                                                            {copiedPlayerLinkId === row.player.id ? "Copied" : "Pay Link"}
-                                                        </Button>
-                                                        {row.unpaidCount > 0 && row.player.email && (
-                                                            <Button
-                                                                size="sm"
-                                                                variant="outline"
-                                                                onClick={() => handleRemindPayments(row.unpaidIds)}
-                                                                className="h-7 px-2.5 text-xs gap-1 border-amber-500/40 text-amber-700 dark:text-amber-300"
-                                                            >
-                                                                <Bell className="h-3 w-3" /> Remind
-                                                            </Button>
-                                                        )}
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                            </div>
-                        )}
-                    </CardContent>
-                </Card>
-            )}
+            <Dialog open={isPresetsModalOpen} onOpenChange={setIsPresetsModalOpen}>
+                <DialogContent className="sm:max-w-[520px] max-h-[88vh] overflow-y-auto">
+                    <DialogHeader>
+                        <DialogTitle>Presets &amp; Matchday Card Fines</DialogTitle>
+                        <DialogDescription className="text-xs">
+                            Edit reusable sub/fine amounts or auto-generate Yellow &amp; Red card fines from match results.
+                        </DialogDescription>
+                    </DialogHeader>
 
-            {/* ===================================================================== */}
-            {/* VIEW 3: SAVED SUB & FINE PRESETS + MATCHDAY CARD SYNC                 */}
-            {/* ===================================================================== */}
-            {activeView === "presets" && (
-                <Card className="border-border">
-                    <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border bg-surface-1/50">
-                        <div>
-                            <CardTitle className="text-base font-bold">Saved Payment &amp; Fine Presets</CardTitle>
-                            <CardDescription className="text-xs">
-                                Optional shortcuts for regular match subs, monthly fees, or yellow/red card fines.
-                            </CardDescription>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2">
+                    <div className="space-y-3 py-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                             <Button
                                 variant="outline"
                                 size="sm"
                                 onClick={handleSyncMatchdayCardFines}
                                 disabled={syncingCardFines}
-                                className="text-xs font-bold gap-1.5"
+                                className="h-8 text-xs font-bold gap-1.5"
                             >
                                 <Sparkles className={`h-3.5 w-3.5 ${syncingCardFines ? "animate-spin" : ""}`} />
-                                {syncingCardFines ? "Scanning..." : "Auto-Create Matchday Card Fines"}
+                                {syncingCardFines ? "Scanning..." : "Auto-Create Card Fines from Matches"}
                             </Button>
                             <Button
                                 size="sm"
                                 onClick={handleOpenNewRule}
-                                className="bg-brand hover:bg-brand/90 text-white text-xs font-bold gap-1.5"
+                                className="h-8 bg-brand hover:bg-brand/90 text-white text-xs font-bold gap-1"
                             >
                                 <Plus className="h-3.5 w-3.5" /> Add Preset
                             </Button>
                         </div>
-                    </CardHeader>
-                    <CardContent className="pt-5">
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+
+                        <div className="divide-y divide-border rounded-xl border border-border bg-surface-1 overflow-hidden">
                             {fineRules.map(rule => (
                                 <div
                                     key={rule.id}
-                                    className="p-4 rounded-xl border border-border bg-card flex flex-col justify-between gap-3"
+                                    className="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
                                 >
-                                    <div className="flex items-start justify-between gap-2">
-                                        <div className="flex items-start gap-2.5">
-                                            <span className="text-2xl leading-none mt-0.5">{rule.emoji}</span>
-                                            <div>
-                                                <Badge variant="outline" className="text-[10px] mb-1">
-                                                    {rule.category}
-                                                </Badge>
-                                                <h4 className="font-bold text-sm text-foreground">{rule.title}</h4>
-                                            </div>
-                                        </div>
-                                        <span className="text-lg font-black text-emerald-600 dark:text-emerald-400 shrink-0">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                        <span className="text-base">{rule.emoji}</span>
+                                        <span className="font-bold text-foreground truncate">{rule.title}</span>
+                                        <span className="text-emerald-600 dark:text-emerald-400 font-black shrink-0">
                                             £{rule.amount.toFixed(2)}
                                         </span>
                                     </div>
-
-                                    <div className="flex items-center justify-between border-t border-border pt-2.5">
+                                    <div className="flex items-center gap-1 shrink-0">
                                         <Button
                                             size="sm"
-                                            variant="outline"
-                                            className="h-7 text-xs font-semibold"
+                                            variant="ghost"
+                                            className="h-7 px-2 text-xs font-semibold"
                                             onClick={() => {
                                                 setDescription(`${rule.emoji} ${rule.title}`);
                                                 setBasePrice(String(rule.amount));
-                                                setActiveView("requests");
+                                                setIsPresetsModalOpen(false);
+                                                setIsRequestModalOpen(true);
                                             }}
                                         >
-                                            Use Preset →
+                                            Use
                                         </Button>
-                                        <div className="flex items-center gap-1">
-                                            <Button
-                                                size="sm"
-                                                variant="ghost"
-                                                className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
-                                                onClick={() => handleOpenEditRule(rule)}
-                                            >
-                                                <Pencil className="h-3.5 w-3.5" />
-                                            </Button>
-                                            <Button
-                                                size="sm"
-                                                variant="ghost"
-                                                className="h-7 w-7 p-0 text-muted-foreground hover:text-rose-500"
-                                                onClick={() =>
-                                                    saveFineRules(fineRules.filter(r => r.id !== rule.id))
-                                                }
-                                            >
-                                                <Trash2 className="h-3.5 w-3.5" />
-                                            </Button>
-                                        </div>
+                                        <Button
+                                            size="sm"
+                                            variant="ghost"
+                                            className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
+                                            onClick={() => handleOpenEditRule(rule)}
+                                        >
+                                            <Pencil className="h-3.5 w-3.5" />
+                                        </Button>
+                                        <Button
+                                            size="sm"
+                                            variant="ghost"
+                                            className="h-7 w-7 p-0 text-muted-foreground hover:text-rose-500"
+                                            onClick={() => saveFineRules(fineRules.filter(r => r.id !== rule.id))}
+                                        >
+                                            <Trash2 className="h-3.5 w-3.5" />
+                                        </Button>
                                     </div>
                                 </div>
                             ))}
                         </div>
-                    </CardContent>
-                </Card>
-            )}
+                    </div>
+                </DialogContent>
+            </Dialog>
 
             {/* ===================================================================== */}
-            {/* CLUB PAYMENT ACCOUNTS & STRIPE EXPRESS SETUP MODAL                    */}
+            {/* MODAL 5: STRIPE EXPRESS & CLUB BANK SETUP                             */}
             {/* ===================================================================== */}
             <Dialog open={isEditingAccountModal} onOpenChange={setIsEditingAccountModal}>
-                <DialogContent className="sm:max-w-[540px] max-h-[90vh] overflow-y-auto">
+                <DialogContent className="sm:max-w-[520px] max-h-[90vh] overflow-y-auto">
                     <DialogHeader>
                         <DialogTitle className="flex items-center gap-2">
-                            <Building2 className="h-5 w-5 text-brand" /> Club Payment Accounts &amp; Bank Setup
+                            <Building2 className="h-5 w-5 text-brand" /> Stripe &amp; Club Bank Setup
                         </DialogTitle>
                         <DialogDescription className="text-xs">
-                            Configure your primary club account, add separate named accounts/pots (e.g. Subs vs Social), and link Stripe Express for direct payouts.
+                            Connect Stripe so player Apple Pay, Google Pay, and Card payments pay directly into your club bank account.
                         </DialogDescription>
                     </DialogHeader>
 
                     <div className="space-y-4 py-2">
+                        <div className="p-3.5 rounded-xl bg-surface-1 border border-border space-y-2.5">
+                            <div className="flex items-center justify-between">
+                                <span className="text-xs font-bold text-foreground">
+                                    Direct Bank Payouts via Stripe
+                                </span>
+                                {onboardingComplete ? (
+                                    <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 text-[10px]">
+                                        ✓ Connected
+                                    </Badge>
+                                ) : (
+                                    <Badge className="bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30 text-[10px]">
+                                        ~2 Min Setup
+                                    </Badge>
+                                )}
+                            </div>
+
+                            <div className="grid grid-cols-3 gap-2">
+                                {(["individual", "non_profit", "company"] as const).map(type => (
+                                    <button
+                                        key={type}
+                                        type="button"
+                                        onClick={() =>
+                                            setPayoutAccount({ ...payoutAccount, accountHolderType: type })
+                                        }
+                                        className={`p-2 rounded-lg border text-left text-xs cursor-pointer ${
+                                            payoutAccount.accountHolderType === type
+                                                ? "bg-brand/15 border-brand text-foreground font-bold"
+                                                : "bg-background border-border text-muted-foreground"
+                                        }`}
+                                    >
+                                        {type === "individual"
+                                            ? "Grassroots / Treasurer"
+                                            : type === "non_profit"
+                                              ? "Non-Profit / CASC"
+                                              : "Registered Ltd"}
+                                    </button>
+                                ))}
+                            </div>
+
+                            <div className="flex flex-col sm:flex-row gap-2">
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    onClick={() =>
+                                        handleConnectStripe({
+                                            action: onboardingComplete ? "dashboard" : "onboarding",
+                                        })
+                                    }
+                                    disabled={onboardingLoading}
+                                    className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+                                >
+                                    <CreditCard className="h-3.5 w-3.5 mr-1.5" />
+                                    {onboardingLoading
+                                        ? "Opening Stripe..."
+                                        : onboardingComplete
+                                          ? "Open Stripe Payouts Dashboard"
+                                          : "Connect Bank Account in Stripe"}
+                                </Button>
+                                {connectAccount && !onboardingComplete && (
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={() =>
+                                            handleConnectStripe({ resetAccount: true, action: "onboarding" })
+                                        }
+                                        disabled={onboardingLoading}
+                                        className="text-xs font-semibold"
+                                    >
+                                        Reset Setup
+                                    </Button>
+                                )}
+                            </div>
+                        </div>
+
                         <div className="space-y-1.5">
-                            <Label className="text-xs font-semibold">Primary Account Name</Label>
+                            <Label className="text-xs font-semibold">Primary Account Label</Label>
                             <Input
-                                placeholder="e.g. Camden United Main Subs Account"
+                                placeholder="e.g. Camden United Main Subs"
                                 value={payoutAccount.accountName}
                                 onChange={e =>
                                     setPayoutAccount({ ...payoutAccount, accountName: e.target.value })
@@ -2889,7 +3090,7 @@ export default function PlayerPaymentsPage() {
                             <div className="space-y-1.5">
                                 <Label className="text-xs font-semibold">Sort Code (Optional)</Label>
                                 <Input
-                                    placeholder="e.g. 60-83-71"
+                                    placeholder="60-83-71"
                                     maxLength={8}
                                     value={payoutAccount.sortCode}
                                     onChange={e =>
@@ -2901,7 +3102,7 @@ export default function PlayerPaymentsPage() {
                             <div className="space-y-1.5">
                                 <Label className="text-xs font-semibold">Account Number (Optional)</Label>
                                 <Input
-                                    placeholder="e.g. 12345678"
+                                    placeholder="12345678"
                                     maxLength={12}
                                     value={payoutAccount.accountNumber}
                                     onChange={e =>
@@ -2915,14 +3116,30 @@ export default function PlayerPaymentsPage() {
                             </div>
                         </div>
 
-                        {/* Additional Named Accounts / Pots */}
+                        {(payoutAccount.sortCode || payoutAccount.accountNumber) && (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => {
+                                    navigator.clipboard.writeText(
+                                        `Sort Code: ${payoutAccount.sortCode} | Account Number: ${payoutAccount.accountNumber}`
+                                    );
+                                    setCopiedBankDetails(true);
+                                    setTimeout(() => setCopiedBankDetails(false), 2000);
+                                }}
+                                className="w-full h-8 text-xs font-semibold"
+                            >
+                                {copiedBankDetails ? "✓ Copied Bank Details" : "Copy Sort Code & Account Number"}
+                            </Button>
+                        )}
+
+                        {/* Separate Named Pots */}
                         <div className="space-y-2 p-3 rounded-xl bg-surface-1 border border-border">
-                            <Label className="text-xs font-semibold">
-                                Additional Payment Accounts / Pots (Selectable per Request)
-                            </Label>
+                            <Label className="text-xs font-semibold">Optional Payment Pots (e.g. Subs vs Fines)</Label>
                             <div className="flex gap-2">
                                 <Input
-                                    placeholder="e.g. First Team Subs, Social & Fines Pot..."
+                                    placeholder="e.g. Social & Fines Pot"
                                     value={newExtraAccountName}
                                     onChange={e => setNewExtraAccountName(e.target.value)}
                                     className="h-8 text-xs"
@@ -2958,124 +3175,15 @@ export default function PlayerPaymentsPage() {
                             )}
                         </div>
 
-                        {/* Stripe Express Payout Connection */}
-                        <div className="p-3.5 rounded-xl bg-surface-1 border border-border space-y-2.5">
-                            <div className="flex items-center justify-between">
-                                <span className="text-xs font-bold text-foreground">
-                                    Direct Bank Payouts via Stripe Express
-                                </span>
-                                {onboardingComplete ? (
-                                    <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 text-[10px]">
-                                        ✓ Connected
-                                    </Badge>
-                                ) : (
-                                    <Badge className="bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30 text-[10px]">
-                                        2-Min Guided Setup
-                                    </Badge>
-                                )}
-                            </div>
-
-                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                                {(["individual", "non_profit", "company"] as const).map(type => (
-                                    <button
-                                        key={type}
-                                        type="button"
-                                        onClick={() =>
-                                            setPayoutAccount({ ...payoutAccount, accountHolderType: type })
-                                        }
-                                        className={`p-2 rounded-lg border text-left text-xs cursor-pointer ${
-                                            payoutAccount.accountHolderType === type
-                                                ? "bg-brand/15 border-brand text-foreground font-bold"
-                                                : "bg-background border-border text-muted-foreground"
-                                        }`}
-                                    >
-                                        {type === "individual"
-                                            ? "Grassroots / Treasurer"
-                                            : type === "non_profit"
-                                            ? "Non-Profit / CASC"
-                                            : "Registered Ltd"}
-                                    </button>
-                                ))}
-                            </div>
-
-                            {(payoutAccount.sortCode || payoutAccount.accountNumber) && (
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="sm"
-                                    onClick={() => {
-                                        navigator.clipboard.writeText(
-                                            `Sort Code: ${payoutAccount.sortCode} | Account Number: ${payoutAccount.accountNumber}`
-                                        );
-                                        setCopiedBankDetails(true);
-                                        setTimeout(() => setCopiedBankDetails(false), 2000);
-                                    }}
-                                    className="w-full h-8 text-xs font-semibold"
-                                >
-                                    {copiedBankDetails ? (
-                                        <>
-                                            <Check className="h-3.5 w-3.5 mr-1.5 text-emerald-500" />
-                                            Copied Sort Code &amp; Account Number!
-                                        </>
-                                    ) : (
-                                        <>
-                                            <Copy className="h-3.5 w-3.5 mr-1.5" />
-                                            Copy Sort Code &amp; Account Number for Stripe
-                                        </>
-                                    )}
-                                </Button>
-                            )}
-
-                            <div className="flex flex-col sm:flex-row gap-2">
-                                <Button
-                                    type="button"
-                                    size="sm"
-                                    onClick={() =>
-                                        handleConnectStripe({
-                                            action: onboardingComplete ? "dashboard" : "onboarding",
-                                        })
-                                    }
-                                    disabled={onboardingLoading}
-                                    className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
-                                >
-                                    <CreditCard className="h-3.5 w-3.5 mr-1.5" />
-                                    {onboardingLoading
-                                        ? "Opening Stripe..."
-                                        : onboardingComplete
-                                        ? "Open Stripe Payouts Dashboard"
-                                        : "Connect Bank Account in Stripe"}
-                                </Button>
-                                {connectAccount && !onboardingComplete && (
-                                    <Button
-                                        type="button"
-                                        variant="outline"
-                                        size="sm"
-                                        onClick={() =>
-                                            handleConnectStripe({ resetAccount: true, action: "onboarding" })
-                                        }
-                                        disabled={onboardingLoading}
-                                        className="text-xs font-semibold"
-                                    >
-                                        Reset Setup
-                                    </Button>
-                                )}
-                            </div>
-                        </div>
-
-                        {/* Delegate Bank Setup to Club Treasurer / Secretary */}
-                        <div className="p-3.5 rounded-xl bg-surface-1 border border-border space-y-2.5">
-                            <div className="flex items-center justify-between gap-2">
-                                <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
-                                    <UserPlus className="h-3.5 w-3.5 text-brand" />
-                                    Don&apos;t have the club bank details? Invite your Treasurer
-                                </span>
-                            </div>
-                            <p className="text-[11px] text-muted-foreground leading-relaxed">
-                                Send your Club Treasurer or Secretary a 1-click invite with <strong className="text-foreground">Subs &amp; Payments</strong> access so they can connect the club bank account directly.
-                            </p>
+                        {/* Invite Treasurer */}
+                        <div className="p-3 rounded-xl bg-surface-1 border border-border space-y-2">
+                            <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                                <UserPlus className="h-3.5 w-3.5 text-brand" />
+                                Or invite your Club Treasurer to connect the bank account
+                            </span>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                 <Input
-                                    placeholder="Treasurer Name (e.g. Sarah Jenkins)"
+                                    placeholder="Treasurer Name"
                                     value={payoutAccount.treasurerFirstName}
                                     onChange={e =>
                                         setPayoutAccount({
@@ -3087,7 +3195,7 @@ export default function PlayerPaymentsPage() {
                                 />
                                 <Input
                                     type="email"
-                                    placeholder="Treasurer Email (e.g. treasurer@club.co.uk)"
+                                    placeholder="Treasurer Email"
                                     value={payoutAccount.treasurerEmail}
                                     onChange={e =>
                                         setPayoutAccount({
@@ -3106,22 +3214,12 @@ export default function PlayerPaymentsPage() {
                                 onClick={handleInviteTreasurer}
                                 className="w-full h-8 text-xs font-semibold"
                             >
-                                {invitingTreasurer ? (
-                                    <>
-                                        <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
-                                        Sending Treasurer Invite...
-                                    </>
-                                ) : (
-                                    <>
-                                        <Mail className="h-3.5 w-3.5 mr-1.5" />
-                                        Send Treasurer Bank-Setup Invite
-                                    </>
-                                )}
+                                {invitingTreasurer ? "Sending..." : "Send Treasurer Invite"}
                             </Button>
                             {treasurerInviteLink && (
                                 <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/25">
                                     <span className="text-[11px] text-emerald-700 dark:text-emerald-300 truncate">
-                                        ✓ Invite ready: {treasurerInviteLink}
+                                        {treasurerInviteLink}
                                     </span>
                                     <Button
                                         type="button"
@@ -3132,9 +3230,9 @@ export default function PlayerPaymentsPage() {
                                             setCopiedTreasurerLink(true);
                                             setTimeout(() => setCopiedTreasurerLink(false), 2000);
                                         }}
-                                        className="h-7 px-2.5 text-[11px] font-semibold shrink-0"
+                                        className="h-7 px-2 text-[11px] font-semibold shrink-0"
                                     >
-                                        {copiedTreasurerLink ? "Copied!" : "Copy Link"}
+                                        {copiedTreasurerLink ? "Copied" : "Copy"}
                                     </Button>
                                 </div>
                             )}
@@ -3150,15 +3248,13 @@ export default function PlayerPaymentsPage() {
                             onClick={() => savePayoutAccountConfig(payoutAccount)}
                             className="bg-brand hover:bg-brand/90 text-white font-semibold"
                         >
-                            Save Accounts
+                            Save
                         </Button>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
 
-            {/* ===================================================================== */}
-            {/* EMBEDDED STRIPE CONNECT ONBOARDING MODAL                              */}
-            {/* ===================================================================== */}
+            {/* Embedded Stripe Connect Onboarding Modal */}
             <Dialog open={isEmbeddedStripeOpen} onOpenChange={setIsEmbeddedStripeOpen}>
                 <DialogContent className="sm:max-w-[640px] max-h-[92vh] overflow-y-auto">
                     <DialogHeader>
@@ -3172,7 +3268,7 @@ export default function PlayerPaymentsPage() {
                     {embeddedStripeLoading && (
                         <div className="flex flex-col items-center justify-center py-12 gap-2 text-muted-foreground">
                             <Loader2 className="h-6 w-6 animate-spin text-indigo-500" />
-                            <span className="text-xs font-medium">Loading secure Stripe Connect form...</span>
+                            <span className="text-xs font-medium">Loading Stripe Connect...</span>
                         </div>
                     )}
                     <div ref={embeddedContainerRef} className="min-h-[420px] w-full py-1" />
@@ -3181,16 +3277,16 @@ export default function PlayerPaymentsPage() {
 
             {/* Add / Edit Preset Modal */}
             <Dialog open={isAddRuleOpen} onOpenChange={setIsAddRuleOpen}>
-                <DialogContent className="sm:max-w-[420px]">
+                <DialogContent className="sm:max-w-[400px]">
                     <DialogHeader>
                         <DialogTitle>{editingRule ? "Edit Preset" : "Add Payment Preset"}</DialogTitle>
                         <DialogDescription className="text-xs">
-                            Save a reusable sub, fee, or fine shortcut.
+                            Save a reusable sub or fine shortcut.
                         </DialogDescription>
                     </DialogHeader>
-                    <div className="space-y-4 py-2">
-                        <div className="grid grid-cols-4 gap-3">
-                            <div className="col-span-1 space-y-1.5">
+                    <div className="space-y-3 py-1">
+                        <div className="grid grid-cols-4 gap-2.5">
+                            <div className="col-span-1 space-y-1">
                                 <Label className="text-xs font-semibold">Icon</Label>
                                 <Input
                                     value={ruleForm.emoji}
@@ -3199,7 +3295,7 @@ export default function PlayerPaymentsPage() {
                                     maxLength={4}
                                 />
                             </div>
-                            <div className="col-span-3 space-y-1.5">
+                            <div className="col-span-3 space-y-1">
                                 <Label className="text-xs font-semibold">Title</Label>
                                 <Input
                                     placeholder="e.g. Saturday Match Sub"
@@ -3209,39 +3305,16 @@ export default function PlayerPaymentsPage() {
                                 />
                             </div>
                         </div>
-
-                        <div className="grid grid-cols-2 gap-3">
-                            <div className="space-y-1.5">
-                                <Label className="text-xs font-semibold">Category</Label>
-                                <select
-                                    value={ruleForm.category}
-                                    onChange={e =>
-                                        setRuleForm({
-                                            ...ruleForm,
-                                            category: e.target.value as StandardFineRule["category"],
-                                        })
-                                    }
-                                    className="flex h-9 w-full rounded-md border border-border bg-background px-3 text-xs text-foreground"
-                                >
-                                    <option value="Subs & Fees">Subs &amp; Fees</option>
-                                    <option value="Discipline">Discipline</option>
-                                    <option value="Punctuality">Punctuality</option>
-                                    <option value="Kit & Gear">Kit &amp; Gear</option>
-                                    <option value="Matchday">Matchday</option>
-                                    <option value="Custom">Custom</option>
-                                </select>
-                            </div>
-                            <div className="space-y-1.5">
-                                <Label className="text-xs font-semibold">Price (£)</Label>
-                                <Input
-                                    type="number"
-                                    step="0.50"
-                                    min="0.50"
-                                    value={ruleForm.amount}
-                                    onChange={e => setRuleForm({ ...ruleForm, amount: e.target.value })}
-                                    className="h-9 text-xs font-bold"
-                                />
-                            </div>
+                        <div className="space-y-1">
+                            <Label className="text-xs font-semibold">Amount (£)</Label>
+                            <Input
+                                type="number"
+                                step="0.50"
+                                min="0.50"
+                                value={ruleForm.amount}
+                                onChange={e => setRuleForm({ ...ruleForm, amount: e.target.value })}
+                                className="h-9 text-xs font-bold"
+                            />
                         </div>
                     </div>
                     <DialogFooter>
