@@ -9,6 +9,42 @@ import { ClubDocument } from "@/types";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/context/auth-context";
 
+const USER_DOCUMENT_CATEGORIES = [
+    "General",
+    "League",
+    "Insurance",
+    "Training",
+    "Matchday",
+    "Registration Form",
+] as const;
+
+const ALLOWED_DOC_EXTENSIONS = new Set(["pdf", "doc", "docx", "png", "jpg", "jpeg", "webp", "csv", "xlsx"]);
+const ALLOWED_DOC_MIMES = new Set([
+    "application/pdf",
+    "application/msword",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "text/csv",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+]);
+
+function isSafeDocumentHref(raw?: string | null): boolean {
+    const u = String(raw || "").trim();
+    if (!u) return false;
+    if (/^https?:\/\//i.test(u)) return true;
+    // Allow only non-HTML / non-SVG base64 data URLs from approved uploads
+    if (
+        /^data:(application\/pdf|application\/msword|application\/vnd\.openxmlformats-officedocument\.[a-z0-9.\-]+|image\/(?:png|jpeg|webp)|text\/csv);base64,/i.test(
+            u
+        )
+    ) {
+        return true;
+    }
+    return false;
+}
+
 export default function DocumentsPage() {
     const { clubId } = useAuth();
     const [documents, setDocuments] = useState<ClubDocument[]>([]);
@@ -29,8 +65,7 @@ export default function DocumentsPage() {
             .from("documents")
             .select("*")
             .eq("club_id", clubId)
-            .neq("category", "LEAGUE_TABLE_CACHE")
-            .neq("category", "FIXTURE_SYNC_LOG")
+            .in("category", [...USER_DOCUMENT_CATEGORIES])
             .order("created_at", { ascending: false });
         if (data) {
             setDocuments(
@@ -64,14 +99,28 @@ export default function DocumentsPage() {
 
         if (file.size > 5 * 1024 * 1024) {
             alert("File exceeds the 5MB upload limit. Please compress it or paste a cloud link.");
+            e.target.value = "";
+            return;
+        }
+
+        const ext = (file.name.split(".").pop() || "").trim().toLowerCase();
+        const mime = (file.type || "").trim().toLowerCase();
+        if (!ALLOWED_DOC_EXTENSIONS.has(ext) || (mime && !ALLOWED_DOC_MIMES.has(mime))) {
+            alert("For security, only PDF, Word (.doc/.docx), Excel/CSV, PNG, JPG, and WEBP files are permitted.");
+            e.target.value = "";
             return;
         }
 
         const reader = new FileReader();
         reader.onloadend = () => {
+            const resultStr = String(reader.result || "");
+            if (!isSafeDocumentHref(resultStr)) {
+                alert("Unsupported or unsafe file format.");
+                return;
+            }
             setNewDoc((prev) => ({
                 ...prev,
-                url: reader.result as string,
+                url: resultStr,
                 name: prev.name || file.name,
             }));
             setFileName(file.name);
@@ -89,12 +138,26 @@ export default function DocumentsPage() {
             return;
         }
 
+        let cleanUrl = newDoc.url.trim();
+        if (newDoc.type === "Link" && !/^https?:\/\//i.test(cleanUrl)) {
+            if (/^[a-z0-9.-]+\.[a-z]{2,}(?:\/|$)/i.test(cleanUrl)) {
+                cleanUrl = `https://${cleanUrl}`;
+            }
+        }
+        if (!isSafeDocumentHref(cleanUrl)) {
+            alert("Please enter a valid https:// link or upload an approved PDF/Word document.");
+            return;
+        }
+        const safeCategory = USER_DOCUMENT_CATEGORIES.includes(newDoc.category as any)
+            ? newDoc.category
+            : "General";
+
         const payload = {
             club_id: clubId,
-            name: newDoc.name,
+            name: newDoc.name.trim().slice(0, 160),
             type: newDoc.type,
-            url: newDoc.url,
-            category: newDoc.category,
+            url: cleanUrl,
+            category: safeCategory,
         };
 
         const { error } = await supabase.from("documents").insert([payload]);
@@ -110,8 +173,14 @@ export default function DocumentsPage() {
     };
 
     const deleteDocument = async (id: string) => {
+        if (!clubId) return;
         if (confirm("Delete this document?")) {
-            const { error } = await supabase.from("documents").delete().eq("id", id);
+            const { error } = await supabase
+                .from("documents")
+                .delete()
+                .eq("id", id)
+                .eq("club_id", clubId)
+                .in("category", [...USER_DOCUMENT_CATEGORIES]);
             if (error) {
                 alert("Error deleting document: " + error.message);
             } else {
@@ -120,7 +189,7 @@ export default function DocumentsPage() {
         }
     };
 
-    const categories = ["General", "League", "Insurance", "Training", "Matchday", "Registration Form"];
+    const categories = [...USER_DOCUMENT_CATEGORIES];
 
     return (
         <div className="space-y-6 pb-12">
@@ -172,7 +241,7 @@ export default function DocumentsPage() {
                                             </div>
                                             <div className="min-w-0">
                                                 <a
-                                                    href={doc.url}
+                                                    href={isSafeDocumentHref(doc.url) ? doc.url : "#"}
                                                     download={doc.type !== "Link" ? doc.name : undefined}
                                                     target="_blank"
                                                     rel="noopener noreferrer"

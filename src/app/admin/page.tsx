@@ -13,6 +13,7 @@ import { ALL_PAGE_PERMISSIONS, PERMISSION_GROUPS, DEFAULT_GRANTED_PERMISSIONS } 
 import { DataExport } from "@/components/admin/data-export";
 import { ClaimablePreviewGenerator } from "@/components/admin/claimable-preview-generator";
 import { WaitlistAdminPanel } from "@/components/admin/waitlist-admin-panel";
+import { isPlatformFounder } from "@/lib/feature-flags";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Switch } from "@/components/ui/switch";
 import { supabase } from "@/lib/supabase";
@@ -167,6 +168,7 @@ export default function AdminPage() {
     });
 
     const { user, role: userRole, isManager, pagePermissions, refreshPermissions, clubId } = useAuth();
+    const isFounder = isManager && isPlatformFounder(user?.email);
     const [managerName, setManagerName] = useState(() => getCached("managerName") ?? "");
     const [teamMembers, setTeamMembers] = useState<any[]>([]);
     const [invitations, setInvitations] = useState<any[]>([]);
@@ -657,16 +659,24 @@ export default function AdminPage() {
     const [isImporting, setIsImporting] = useState(false);
     const [isArchiving, setIsArchiving] = useState(false);
 
+    const SAFE_IMAGE_MIME_TO_EXT: Record<string, string> = {
+        "image/jpeg": "jpg",
+        "image/png": "png",
+        "image/webp": "webp",
+        "image/gif": "gif",
+    };
+
     const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>, setPreview: (v: string) => void, setFile: (f: File) => void) => {
         const file = e.target.files?.[0];
         if (file) {
             if (file.size > 2 * 1024 * 1024) {
                 alert("File is too large. Maximum size allowed is 2MB.");
+                e.target.value = "";
                 return;
             }
-            const allowedTypes = ['image/jpeg', 'image/png', 'image/gif', 'image/svg+xml', 'image/webp'];
-            if (!allowedTypes.includes(file.type)) {
-                alert("Invalid file type. Only JPEG, PNG, WEBP, GIF, and SVG images are allowed.");
+            if (!SAFE_IMAGE_MIME_TO_EXT[file.type]) {
+                alert("Invalid file type. For security, only PNG, JPG, WEBP, and GIF images are allowed (SVG is blocked).");
+                e.target.value = "";
                 return;
             }
             setFile(file);
@@ -680,15 +690,20 @@ export default function AdminPage() {
 
     const uploadFileIfAny = async (file: File | null, existingUrl: string | null, bucket: string) => {
         if (!file) return existingUrl;
-        
+        const safeExt = SAFE_IMAGE_MIME_TO_EXT[file.type];
+        if (!safeExt) return existingUrl;
+
         try {
-            const fileExt = file.name.split('.').pop();
-            const fileName = `${Math.random()}.${fileExt}`;
+            const randId =
+                typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+                    ? crypto.randomUUID()
+                    : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+            const fileName = `${randId}.${safeExt}`;
             const filePath = clubId ? `${clubId}/${fileName}` : fileName;
 
             const { error: uploadError } = await supabase.storage
                 .from(bucket)
-                .upload(filePath, file, { upsert: true });
+                .upload(filePath, file, { upsert: true, contentType: file.type });
 
             if (uploadError) throw uploadError;
 
@@ -891,11 +906,11 @@ export default function AdminPage() {
                 defaultValue={
                     typeof window !== "undefined" &&
                     new URLSearchParams(window.location.search).get("tab") === "previews" &&
-                    isManager
+                    isFounder
                         ? "previews"
                         : typeof window !== "undefined" &&
                             new URLSearchParams(window.location.search).get("tab") === "waitlist" &&
-                            isManager
+                            isFounder
                           ? "waitlist"
                           : isManager
                             ? "identity"
@@ -919,8 +934,12 @@ export default function AdminPage() {
                         <>
                             <TabsTrigger value="advanced" className="flex-shrink-0 px-4 py-2">Advanced</TabsTrigger>
                             <TabsTrigger value="activity" className="flex-shrink-0 px-4 py-2">Activity Log</TabsTrigger>
-                            <TabsTrigger value="previews" className="flex-shrink-0 px-4 py-2 font-semibold text-emerald-700">⚡ Club Previews</TabsTrigger>
-                            <TabsTrigger value="waitlist" className="flex-shrink-0 px-4 py-2 font-semibold text-red-700">🚀 Waitlist</TabsTrigger>
+                            {isFounder && (
+                                <>
+                                    <TabsTrigger value="previews" className="flex-shrink-0 px-4 py-2 font-semibold text-emerald-700">⚡ Club Previews</TabsTrigger>
+                                    <TabsTrigger value="waitlist" className="flex-shrink-0 px-4 py-2 font-semibold text-red-700">🚀 Waitlist</TabsTrigger>
+                                </>
+                            )}
                         </>
                     )}
                 </TabsList>
@@ -1107,7 +1126,7 @@ export default function AdminPage() {
                                             <input
                                                 id="logo-upload"
                                                 type="file"
-                                                accept="image/*"
+                                                accept="image/png,image/jpeg,image/webp,image/gif"
                                                 className="hidden"
                                                 onChange={(e) => handleFileUpload(e, setLogo, setLogoFile)}
                                             />
@@ -1730,7 +1749,7 @@ export default function AdminPage() {
                                             <input
                                                 id="sponsor-upload"
                                                 type="file"
-                                                accept="image/*"
+                                                accept="image/png,image/jpeg,image/webp,image/gif"
                                                 className="hidden"
                                                 onChange={(e) => handleFileUpload(e, setSponsorLogo, setSponsorFile)}
                                             />
@@ -2224,12 +2243,12 @@ export default function AdminPage() {
                         </Card>
                     </TabsContent>
                 )}
-                {isManager && (
+                {isFounder && (
                     <TabsContent value="previews" className="space-y-6 mt-6">
                         <ClaimablePreviewGenerator />
                     </TabsContent>
                 )}
-                {isManager && (
+                {isFounder && (
                     <TabsContent value="waitlist" className="space-y-6 mt-6">
                         <WaitlistAdminPanel />
                     </TabsContent>

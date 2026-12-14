@@ -18,6 +18,7 @@ interface WaitlistEntry {
     channel?: string | null;
     refTag?: string | null;
     createdAt: string;
+    inviteToken?: string;
 }
 
 export function WaitlistAdminPanel() {
@@ -52,9 +53,12 @@ export function WaitlistAdminPanel() {
     }, []);
 
     const copyFounderInviteLink = async (entry: WaitlistEntry) => {
+        if (!entry.inviteToken) return;
         const origin =
             typeof window !== "undefined" ? window.location.origin : "https://www.clubflow.org.uk";
-        const url = `${origin}/signup?club=${encodeURIComponent(entry.clubName)}&founder_invite=clubflow2027`;
+        const url = `${origin}/signup?club=${encodeURIComponent(
+            entry.clubName
+        )}&founder_invite=${encodeURIComponent(entry.inviteToken)}`;
         try {
             await navigator.clipboard.writeText(url);
             setCopiedId(entry.id);

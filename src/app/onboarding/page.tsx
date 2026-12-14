@@ -1349,11 +1349,22 @@ function OnboardingFlowInner() {
     const handleBadgeUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         if (!file) return;
+        const allowedBadgeTypes = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+        if (!allowedBadgeTypes.includes(file.type)) {
+            setStepError("Please upload a PNG, JPG, WEBP, or GIF badge image (SVG files are blocked for security).");
+            e.target.value = "";
+            return;
+        }
+        if (file.size > 5 * 1024 * 1024) {
+            setStepError("Badge image is too large (max 5MB). Please choose a smaller image.");
+            e.target.value = "";
+            return;
+        }
         setIsUploadingBadge(true);
         setStepError(null);
         try {
             let processedFile: File | Blob = file;
-            if (file.type !== "image/svg+xml" && file.size > 120 * 1024) {
+            if (file.size > 120 * 1024) {
                 try {
                     processedFile = await imageCompression(file, {
                         maxSizeMB: 0.25,
@@ -2964,7 +2975,7 @@ function OnboardingFlowInner() {
                                 <input
                                     ref={badgeInputRef}
                                     type="file"
-                                    accept="image/*"
+                                    accept="image/png,image/jpeg,image/webp,image/gif"
                                     onChange={handleBadgeUpload}
                                     className="hidden"
                                 />

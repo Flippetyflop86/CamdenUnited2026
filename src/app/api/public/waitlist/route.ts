@@ -1,10 +1,84 @@
 import { NextResponse } from "next/server";
+import crypto from "crypto";
 import fs from "fs";
 import os from "os";
 import path from "path";
 import { createClient } from "@supabase/supabase-js";
 import { getServerSupabase } from "@/lib/supabase";
 import { sendWaitlistEmails } from "@/lib/email-service";
+import { isPlatformFounder } from "@/lib/feature-flags";
+import { validateExternalLeagueUrl } from "@/lib/safe-url";
+
+// Per-IP sliding window rate limiter (max 5 waitlist submissions per 10 minutes per IP)
+const RATE_WINDOW_MS = 10 * 60 * 1000;
+const RATE_MAX_REQUESTS = 5;
+const ipHits = new Map<string, number[]>();
+
+function isRateLimited(ip: string): boolean {
+    const now = Date.now();
+    const recent = (ipHits.get(ip) || []).filter((ts) => now - ts < RATE_WINDOW_MS);
+    if (recent.length >= RATE_MAX_REQUESTS) {
+        ipHits.set(ip, recent);
+        return true;
+    }
+    recent.push(now);
+    ipHits.set(ip, recent);
+    if (ipHits.size > 1000) {
+        for (const [k, v] of ipHits.entries()) {
+            if (v.every((ts) => now - ts >= RATE_WINDOW_MS)) ipHits.delete(k);
+        }
+    }
+    return false;
+}
+
+function getFounderHmacSecret(): string {
+    return (
+        process.env.FOUNDER_INVITE_SECRET ||
+        process.env.SUPABASE_SERVICE_ROLE_KEY ||
+        process.env.SMTP_PASS ||
+        "clubflow-founder-hmac-v1"
+    );
+}
+
+function createSignedFounderInviteToken(clubName: string, ttlDays = 30): string {
+    const cleanClub = (clubName || "").trim().toLowerCase();
+    const exp = Math.floor(Date.now() / 1000) + ttlDays * 86400;
+    const sig = crypto
+        .createHmac("sha256", getFounderHmacSecret())
+        .update(`invite:${cleanClub}:${exp}`)
+        .digest("hex")
+        .slice(0, 32);
+    return `${exp}.${sig}`;
+}
+
+function verifySignedFounderInviteToken(token: string, clubName: string): boolean {
+    const raw = (token || "").trim();
+    const dotIdx = raw.indexOf(".");
+    if (dotIdx <= 0) return false;
+    const expStr = raw.slice(0, dotIdx);
+    const providedSig = raw.slice(dotIdx + 1);
+    const exp = Number(expStr);
+    if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) {
+        return false;
+    }
+    if (!/^[a-f0-9]{32}$/.test(providedSig)) return false;
+
+    const cleanClub = (clubName || "").trim().toLowerCase();
+    const expectedSig = crypto
+        .createHmac("sha256", getFounderHmacSecret())
+        .update(`invite:${cleanClub}:${exp}`)
+        .digest("hex")
+        .slice(0, 32);
+
+    try {
+        return crypto.timingSafeEqual(
+            Buffer.from(providedSig, "utf8"),
+            Buffer.from(expectedSig, "utf8")
+        );
+    } catch {
+        return false;
+    }
+}
 
 function detectChannel(srcParam: string, referrer: string, ua: string): string {
     const s = (srcParam || "").trim().toLowerCase();
@@ -76,23 +150,54 @@ async function resolveOwnerClubId(supabase: any): Promise<string | null> {
 
 export async function POST(request: Request) {
     try {
+        const ip =
+            request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+            request.headers.get("x-real-ip") ||
+            "unknown";
+
         const body = await request.json().catch(() => ({}));
-        const email = String(body?.email || "").trim().toLowerCase();
-        const clubName = String(body?.clubName || "").trim();
-        const name = String(body?.name || "").trim();
-        const role = String(body?.role || "Manager").trim();
-        const contactHandle = String(body?.contactHandle || "").trim();
-        const leagueUrl = String(body?.leagueUrl || "").trim();
-        const claimPreviewId = String(body?.claimPreviewId || "").trim();
-        const refTag = String(body?.ref || body?.src || "").trim();
-        const referrer = String(body?.referrer || request.headers.get("referer") || "").trim();
+
+        // 1. Silent honeypot trap — automated bots fill hidden "website" inputs
+        if (typeof body?.website === "string" && body.website.trim().length > 0) {
+            return NextResponse.json({ success: true });
+        }
+
+        // 2. Per-IP sliding-window rate limit
+        if (isRateLimited(ip)) {
+            return NextResponse.json(
+                { error: "Too many waitlist requests from this connection. Please wait a few minutes." },
+                { status: 429 }
+            );
+        }
+
+        // 3. Input length bounds & email validation
+        const email = String(body?.email || "").trim().toLowerCase().slice(0, 120);
+        const clubName = String(body?.clubName || "").trim().slice(0, 100);
+        const name = String(body?.name || "").trim().slice(0, 80);
+        const role = String(body?.role || "Manager").trim().slice(0, 40);
+        const contactHandle = String(body?.contactHandle || "").trim().slice(0, 80);
+        const rawLeagueUrl = String(body?.leagueUrl || "").trim().slice(0, 400);
+        const claimPreviewId = String(body?.claimPreviewId || "").trim().slice(0, 80);
+        const refTag = String(body?.ref || body?.src || "").trim().slice(0, 60);
+        const referrer = String(body?.referrer || request.headers.get("referer") || "")
+            .trim()
+            .slice(0, 200);
         const ua = request.headers.get("user-agent") || "";
 
         if (!clubName) {
             return NextResponse.json({ error: "Please enter your club name." }, { status: 400 });
         }
-        if (!email || !email.includes("@")) {
+        if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
             return NextResponse.json({ error: "Please enter a valid email address." }, { status: 400 });
+        }
+
+        // Sanitize optional external league URL via SSRF/protocol validator so unsafe schemes (javascript:) never enter admin emails
+        let safeLeagueUrl: string | null = null;
+        if (rawLeagueUrl) {
+            const validated = validateExternalLeagueUrl(rawLeagueUrl);
+            if (validated.ok) {
+                safeLeagueUrl = validated.url;
+            }
         }
 
         const channel = detectChannel(refTag, referrer, ua);
@@ -104,7 +209,7 @@ export async function POST(request: Request) {
             role: role || "Manager",
             clubName,
             contactHandle: contactHandle || null,
-            leagueUrl: leagueUrl || null,
+            leagueUrl: safeLeagueUrl,
             claimPreviewId: claimPreviewId || null,
             channel,
             refTag: refTag || null,
@@ -156,7 +261,6 @@ export async function POST(request: Request) {
             } catch {}
         }
 
-        // Local fallback file in case service key isn't present in local dev
         if (!savedToDb) {
             try {
                 const file = getLocalWaitlistFile();
@@ -181,7 +285,7 @@ export async function POST(request: Request) {
             role,
             clubName,
             contactHandle,
-            leagueUrl,
+            leagueUrl: safeLeagueUrl,
             channel,
             refTag,
             siteOrigin: origin,
@@ -202,6 +306,16 @@ export async function POST(request: Request) {
 
 export async function GET(request: Request) {
     try {
+        const reqUrl = new URL(request.url);
+        const verifyToken = reqUrl.searchParams.get("verify_invite")?.trim();
+        const verifyClub = reqUrl.searchParams.get("club")?.trim() || "";
+
+        // Public cryptographic verification of a signed founder invite token (no secrets exposed)
+        if (verifyToken) {
+            const valid = verifySignedFounderInviteToken(verifyToken, verifyClub);
+            return NextResponse.json({ valid });
+        }
+
         const token = request.headers.get("Authorization")?.split(" ")[1];
         if (!token) {
             return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -214,6 +328,11 @@ export async function GET(request: Request) {
         } = await supabase.auth.getUser(token);
         if (authErr || !user) {
             return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+        }
+
+        // Strict founder-only authorization so other clubs can never read the platform waitlist
+        if (!isPlatformFounder(user.email)) {
+            return NextResponse.json({ error: "Forbidden" }, { status: 403 });
         }
 
         const { data: rows } = await supabase
@@ -235,6 +354,7 @@ export async function GET(request: Request) {
                         ...parsed,
                         docId: r.id,
                         createdAt: parsed.createdAt || r.created_at,
+                        inviteToken: createSignedFounderInviteToken(parsed.clubName || ""),
                     });
                 }
             } catch {}
@@ -248,7 +368,10 @@ export async function GET(request: Request) {
                     localList.forEach((item) => {
                         if (item?.email && !seenEmails.has(item.email)) {
                             seenEmails.add(item.email);
-                            entries.push(item);
+                            entries.push({
+                                ...item,
+                                inviteToken: createSignedFounderInviteToken(item.clubName || ""),
+                            });
                         }
                     });
                 }

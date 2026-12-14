@@ -39,6 +39,7 @@ export default function SignupPage() {
     const [email, setEmail] = useState("");
     const [contactHandle, setContactHandle] = useState("");
     const [leagueUrl, setLeagueUrl] = useState("");
+    const [honeypotWebsite, setHoneypotWebsite] = useState("");
     const [claimId, setClaimId] = useState("");
     const [refSource, setRefSource] = useState("");
     const [waitlistSubmitted, setWaitlistSubmitted] = useState(false);
@@ -73,11 +74,22 @@ export default function SignupPage() {
                 setRefSource(refParam);
                 sessionStorage.setItem("clubflow_ref_source", refParam);
             }
-            if (inviteKey === "clubflow2027") {
-                setIsFounderInviteMode(true);
-            }
             if (prefillClub) {
                 setClubName(prefillClub);
+            }
+            if (inviteKey && prefillClub) {
+                fetch(
+                    `/api/public/waitlist?verify_invite=${encodeURIComponent(
+                        inviteKey
+                    )}&club=${encodeURIComponent(prefillClub)}`
+                )
+                    .then((r) => r.json())
+                    .then((d) => {
+                        if (d?.valid === true) {
+                            setIsFounderInviteMode(true);
+                        }
+                    })
+                    .catch(() => {});
             }
             if (claimParam) {
                 setClaimId(claimParam);
@@ -153,6 +165,7 @@ export default function SignupPage() {
                     email: email.trim(),
                     contactHandle: contactHandle.trim() || undefined,
                     leagueUrl: leagueUrl.trim() || undefined,
+                    website: honeypotWebsite || undefined,
                     claimPreviewId: claimId || undefined,
                     ref: refSource || undefined,
                     referrer: typeof document !== "undefined" ? document.referrer : undefined,
@@ -395,6 +408,16 @@ export default function SignupPage() {
 
                                 <form onSubmit={handleWaitlistSubmit} onFocusCapture={handleFormEngagement}>
                                     <CardContent className="space-y-3.5">
+                                        <input
+                                            type="text"
+                                            name="website"
+                                            value={honeypotWebsite}
+                                            onChange={(e) => setHoneypotWebsite(e.target.value)}
+                                            tabIndex={-1}
+                                            autoComplete="off"
+                                            aria-hidden="true"
+                                            className="absolute -left-[9999px] opacity-0 pointer-events-none h-0 w-0"
+                                        />
                                         {claimBannerClub && (
                                             <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-300 font-semibold">
                                                 ✓ Reserving pre-built workspace for{" "}
@@ -573,9 +596,9 @@ export default function SignupPage() {
                                         id="clubName"
                                         placeholder="e.g. Northbrook United FC"
                                         required
+                                        readOnly
                                         value={clubName}
-                                        onChange={(e) => setClubName(e.target.value)}
-                                        className="bg-slate-800 border-slate-700 text-white placeholder:text-slate-500 focus-visible:ring-red-500"
+                                        className="bg-slate-800/70 border-slate-700 text-white cursor-not-allowed"
                                     />
                                 </div>
 

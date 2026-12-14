@@ -6,6 +6,7 @@ import path from "path";
 import { createClient } from "@supabase/supabase-js";
 import { getServerSupabase } from "@/lib/supabase";
 import { parseUniversalStandings } from "@/lib/universal-league-parser";
+import { isPlatformFounder } from "@/lib/feature-flags";
 
 function getLocalPreviewCacheDir(): string {
     const dir = path.join(os.tmpdir(), "clubflow-claim-previews");
@@ -56,6 +57,9 @@ async function resolveAdminMember(request: Request) {
         error: authErr,
     } = await supabase.auth.getUser(token);
     if (authErr || !user) return { error: "Unauthorized", status: 401 as const };
+    if (!isPlatformFounder(user.email)) {
+        return { error: "Forbidden", status: 403 as const };
+    }
 
     const { data: member } = await supabase
         .from("club_members")

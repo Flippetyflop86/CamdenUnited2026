@@ -2137,6 +2137,7 @@ export default function LandingPage() {
     const [wlEmail, setWlEmail] = useState("");
     const [wlLeagueUrl, setWlLeagueUrl] = useState("");
     const [wlHandle, setWlHandle] = useState("");
+    const [wlHoneypot, setWlHoneypot] = useState("");
     const [wlLoading, setWlLoading] = useState(false);
     const [wlDone, setWlDone] = useState(false);
     const [wlError, setWlError] = useState("");
@@ -2179,6 +2180,7 @@ export default function LandingPage() {
                     email: wlEmail.trim(),
                     leagueUrl: wlLeagueUrl.trim() || undefined,
                     contactHandle: wlHandle.trim() || undefined,
+                    website: wlHoneypot || undefined,
                     ref: refSource || undefined,
                     referrer: typeof document !== "undefined" ? document.referrer : undefined,
                 }),
@@ -3200,7 +3202,17 @@ export default function LandingPage() {
                                     </p>
                                 </div>
                             ) : (
-                                <form onSubmit={handleInlineWaitlistSubmit} className="space-y-4 max-w-xl mx-auto">
+                                <form onSubmit={handleInlineWaitlistSubmit} className="space-y-4 max-w-xl mx-auto relative">
+                                    <input
+                                        type="text"
+                                        name="website"
+                                        value={wlHoneypot}
+                                        onChange={(e) => setWlHoneypot(e.target.value)}
+                                        tabIndex={-1}
+                                        autoComplete="off"
+                                        aria-hidden="true"
+                                        className="absolute -left-[9999px] opacity-0 pointer-events-none h-0 w-0"
+                                    />
                                     {wlError && (
                                         <div className="rounded-xl bg-rose-500/15 border border-rose-500/35 px-4 py-2.5 text-xs font-semibold text-rose-300">
                                             {wlError}
