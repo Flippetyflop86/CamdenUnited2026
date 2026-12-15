@@ -20,15 +20,52 @@ import {
     AlertCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useClub } from "@/context/club-context";
 import type { ScoutOppositionReportData } from "@/app/api/public/scout-opposition/route";
 
 interface VisualScoutingCardProps {
     report: ScoutOppositionReportData;
     clubName?: string;
+    brandColor?: string;
     onSaveToReports?: (report: ScoutOppositionReportData) => void | Promise<void>;
     isSaving?: boolean;
     savedSuccess?: boolean;
     isPublicMode?: boolean;
+}
+
+function normalizeHexColor(raw?: string | null, fallback = "#dc2626"): string {
+    const clean = String(raw || "").trim();
+    if (/^#[0-9a-fA-F]{6}$/.test(clean)) return clean;
+    if (/^#[0-9a-fA-F]{3}$/.test(clean)) {
+        return `#${clean[1]}${clean[1]}${clean[2]}${clean[2]}${clean[3]}${clean[3]}`;
+    }
+    return fallback;
+}
+
+function hexToRgbTuple(hex: string): [number, number, number] {
+    const norm = normalizeHexColor(hex);
+    return [
+        parseInt(norm.slice(1, 3), 16),
+        parseInt(norm.slice(3, 5), 16),
+        parseInt(norm.slice(5, 7), 16),
+    ];
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+    const [r, g, b] = hexToRgbTuple(hex);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function ensureReadableOnDark(hex: string): string {
+    const [r, g, b] = hexToRgbTuple(hex);
+    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    if (lum >= 0.45) return normalizeHexColor(hex);
+    // Blend dark club colours (e.g. navy, maroon, black, dark green) with white so text pops on dark stadium slate
+    const mix = lum < 0.2 ? 0.55 : 0.38;
+    const nr = Math.min(255, Math.round(r + (255 - r) * mix));
+    const ng = Math.min(255, Math.round(g + (255 - g) * mix));
+    const nb = Math.min(255, Math.round(b + (255 - b) * mix));
+    return `#${nr.toString(16).padStart(2, "0")}${ng.toString(16).padStart(2, "0")}${nb.toString(16).padStart(2, "0")}`;
 }
 
 function getStreakEmoji(streakLabel: string): string {
@@ -70,11 +107,15 @@ function shortPlayerLabel(fullName: string): string {
 export function VisualScoutingCard({
     report,
     clubName,
+    brandColor,
     onSaveToReports,
     isSaving = false,
     savedSuccess = false,
     isPublicMode = false,
 }: VisualScoutingCardProps) {
+    const { settings } = useClub();
+    const effectiveClubHex = normalizeHexColor(brandColor || settings?.primaryColor, "#dc2626");
+    const effectiveClubTextHex = ensureReadableOnDark(effectiveClubHex);
     const [isExportingPng, setIsExportingPng] = useState(false);
     const [copiedWhatsapp, setCopiedWhatsapp] = useState(false);
     const [resultsTab, setResultsTab] = useState<"league" | "cup">("league");
@@ -250,24 +291,24 @@ export function VisualScoutingCard({
             ctx.fillStyle = bg;
             ctx.fillRect(0, 0, W, H);
 
-            // Top radial emerald/sky stadium glow
+            // Top radial club-coloured stadium glow
             const glow = ctx.createRadialGradient(W * 0.8, 120, 20, W * 0.8, 120, 520);
-            glow.addColorStop(0, "rgba(16, 185, 129, 0.22)");
-            glow.addColorStop(0.6, "rgba(56, 189, 248, 0.08)");
+            glow.addColorStop(0, hexToRgba(effectiveClubHex, 0.28));
+            glow.addColorStop(0.6, hexToRgba(effectiveClubHex, 0.1));
             glow.addColorStop(1, "rgba(5, 9, 20, 0)");
             ctx.fillStyle = glow;
             ctx.fillRect(0, 0, W, 640);
 
-            // Top accent bar
+            // Top accent bar in user's selected club colour scheme
             const barGrad = ctx.createLinearGradient(0, 0, W, 0);
-            barGrad.addColorStop(0, "#10b981");
-            barGrad.addColorStop(0.5, "#38bdf8");
-            barGrad.addColorStop(1, "#f59e0b");
+            barGrad.addColorStop(0, effectiveClubHex);
+            barGrad.addColorStop(0.65, effectiveClubTextHex);
+            barGrad.addColorStop(1, effectiveClubHex);
             ctx.fillStyle = barGrad;
             ctx.fillRect(0, 0, W, 10);
 
             // Header Tag
-            ctx.fillStyle = "#34d399";
+            ctx.fillStyle = effectiveClubTextHex;
             ctx.font = "900 19px -apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif";
             ctx.textAlign = "left";
             ctx.fillText(
@@ -424,7 +465,7 @@ export function VisualScoutingCard({
 
                 if (t.rankPill) {
                     ctx.textAlign = "right";
-                    ctx.fillStyle = t.color;
+                    ctx.fillStyle = i === 0 ? effectiveClubTextHex : t.color;
                     ctx.font = "900 13px -apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif";
                     ctx.fillText(t.rankPill, tx + tileW - 14, tileY + 30);
                     ctx.textAlign = "left";
@@ -439,17 +480,17 @@ export function VisualScoutingCard({
                 ctx.fillText(t.sub.slice(0, 31), tx + 16, tileY + 105);
             });
 
-            // Season Summary Box
+            // Season Summary Box (themed to user's selected club colour, matching live card)
             const verdictY = 398;
-            ctx.fillStyle = "rgba(16, 185, 129, 0.12)";
-            ctx.strokeStyle = "rgba(52, 211, 153, 0.45)";
+            ctx.fillStyle = hexToRgba(effectiveClubHex, 0.14);
+            ctx.strokeStyle = hexToRgba(effectiveClubTextHex, 0.48);
             ctx.lineWidth = 2;
             ctx.beginPath();
             ctx.roundRect(56, verdictY, W - 112, 102, 18);
             ctx.fill();
             ctx.stroke();
 
-            ctx.fillStyle = "#34d399";
+            ctx.fillStyle = effectiveClubTextHex;
             ctx.font = "900 15px -apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif";
             ctx.textAlign = "left";
             ctx.fillText("SEASON SUMMARY", 80, verdictY + 30);
@@ -652,15 +693,15 @@ export function VisualScoutingCard({
             } else {
                 const colW = (W - 112 - 20) / 2;
 
-                // Left Column: Key Strengths
+                // Left Column: Key Strengths (emerald, matching live card)
                 ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
-                ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
+                ctx.strokeStyle = "rgba(16, 185, 129, 0.45)";
                 ctx.beginPath();
                 ctx.roundRect(56, curY, colW, colH, 18);
                 ctx.fill();
                 ctx.stroke();
 
-                ctx.fillStyle = "#38bdf8";
+                ctx.fillStyle = "#34d399";
                 ctx.font = "900 17px -apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif";
                 ctx.fillText("KEY STRENGTHS", 80, curY + 36);
 
@@ -680,16 +721,16 @@ export function VisualScoutingCard({
                     sy += 10;
                 });
 
-                // Right Column: Where They Drop Points
+                // Right Column: Where They Drop Points (rose/club accent, matching live card)
                 const rx = 56 + colW + 20;
                 ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
-                ctx.strokeStyle = "rgba(16, 185, 129, 0.45)";
+                ctx.strokeStyle = "rgba(244, 63, 94, 0.45)";
                 ctx.beginPath();
                 ctx.roundRect(rx, curY, colW, colH, 18);
                 ctx.fill();
                 ctx.stroke();
 
-                ctx.fillStyle = "#34d399";
+                ctx.fillStyle = "#fb7185";
                 ctx.font = "900 17px -apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif";
                 ctx.fillText("WHERE THEY DROP POINTS", rx + 24, curY + 36);
 
@@ -748,7 +789,7 @@ export function VisualScoutingCard({
             ctx.textAlign = "left";
             ctx.fillText("CLUBFLOW • OPPOSITION SCOUTING CARD", 56, H - 34);
             ctx.textAlign = "right";
-            ctx.fillStyle = "#34d399";
+            ctx.fillStyle = effectiveClubTextHex;
             ctx.fillText("clubflow.org.uk/scout", W - 56, H - 34);
 
             const dataUrl = canvas.toDataURL("image/png");

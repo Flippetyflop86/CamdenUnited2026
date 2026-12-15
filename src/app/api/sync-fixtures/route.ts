@@ -633,8 +633,20 @@ export async function POST(request: Request) {
         const clubLower = clubName.toLowerCase().trim();
         const clubCore = clubLower.replace(/\bfc\b/g, '').trim();
 
+        const stripBracketNotes = (rawName: string): { clean: string; note: string } => {
+            const notes: string[] = [];
+            const clean = String(rawName || '')
+                .replace(/\[([^\]]+)\]/g, (_m, inner) => {
+                    notes.push(String(inner || '').trim());
+                    return ' ';
+                })
+                .replace(/\s+/g, ' ')
+                .trim();
+            return { clean, note: notes.join(' | ') };
+        };
+
         const isOurClub = (name: string): boolean => {
-            const n = name.toLowerCase().trim();
+            const n = stripBracketNotes(name).clean.toLowerCase().trim();
             if (!n) return false;
             if (n === clubLower || (clubCore.length >= 4 && n === clubCore)) return true;
             // Avoid matching "Camden & Islington United" for "Camden United"
@@ -698,11 +710,20 @@ export async function POST(request: Request) {
                 }
             }
 
+            const outcomeCell = /^[WDL]$/i.test((rawCells[0] || '').trim())
+                ? rawCells[0].trim().toUpperCase()
+                : '';
+            const parsedHome = stripBracketNotes(homeTeam);
+            const parsedAway = stripBracketNotes(awayTeam);
+            const bracketNote = [parsedHome.note, parsedAway.note].filter(Boolean).join(' | ');
+            homeTeam = parsedHome.clean;
+            awayTeam = parsedAway.clean;
+
             const weAreHome = isOurClub(homeTeam);
             const weAreAway = isOurClub(awayTeam);
             if (!weAreHome && !weAreAway) return;
 
-            const opponent = (weAreHome ? awayTeam : homeTeam).replace(/\[\s*void\s*\]/gi, '').trim();
+            const opponent = (weAreHome ? awayTeam : homeTeam).trim();
             if (!opponent || isOurClub(opponent)) return;
 
             const competition = /\b(cup|trophy|shield|plate|vase|quarter[\s\-]*finals?|semi[\s\-]*finals?|round\s+\d+)\b/i.test(compCell)
@@ -715,10 +736,22 @@ export async function POST(request: Request) {
                 const h = parseInt(homeScore, 10);
                 const a = parseInt(awayScore, 10);
                 scoreline = `${h} - ${a}`;
-                if (weAreHome) {
-                    result = h > a ? "Win" : (h < a ? "Loss" : "Draw");
+                const gf = weAreHome ? h : a;
+                const ga = weAreHome ? a : h;
+                if (gf > ga) {
+                    result = "Win";
+                } else if (gf < ga) {
+                    result = "Loss";
+                } else if (outcomeCell === "W") {
+                    result = "Win";
+                } else if (outcomeCell === "L") {
+                    result = "Loss";
+                } else if (/home\s+win\b/i.test(bracketNote)) {
+                    result = weAreHome ? "Win" : "Loss";
+                } else if (/away\s+win\b/i.test(bracketNote)) {
+                    result = weAreAway ? "Win" : "Loss";
                 } else {
-                    result = a > h ? "Win" : (a < h ? "Loss" : "Draw");
+                    result = "Draw";
                 }
             }
 

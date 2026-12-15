@@ -41,6 +41,7 @@ import {
     Hash,
     Pencil,
     RotateCcw,
+    Undo2,
     Image as ImageIcon,
     ArrowLeftRight,
     UserPlus,
@@ -158,6 +159,10 @@ export default function MatchdayXIPage() {
     const selectedMatchIdRef = useRef<string>("");
     const matchesRef = useRef<Match[]>([]);
     const lineupRef = useRef<MatchdayXI | null>(null);
+    const lineupUndoStackRef = useRef<MatchdayXI[]>([]);
+    const committedSnapshotRef = useRef<{ key: string; snapshot: MatchdayXI } | null>(null);
+    const isUndoingLineupRef = useRef<boolean>(false);
+    const [undoDepth, setUndoDepth] = useState<number>(0);
     selectedMatchIdRef.current = selectedMatchId;
     matchesRef.current = matches;
     lineupRef.current = lineup;
@@ -947,7 +952,57 @@ export default function MatchdayXIPage() {
         await syncMatchGoalsAndAssistsEverywhere(matchId);
     };
 
+    const getLineupUndoFingerprint = (l: MatchdayXI | null | undefined): string => {
+        if (!l) return "";
+        return JSON.stringify({
+            formation: l.formation,
+            starters: l.starters,
+            substitutes: l.substitutes,
+            periodStarters: l.periodStarters,
+            captainId: l.captainId,
+            viceCaptainId: l.viceCaptainId,
+            penaltyTakerId: l.penaltyTakerId,
+            cornerTakerId: l.cornerTakerId,
+            freeKickTakerId: l.freeKickTakerId,
+            inPossessionPositions: l.inPossessionPositions,
+            restDefenceSlots: l.restDefenceSlots,
+            inPossessionPreset: l.inPossessionPreset,
+            customNumbers: l.customNumbers,
+            customNames: l.customNames,
+        });
+    };
+
+    useEffect(() => {
+        if (!lineup) return;
+        const snapKey = `${activeSquadTab}:${selectedMatchId || lineup.id || "default"}`;
+        if (!committedSnapshotRef.current || committedSnapshotRef.current.key !== snapKey) {
+            committedSnapshotRef.current = {
+                key: snapKey,
+                snapshot: JSON.parse(JSON.stringify(lineup)),
+            };
+            lineupUndoStackRef.current = [];
+            setUndoDepth(0);
+        }
+    }, [lineup, activeSquadTab, selectedMatchId]);
+
     const saveLineup = async (newLineup: MatchdayXI & { usedSubstitutes?: string[] }, overrideTime?: string) => {
+        const snapKey = `${activeSquadTab}:${selectedMatchIdRef.current || selectedMatchId || newLineup.id || "default"}`;
+        if (
+            !isUndoingLineupRef.current &&
+            committedSnapshotRef.current &&
+            committedSnapshotRef.current.key === snapKey &&
+            getLineupUndoFingerprint(committedSnapshotRef.current.snapshot) !== getLineupUndoFingerprint(newLineup)
+        ) {
+            lineupUndoStackRef.current = [
+                ...lineupUndoStackRef.current.slice(-19),
+                committedSnapshotRef.current.snapshot,
+            ];
+            setUndoDepth(lineupUndoStackRef.current.length);
+        }
+        committedSnapshotRef.current = {
+            key: snapKey,
+            snapshot: JSON.parse(JSON.stringify(newLineup)),
+        };
         const targetMatchId = selectedMatchIdRef.current || selectedMatchId;
         if (!targetMatchId) {
             setSaveStatus("saving");
@@ -1901,9 +1956,48 @@ export default function MatchdayXIPage() {
         }
     };
 
+    const handleUndoLineup = async () => {
+        if (lineupUndoStackRef.current.length === 0) return;
+        const prevSnapshot = lineupUndoStackRef.current.pop();
+        if (!prevSnapshot) return;
+        setUndoDepth(lineupUndoStackRef.current.length);
+        isUndoingLineupRef.current = true;
+        try {
+            const restored: MatchdayXI = {
+                ...prevSnapshot,
+                updatedAt: new Date().toISOString(),
+            };
+            setLineup(restored);
+            await saveLineup(restored);
+            showToast("Undid last lineup change", "info");
+        } finally {
+            isUndoingLineupRef.current = false;
+        }
+    };
+
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.key.toLowerCase() !== "z") return;
+            const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+            if (tag === "input" || tag === "textarea" || tag === "select") return;
+            if (lineupUndoStackRef.current.length > 0) {
+                e.preventDefault();
+                handleUndoLineup();
+            }
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [activeSquadTab, selectedMatchId]);
+
     const handleClearLineup = () => {
         if (!lineup) return;
-        if (!confirm("Are you sure you want to clear the entire pitch and bench?")) return;
+        const hasAny =
+            Object.values(lineup.starters || {}).some(Boolean) ||
+            (lineup.substitutes || []).some(Boolean);
+        if (!hasAny) {
+            showToast("Pitch and bench are already empty", "info");
+            return;
+        }
         const cleared: MatchdayXI = {
             ...lineup,
             starters: {},
@@ -1917,7 +2011,7 @@ export default function MatchdayXIPage() {
         };
         setLineup(cleared);
         saveLineup(cleared);
-        showToast("Pitch and bench cleared", "info");
+        showToast("Pitch & bench cleared — tap Undo to restore", "info");
     };
 
     type InPossessionPresetId =
@@ -6000,6 +6094,34 @@ export default function MatchdayXIPage() {
                                 >
                                     <RotateCcw className="h-3 w-3 text-primary" />
                                     <span>Reset 1–{targetStarterCount}</span>
+                                </button>
+                            )}
+
+                            {/* Undo & Clear XI Controls */}
+                            <button
+                                type="button"
+                                onClick={handleUndoLineup}
+                                disabled={undoDepth === 0}
+                                title={undoDepth > 0 ? "Undo last lineup change (Ctrl+Z)" : "Nothing to undo yet"}
+                                className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold transition-colors flex items-center gap-1 shadow-sm ${
+                                    undoDepth > 0
+                                        ? "border-border bg-surface-1 hover:bg-surface-2 text-foreground cursor-pointer"
+                                        : "border-border/60 bg-surface-1/50 text-muted-foreground/50 cursor-not-allowed"
+                                }`}
+                            >
+                                <Undo2 className="h-3.5 w-3.5 shrink-0" />
+                                <span>Undo</span>
+                            </button>
+
+                            {(selectedStartersCount > 0 || lineup.substitutes.some(Boolean)) && (
+                                <button
+                                    type="button"
+                                    onClick={handleClearLineup}
+                                    title="Clear pitch and bench (can be undone in 1 tap)"
+                                    className="px-2.5 py-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-xs font-bold transition-colors flex items-center gap-1 shadow-sm cursor-pointer"
+                                >
+                                    <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                                    <span>Clear</span>
                                 </button>
                             )}
 

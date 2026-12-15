@@ -2082,12 +2082,25 @@ function parseMitooTeamHistHtml(
     // (Mitoo's outer layout <table> nests bottom sub-tables, so we must check $(row).find('table').length === 0 on the <tr>, NOT on <table>!)
     interface RawMitooFixtureRow {
         dateIso: string;
+        outcomeLetter: string;
         compCell: string;
         homeTeam: string;
         awayTeam: string;
         homeScore: string;
         awayScore: string;
+        bracketNote: string;
     }
+    const stripMitooTeamNotes = (rawName: string): { cleanName: string; note: string } => {
+        const notes: string[] = [];
+        const cleanName = String(rawName || '')
+            .replace(/\[([^\]]+)\]/g, (_m, inner) => {
+                notes.push(String(inner || '').trim());
+                return ' ';
+            })
+            .replace(/\s+/g, ' ')
+            .trim();
+        return { cleanName, note: notes.join(' | ') };
+    };
     const rawFixtureRows: RawMitooFixtureRow[] = [];
 
     $('table tr').each((_, row) => {
@@ -2143,22 +2156,36 @@ function parseMitooTeamHistHtml(
         const homeTeam = cursor >= 0 ? (rawCells[cursor] || '').trim() : '';
         if (!homeTeam || /^\d+$/.test(homeTeam)) return;
 
-        // Remaining cells before homeTeam: skip single-letter outcome ('W'|'D'|'L'|'F'|'P') and capture competition name
+        // Remaining cells before homeTeam: capture single-letter outcome ('W'|'D'|'L') and competition name
         let compCell = '';
+        let outcomeLetter = '';
         for (let ci = 0; ci < cursor; ci++) {
             const c = (rawCells[ci] || '').trim();
-            if (!c || /^[WDLFP]$/i.test(c)) continue;
+            if (!c) continue;
+            if (/^[WDL]$/i.test(c)) {
+                if (!outcomeLetter) outcomeLetter = c.toUpperCase();
+                continue;
+            }
+            if (/^[FP]$/i.test(c)) continue;
             compCell = c;
             break;
         }
 
+        // Strip bracketed Mitoo annotations such as "[ Away Win on penalties ]", "[ Home Win on penalties ]", "[ AET ]"
+        // from team cells BEFORE club-name matching so penalty shootout cup ties are never skipped!
+        const parsedHome = stripMitooTeamNotes(homeTeam);
+        const parsedAway = stripMitooTeamNotes(awayTeam);
+        if (!parsedHome.cleanName || !parsedAway.cleanName) return;
+
         rawFixtureRows.push({
             dateIso,
+            outcomeLetter,
             compCell,
-            homeTeam,
+            homeTeam: parsedHome.cleanName,
             homeScore: scoreTokens.length === 2 ? scoreTokens[0] : '',
             awayScore: scoreTokens.length === 2 ? scoreTokens[1] : '',
-            awayTeam,
+            awayTeam: parsedAway.cleanName,
+            bracketNote: [parsedHome.note, parsedAway.note].filter(Boolean).join(' | '),
         });
     });
 
@@ -2258,13 +2285,28 @@ function parseMitooTeamHistHtml(
 
         let scoreline: string | null = null;
         let result: 'Win' | 'Draw' | 'Loss' | 'Pending' = 'Pending';
+        const wentToPens = /penalt/i.test(r.bracketNote || '');
         if (/^\d+$/.test(r.homeScore) && /^\d+$/.test(r.awayScore)) {
             const h = parseInt(r.homeScore, 10);
             const a = parseInt(r.awayScore, 10);
             scoreline = `${h}-${a}`;
             const gf = weAreHome ? h : a;
             const ga = weAreHome ? a : h;
-            result = gf > ga ? 'Win' : gf < ga ? 'Loss' : 'Draw';
+            if (gf > ga) {
+                result = 'Win';
+            } else if (gf < ga) {
+                result = 'Loss';
+            } else if (r.outcomeLetter === 'W') {
+                result = 'Win';
+            } else if (r.outcomeLetter === 'L') {
+                result = 'Loss';
+            } else if (/home\s+win\b/i.test(r.bracketNote)) {
+                result = weAreHome ? 'Win' : 'Loss';
+            } else if (/away\s+win\b/i.test(r.bracketNote)) {
+                result = weAreAway ? 'Win' : 'Loss';
+            } else {
+                result = 'Draw';
+            }
         }
 
         const dt = new Date(`${r.dateIso}T12:00:00Z`);
@@ -2277,7 +2319,7 @@ function parseMitooTeamHistHtml(
             opponent,
             is_home: weAreHome,
             competition,
-            notes: `[Location: ${weAreHome ? 'Home' : 'Away'}][Surface: 4G]${compText ? `[CompLabel: ${compText}]` : ''}`,
+            notes: `[Location: ${weAreHome ? 'Home' : 'Away'}][Surface: 4G]${compText ? `[CompLabel: ${compText}]` : ''}${wentToPens ? '[Pens: 1]' : ''}`,
             result,
             scoreline,
         });
@@ -3165,7 +3207,11 @@ export async function POST(request: Request) {
                 const awayGoals = parts[1] ?? 0;
                 const gf = m.is_home ? homeGoals : awayGoals;
                 const ga = m.is_home ? awayGoals : homeGoals;
-                const outcome: 'W' | 'D' | 'L' = gf > ga ? 'W' : gf < ga ? 'L' : 'D';
+                const explicitOutcome: 'W' | 'D' | 'L' | null =
+                    m.result === 'Win' ? 'W' : m.result === 'Loss' ? 'L' : m.result === 'Draw' ? 'D' : null;
+                const outcome: 'W' | 'D' | 'L' =
+                    explicitOutcome || (gf > ga ? 'W' : gf < ga ? 'L' : 'D');
+                const isPenDecision = gf === ga && outcome !== 'D';
                 const compLabelMatch = (m.notes || '').match(/\[CompLabel:\s*([^\]]+)\]/);
                 return {
                     date: m.date,
@@ -3174,7 +3220,7 @@ export async function POST(request: Request) {
                     goalsFor: gf,
                     goalsAgainst: ga,
                     outcome,
-                    scoreLabel: `${gf}-${ga}`,
+                    scoreLabel: isPenDecision ? `${gf}-${ga} (pens)` : `${gf}-${ga}`,
                     competition: m.competition || 'League',
                     ...(compLabelMatch ? { competitionLabel: compLabelMatch[1].trim() } : {}),
                 };
