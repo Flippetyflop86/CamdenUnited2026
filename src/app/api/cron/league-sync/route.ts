@@ -1,6 +1,13 @@
 import { NextResponse } from "next/server";
 import { getServerSupabase } from "@/lib/supabase";
-import { reconcileClubFixtures, appendFixtureSyncLog, type FixtureChange } from "@/lib/fixture-reconcile";
+import {
+    reconcileClubFixtures,
+    appendFixtureSyncLog,
+    isUrgentFixtureChange,
+    buildFixtureChangesWhatsAppMessage,
+    type FixtureChange,
+} from "@/lib/fixture-reconcile";
+import { sendFixtureChangeAlertEmail } from "@/lib/email-service";
 import { getSafeSiteOrigin, isAuthorizedCronRequest } from "@/lib/server-security";
 
 export const preferredRegion = ["lhr1"];
@@ -106,14 +113,26 @@ async function handleScheduledLeagueAndSquadSync(request: Request) {
         // 2. Sync League Table & Fixtures for clubs with a configured league_url (#22)
         let clubsQuery = supabase
             .from("clubs")
-            .select("id, name, league_url, league_position, default_competition, last_import_history");
+            .select(
+                "id, name, primary_color, league_url, league_position, default_competition, last_import_history, notifications_enabled, notification_email"
+            );
         if (scopedClubId) {
             clubsQuery = clubsQuery.eq("id", scopedClubId);
         } else {
             clubsQuery = clubsQuery.not("league_url", "is", null);
         }
 
-        const { data: clubs } = await clubsQuery;
+        let { data: clubs, error: clubsQueryErr } = await clubsQuery;
+        if (clubsQueryErr) {
+            let fallbackQuery = supabase
+                .from("clubs")
+                .select("id, name, league_url, league_position, default_competition, last_import_history");
+            fallbackQuery = scopedClubId
+                ? fallbackQuery.eq("id", scopedClubId)
+                : fallbackQuery.not("league_url", "is", null);
+            const fallbackRes = await fallbackQuery;
+            clubs = fallbackRes.data as any;
+        }
         let syncedClubsCount = 0;
         let syncedFixturesCount = 0;
         const allFixtureChanges: FixtureChange[] = [];
@@ -272,7 +291,44 @@ async function handleScheduledLeagueAndSquadSync(request: Request) {
                     syncedFixturesCount += changes.filter((c) => c.type !== "needs_attention").length;
                     if (changes.length > 0) {
                         allFixtureChanges.push(...changes);
-                        await appendFixtureSyncLog(supabase, club.id, changes, nowIso);
+                        const newlyLogged = await appendFixtureSyncLog(supabase, club.id, changes, nowIso);
+                        const urgentChanges = newlyLogged.filter((c) => isUrgentFixtureChange(c.type));
+
+                        // Optional manager email alert when schedule changes (postponed, rescheduled, KO/venue moved)
+                        if (urgentChanges.length > 0 && Boolean((club as any).notifications_enabled)) {
+                            try {
+                                let recipientEmail = String((club as any).notification_email || "").trim();
+                                if (!recipientEmail.includes("@")) {
+                                    const { data: managerRows } = await supabase
+                                        .from("club_members")
+                                        .select("user_id, role")
+                                        .eq("club_id", club.id)
+                                        .in("role", ["manager", "admin", "owner"])
+                                        .limit(1);
+                                    const managerUserId = managerRows?.[0]?.user_id;
+                                    if (managerUserId) {
+                                        const { data: userRes } = await supabase.auth.admin.getUserById(managerUserId);
+                                        recipientEmail = String(userRes?.user?.email || "").trim();
+                                    }
+                                }
+                                if (recipientEmail.includes("@")) {
+                                    const whatsappMessage = buildFixtureChangesWhatsAppMessage(
+                                        urgentChanges,
+                                        club.name
+                                    );
+                                    await sendFixtureChangeAlertEmail({
+                                        to: recipientEmail,
+                                        clubName: club.name,
+                                        primaryColor: (club as any).primary_color,
+                                        changes: urgentChanges,
+                                        whatsappMessage,
+                                        siteOrigin: origin,
+                                    });
+                                }
+                            } catch (notifyErr) {
+                                console.warn(`Fixture change email alert warning for club ${club.id}:`, notifyErr);
+                            }
+                        }
                     }
                 }
             } catch (clubSyncErr) {

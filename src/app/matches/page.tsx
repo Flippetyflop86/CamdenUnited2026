@@ -27,6 +27,7 @@ import { RecentResults } from "./components/RecentResults";
 import { QuickResultScorersModal } from "./components/QuickResultScorersModal";
 import { WeeklyFootballCalendar } from "@/components/calendar/WeeklyFootballCalendar";
 import { parseMatchScoreline, buildMatchScoreline, computeMatchOutcome, isCupCompetition, parseStatTextString, extractLineupFromRawNotes, reconcileStatsFromMatchText } from "@/lib/match-stats-sync";
+import { buildFixtureChangesWhatsAppMessage, isUrgentFixtureChange } from "@/lib/fixture-reconcile";
 
 export default function MatchesPage() {
     const router = useRouter();
@@ -60,7 +61,8 @@ export default function MatchesPage() {
     const headerMenuRef = useRef<HTMLDivElement | null>(null);
     const filterMenuRef = useRef<HTMLDivElement | null>(null);
     const hasSetDefaultTabRef = useRef(false);
-    const [fixtureChangeNotes, setFixtureChangeNotes] = useState<string[]>([]);
+    const [fixtureChanges, setFixtureChanges] = useState<Array<{ type?: string; opponent?: string; message: string; at?: string }>>([]);
+    const [copiedFixtureChange, setCopiedFixtureChange] = useState(false);
     const [isSyncingFixtures, setIsSyncingFixtures] = useState(false);
 
     const loadFixtureChangeNotes = async () => {
@@ -74,13 +76,21 @@ export default function MatchesPage() {
                 .order("created_at", { ascending: false })
                 .limit(1);
             const raw = data?.[0]?.url;
-            if (!raw) return;
+            if (!raw) {
+                setFixtureChanges([]);
+                return;
+            }
             const parsed = JSON.parse(raw);
             const seenAt = Number(localStorage.getItem(`clubflow_fixture_log_seen_${clubId}`) || 0);
             const fresh = (Array.isArray(parsed?.entries) ? parsed.entries : [])
-                .filter((e: any) => new Date(e.at).getTime() > seenAt)
-                .map((e: any) => String(e.message));
-            setFixtureChangeNotes(fresh.slice(0, 8));
+                .filter((e: any) => e?.message && new Date(e.at).getTime() > seenAt)
+                .map((e: any) => ({
+                    type: typeof e.type === "string" ? e.type : undefined,
+                    opponent: typeof e.opponent === "string" ? e.opponent : undefined,
+                    message: String(e.message),
+                    at: typeof e.at === "string" ? e.at : undefined,
+                }));
+            setFixtureChanges(fresh.slice(0, 8));
         } catch {}
     };
 
@@ -88,9 +98,26 @@ export default function MatchesPage() {
         if (clubId) {
             try {
                 localStorage.setItem(`clubflow_fixture_log_seen_${clubId}`, String(Date.now()));
+                window.dispatchEvent(new Event("clubflow-fixture-log-seen"));
             } catch {}
         }
-        setFixtureChangeNotes([]);
+        setFixtureChanges([]);
+    };
+
+    const handleShareFixtureChangesWhatsApp = () => {
+        if (fixtureChanges.length === 0) return;
+        const msg = buildFixtureChangesWhatsAppMessage(fixtureChanges, settings.name);
+        window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(msg)}`, "_blank", "noopener,noreferrer");
+    };
+
+    const handleCopyFixtureChanges = async () => {
+        if (fixtureChanges.length === 0) return;
+        const msg = buildFixtureChangesWhatsAppMessage(fixtureChanges, settings.name);
+        try {
+            await navigator.clipboard.writeText(msg);
+            setCopiedFixtureChange(true);
+            setTimeout(() => setCopiedFixtureChange(false), 2000);
+        } catch {}
     };
 
     // Ask the server to compare our fixtures with the league's fixtures page (adds / moves / removes to match it)
@@ -121,6 +148,9 @@ export default function MatchesPage() {
         if (!clubId) return;
         loadFixtureChangeNotes();
         syncFixturesFromLeague(false);
+        const onSeen = () => loadFixtureChangeNotes();
+        window.addEventListener("clubflow-fixture-log-seen", onSeen);
+        return () => window.removeEventListener("clubflow-fixture-log-seen", onSeen);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [clubId]);
 
@@ -1552,6 +1582,16 @@ export default function MatchesPage() {
     };
 
     const handleSyncFixtures = async () => {
+        if (clubId) {
+            setIsSyncing(true);
+            try {
+                await syncFixturesFromLeague(true);
+                showMatchFeedback("Fixtures checked against your league page");
+            } finally {
+                setIsSyncing(false);
+            }
+            return;
+        }
         if (!settings.leagueUrl) {
             alert("Please set your League URL in the Club Settings (Settings -> League Integration) first.");
             return;
@@ -2716,27 +2756,81 @@ export default function MatchesPage() {
                 </DialogContent>
             </Dialog>
 
-            {fixtureChangeNotes.length > 0 && (
-                <div className="rounded-xl border border-sky-500/30 bg-sky-500/10 px-4 py-3 flex items-start justify-between gap-3">
-                    <div className="space-y-1 min-w-0">
-                        <p className="text-xs font-extrabold uppercase tracking-wider text-sky-700 dark:text-sky-300 flex items-center gap-1.5">
-                            <RefreshCw className="h-3.5 w-3.5" /> Updated from your league page
-                        </p>
-                        <ul className="text-xs text-foreground space-y-0.5">
-                            {fixtureChangeNotes.map((note, i) => (
-                                <li key={i}>• {note}</li>
-                            ))}
-                        </ul>
-                    </div>
-                    <button
-                        type="button"
-                        onClick={dismissFixtureChangeNotes}
-                        className="text-xs font-bold text-muted-foreground hover:text-foreground shrink-0"
+            {fixtureChanges.length > 0 && (() => {
+                const hasUrgentChange = fixtureChanges.some((c) => isUrgentFixtureChange(c.type));
+                return (
+                    <div
+                        className={`rounded-2xl border px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                            hasUrgentChange
+                                ? "border-amber-500/40 bg-amber-500/10"
+                                : "border-sky-500/30 bg-sky-500/10"
+                        }`}
                     >
-                        Got it ✕
-                    </button>
-                </div>
-            )}
+                        <div className="space-y-1.5 min-w-0 flex-1">
+                            <p
+                                className={`text-xs font-extrabold uppercase tracking-wider flex items-center gap-1.5 ${
+                                    hasUrgentChange
+                                        ? "text-amber-700 dark:text-amber-300"
+                                        : "text-sky-700 dark:text-sky-300"
+                                }`}
+                            >
+                                {hasUrgentChange ? (
+                                    <>
+                                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" /> ⚠️ Fixture Updated
+                                    </>
+                                ) : (
+                                    <>
+                                        <RefreshCw className="h-3.5 w-3.5 shrink-0" /> New Fixtures Synced from League
+                                    </>
+                                )}
+                            </p>
+                            <ul className="text-xs sm:text-[13px] font-medium text-foreground space-y-1">
+                                {fixtureChanges.map((entry, i) => (
+                                    <li key={i} className="leading-snug">
+                                        • {entry.message}
+                                    </li>
+                                ))}
+                            </ul>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <Button
+                                type="button"
+                                size="sm"
+                                onClick={handleShareFixtureChangesWhatsApp}
+                                className="h-8 px-3 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs cursor-pointer"
+                            >
+                                <MessageCircle className="h-3.5 w-3.5 mr-1.5" />
+                                {hasUrgentChange ? "Share Change to WhatsApp" : "Share to WhatsApp"}
+                            </Button>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={handleCopyFixtureChanges}
+                                className="h-8 px-2.5 text-xs font-bold bg-surface-1 border-border cursor-pointer"
+                            >
+                                {copiedFixtureChange ? (
+                                    <>
+                                        <CheckCircle2 className="h-3.5 w-3.5 mr-1 text-emerald-500" /> Copied
+                                    </>
+                                ) : (
+                                    <>
+                                        <Copy className="h-3.5 w-3.5 mr-1" /> Copy
+                                    </>
+                                )}
+                            </Button>
+                            <button
+                                type="button"
+                                onClick={dismissFixtureChangeNotes}
+                                className="text-xs font-bold text-muted-foreground hover:text-foreground px-1.5 py-1 cursor-pointer"
+                                title="Dismiss fixture update alert"
+                            >
+                                Dismiss ✕
+                            </button>
+                        </div>
+                    </div>
+                );
+            })()}
 
             {/* ================================================================= */}
             {/* TABS + SEARCH + FILTER (ONE ROW)                                   */}

@@ -35,12 +35,15 @@ import {
     Loader2,
     ChevronDown,
     UserPlus,
+    AlertTriangle,
+    MessageCircle,
     X
 } from "lucide-react";
 import { useClub, getAccessibleClubPalette } from "@/context/club-context";
 import { useAuth } from "@/context/auth-context";
 import { canAccessSubsPayments } from "@/lib/feature-flags";
-import { supabase, fetchScopedMatchPlayerStats } from "@/lib/supabase";
+import { supabase, unproxiedSupabase, fetchScopedMatchPlayerStats } from "@/lib/supabase";
+import { buildFixtureChangesWhatsAppMessage, isUrgentFixtureChange } from "@/lib/fixture-reconcile";
 import { formatPlayerName, isFormerPlayer, evaluatePlayerAutoReturn } from "@/lib/utils";
 import {
     parseStatTextString,
@@ -103,6 +106,88 @@ export default function DashboardPage() {
     const [paymentRequests, setPaymentRequests] = useState<any[]>([]);
     const [dismissedPriorities, setDismissedPriorities] = useState<string[]>([]);
     const [standingsTable, setStandingsTable] = useState<StandingsRow[]>([]);
+    const [fixtureChanges, setFixtureChanges] = useState<
+        Array<{ type?: string; opponent?: string; message: string; at?: string }>
+    >([]);
+    const [copiedFixtureChange, setCopiedFixtureChange] = useState(false);
+
+    const loadFixtureChangeEntries = async () => {
+        if (!clubId) return;
+        try {
+            const { data } = await supabase
+                .from("documents")
+                .select("url")
+                .eq("club_id", clubId)
+                .eq("category", "FIXTURE_SYNC_LOG")
+                .order("created_at", { ascending: false })
+                .limit(1);
+            const raw = data?.[0]?.url;
+            if (!raw) {
+                setFixtureChanges([]);
+                return;
+            }
+            const parsed = JSON.parse(raw);
+            const seenAt = Number(localStorage.getItem(`clubflow_fixture_log_seen_${clubId}`) || 0);
+            const fresh = (Array.isArray(parsed?.entries) ? parsed.entries : [])
+                .filter((e: any) => e?.message && new Date(e.at).getTime() > seenAt)
+                .map((e: any) => ({
+                    type: typeof e.type === "string" ? e.type : undefined,
+                    opponent: typeof e.opponent === "string" ? e.opponent : undefined,
+                    message: String(e.message),
+                    at: typeof e.at === "string" ? e.at : undefined,
+                }));
+            setFixtureChanges(fresh.slice(0, 8));
+        } catch {}
+    };
+
+    const dismissFixtureChanges = () => {
+        if (clubId) {
+            try {
+                localStorage.setItem(`clubflow_fixture_log_seen_${clubId}`, String(Date.now()));
+                window.dispatchEvent(new Event("clubflow-fixture-log-seen"));
+            } catch {}
+        }
+        setFixtureChanges([]);
+    };
+
+    const handleShareFixtureChangesWhatsApp = () => {
+        if (fixtureChanges.length === 0) return;
+        const msg = buildFixtureChangesWhatsAppMessage(fixtureChanges, settings.name);
+        window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(msg)}`, "_blank", "noopener,noreferrer");
+    };
+
+    const handleCopyFixtureChanges = async () => {
+        if (fixtureChanges.length === 0) return;
+        const msg = buildFixtureChangesWhatsAppMessage(fixtureChanges, settings.name);
+        try {
+            await navigator.clipboard.writeText(msg);
+            setCopiedFixtureChange(true);
+            setTimeout(() => setCopiedFixtureChange(false), 2000);
+        } catch {}
+    };
+
+    const runBackgroundFixtureChangeCheck = async (force: boolean) => {
+        if (!clubId || typeof window === "undefined") return;
+        const throttleKey = `clubflow_fixture_sync_${clubId}`;
+        const last = Number(sessionStorage.getItem(throttleKey) || 0);
+        if (!force && Date.now() - last < 30 * 60 * 1000) return;
+        sessionStorage.setItem(throttleKey, String(Date.now()));
+        try {
+            const {
+                data: { session },
+            } = await unproxiedSupabase.auth.getSession();
+            const token = session?.access_token;
+            if (!token) return;
+            const res = await fetch("/api/cron/league-sync", {
+                method: "POST",
+                headers: { Authorization: `Bearer ${token}` },
+            });
+            if (res.ok) {
+                await fetchMatches();
+                await loadFixtureChangeEntries();
+            }
+        } catch {}
+    };
     const [isStandingsLoaded, setIsStandingsLoaded] = useState<boolean>(false);
     const [cachedLeagueUrlFromDoc, setCachedLeagueUrlFromDoc] = useState<string | null>(null);
     const [hasLeagueTeamsInDb, setHasLeagueTeamsInDb] = useState<boolean>(false);
@@ -540,6 +625,14 @@ export default function DashboardPage() {
 
     useEffect(() => {
         fetchData();
+        if (clubId) {
+            loadFixtureChangeEntries();
+            runBackgroundFixtureChangeCheck(false);
+        }
+        const onSeen = () => loadFixtureChangeEntries();
+        if (typeof window !== "undefined") {
+            window.addEventListener("clubflow-fixture-log-seen", onSeen);
+        }
 
         if (typeof window !== "undefined") {
             const today = new Date().toISOString().split("T")[0];
@@ -567,6 +660,9 @@ export default function DashboardPage() {
         channels.forEach(channel => channel.subscribe());
 
         return () => {
+            if (typeof window !== "undefined") {
+                window.removeEventListener("clubflow-fixture-log-seen", onSeen);
+            }
             channels.forEach(channel => supabase.removeChannel(channel));
         };
     }, [clubId]);
@@ -1010,6 +1106,7 @@ export default function DashboardPage() {
                     data.leagueName,
                     data.matches
                 );
+                await runBackgroundFixtureChangeCheck(true);
             }
         } catch (e) {
             console.error(e);
@@ -3055,6 +3152,98 @@ export default function DashboardPage() {
                         </div>
                     </div>
                 </div>
+
+                {/* ========================================================= */}
+                {/* FIXTURE-CHANGE ALERT BANNER + 1-TAP WHATSAPP SQUAD UPDATE */}
+                {/* ========================================================= */}
+                {fixtureChanges.length > 0 && (() => {
+                    const hasUrgentChange = fixtureChanges.some((c) => isUrgentFixtureChange(c.type));
+                    return (
+                        <div
+                            className={`rounded-2xl border px-3.5 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-2xs ${
+                                hasUrgentChange
+                                    ? "border-amber-500/40 bg-amber-500/10"
+                                    : "border-sky-500/30 bg-sky-500/10"
+                            }`}
+                        >
+                            <div className="space-y-1 min-w-0 flex-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                    <span
+                                        className={`text-[11px] font-extrabold uppercase tracking-wider inline-flex items-center gap-1.5 ${
+                                            hasUrgentChange
+                                                ? "text-amber-700 dark:text-amber-300"
+                                                : "text-sky-700 dark:text-sky-300"
+                                        }`}
+                                    >
+                                        {hasUrgentChange ? (
+                                            <>
+                                                <AlertTriangle className="h-3.5 w-3.5 shrink-0" /> ⚠️ Fixture Updated
+                                            </>
+                                        ) : (
+                                            <>
+                                                <RefreshCw className="h-3.5 w-3.5 shrink-0" /> New Fixtures Synced
+                                            </>
+                                        )}
+                                    </span>
+                                    <Link
+                                        href="/matches"
+                                        className="text-[11px] font-bold text-muted-foreground hover:text-foreground underline underline-offset-2"
+                                    >
+                                        View Fixtures →
+                                    </Link>
+                                </div>
+                                <ul className="text-xs font-semibold text-foreground space-y-0.5">
+                                    {fixtureChanges.slice(0, 4).map((entry, idx) => (
+                                        <li key={idx} className="leading-snug">
+                                            • {entry.message}
+                                        </li>
+                                    ))}
+                                    {fixtureChanges.length > 4 && (
+                                        <li className="text-[11px] text-muted-foreground">
+                                            +{fixtureChanges.length - 4} more update{fixtureChanges.length - 4 === 1 ? "" : "s"} on Fixtures
+                                        </li>
+                                    )}
+                                </ul>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    onClick={handleShareFixtureChangesWhatsApp}
+                                    className="h-8 px-3 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs cursor-pointer"
+                                >
+                                    <MessageCircle className="h-3.5 w-3.5 mr-1.5" />
+                                    {hasUrgentChange ? "Share Change to WhatsApp" : "Share to WhatsApp"}
+                                </Button>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={handleCopyFixtureChanges}
+                                    className="h-8 px-2.5 text-xs font-bold bg-surface-1 border-border cursor-pointer"
+                                >
+                                    {copiedFixtureChange ? (
+                                        <>
+                                            <Check className="h-3.5 w-3.5 mr-1 text-emerald-500" /> Copied
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Copy className="h-3.5 w-3.5 mr-1" /> Copy
+                                        </>
+                                    )}
+                                </Button>
+                                <button
+                                    type="button"
+                                    onClick={dismissFixtureChanges}
+                                    title="Dismiss fixture update alert"
+                                    className="p-1 rounded text-muted-foreground hover:text-foreground cursor-pointer"
+                                >
+                                    <X className="h-4 w-4" />
+                                </button>
+                            </div>
+                        </div>
+                    );
+                })()}
 
                 {/* ========================================================= */}
                 {/* ZONE 2: SLIM MERGED "ACTION REQUIRED" ROW                 */}

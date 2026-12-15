@@ -1161,3 +1161,115 @@ export async function sendWaitlistEmails({
         error: prospectRes?.error || ownerRes?.error,
     };
 }
+
+export interface FixtureChangeAlertEmailPayload {
+    to: string;
+    clubName?: string | null;
+    primaryColor?: string | null;
+    changes: Array<{ type?: string; opponent?: string; message: string }>;
+    whatsappMessage?: string;
+    siteOrigin?: string | null;
+}
+
+export async function sendFixtureChangeAlertEmail({
+    to,
+    clubName,
+    primaryColor,
+    changes,
+    whatsappMessage,
+    siteOrigin,
+}: FixtureChangeAlertEmailPayload): Promise<boolean> {
+    const cleanEmail = String(to || "").trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes("@") || !Array.isArray(changes) || changes.length === 0) {
+        return false;
+    }
+
+    const cleanClub = String(clubName || "").trim() || "Your Club";
+    const accent = /^#[0-9a-f]{6}$/i.test(String(primaryColor || ""))
+        ? String(primaryColor)
+        : "#d97706";
+    const rawOrigin =
+        process.env.NEXT_PUBLIC_SITE_URL ||
+        siteOrigin ||
+        "https://www.clubflow.org.uk";
+    const baseUrl = /localhost|127\.0\.0\.1/i.test(rawOrigin)
+        ? "https://www.clubflow.org.uk"
+        : rawOrigin.replace(/\/$/, "");
+    const matchesUrl = `${baseUrl}/matches`;
+    const waUrl = whatsappMessage
+        ? `https://api.whatsapp.com/send?text=${encodeURIComponent(whatsappMessage)}`
+        : "";
+
+    const subject =
+        changes.length === 1
+            ? `⚠️ Fixture Updated — ${changes[0].message}`
+            : `⚠️ ${changes.length} Fixture Updates Detected — ${cleanClub}`;
+
+    const text = [
+        `Fixture Update Detected for ${cleanClub}`,
+        "",
+        "ClubFlow's automatic league sync picked up the following fixture change(s):",
+        "",
+        ...changes.map((c) => `• ${c.message}`),
+        "",
+        `Review updated fixtures: ${matchesUrl}`,
+        waUrl ? `1-Tap Share to Squad WhatsApp: ${waUrl}` : "",
+        "",
+        "— ClubFlow Automatic League Sync",
+    ]
+        .filter(Boolean)
+        .join("\n");
+
+    const listItemsHtml = changes
+        .map(
+            (c) =>
+                `<li style="margin: 0 0 8px; padding-left: 4px; color: #0f172a; font-size: 14px; font-weight: 600; line-height: 1.5;">${escapeHtml(
+                    c.message
+                )}</li>`
+        )
+        .join("");
+
+    const html = `
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; max-width: 540px; margin: 0 auto; background: #ffffff; color: #0f172a; border-radius: 16px; overflow: hidden; border: 1px solid #e2e8f0;">
+            <div style="background: ${escapeHtml(accent)}; height: 6px;"></div>
+            <div style="padding: 24px;">
+                <div style="display: inline-block; background: #fef3c7; border: 1px solid #fde68a; color: #92400e; font-size: 11px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; padding: 4px 10px; border-radius: 999px; margin-bottom: 12px;">
+                    ⚠️ Fixture Change Detected
+                </div>
+                <h2 style="margin: 0 0 8px; font-size: 20px; font-weight: 900; color: #0f172a;">
+                    ${escapeHtml(cleanClub)} Schedule Updated
+                </h2>
+                <p style="margin: 0 0 16px; font-size: 14px; color: #475569; line-height: 1.55;">
+                    ClubFlow's league sync detected an update on your official league fixtures page:
+                </p>
+                <div style="background: #fffbeb; border: 1px solid #fde68a; border-radius: 12px; padding: 14px 18px; margin-bottom: 20px;">
+                    <ul style="margin: 0; padding-left: 18px;">
+                        ${listItemsHtml}
+                    </ul>
+                </div>
+                <div style="margin-bottom: 16px;">
+                    ${
+                        waUrl
+                            ? `<a href="${waUrl}" style="display: inline-block; background: #16a34a; color: #ffffff; text-decoration: none; font-weight: 800; font-size: 13px; padding: 11px 18px; border-radius: 10px; margin-right: 10px; margin-bottom: 8px;">
+                                Share Change to WhatsApp &rarr;
+                               </a>`
+                            : ""
+                    }
+                    <a href="${matchesUrl}" style="display: inline-block; background: #0f172a; color: #ffffff; text-decoration: none; font-weight: 800; font-size: 13px; padding: 11px 18px; border-radius: 10px; margin-bottom: 8px;">
+                        Open Fixtures &rarr;
+                    </a>
+                </div>
+                <p style="margin: 0; font-size: 12px; color: #94a3b8;">
+                    You are receiving this because Automated Email Reminders are enabled in ${escapeHtml(cleanClub)}'s ClubFlow Settings.
+                </p>
+            </div>
+        </div>
+    `;
+
+    return sendEmail({
+        to: cleanEmail,
+        subject,
+        text,
+        html,
+    });
+}

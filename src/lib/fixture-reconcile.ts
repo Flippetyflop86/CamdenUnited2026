@@ -17,13 +17,66 @@ import type { SupabaseClient } from "@supabase/supabase-js";
  *  - friendlies, trials and cups the league page does not list are never touched
  */
 
-export type FixtureChangeType = "added" | "rescheduled" | "time_changed" | "removed" | "needs_attention" | "result";
+export type FixtureChangeType =
+    | "added"
+    | "rescheduled"
+    | "time_changed"
+    | "venue_changed"
+    | "removed"
+    | "needs_attention"
+    | "result";
 
 export type FixtureChange = {
     type: FixtureChangeType;
     opponent: string;
     message: string;
 };
+
+export function isUrgentFixtureChange(type?: string | null): boolean {
+    return (
+        type === "rescheduled" ||
+        type === "time_changed" ||
+        type === "venue_changed" ||
+        type === "removed" ||
+        type === "needs_attention"
+    );
+}
+
+export function buildFixtureChangesWhatsAppMessage(
+    entries: Array<{ type?: string; message: string }>,
+    clubName?: string | null
+): string {
+    const cleanClub = String(clubName || "").trim() || "Club";
+    const hasUrgent = entries.some((e) => isUrgentFixtureChange(e.type));
+    const header = hasUrgent
+        ? `⚠️ *${cleanClub} — Fixture Update*`
+        : `📅 *${cleanClub} — New Fixtures Added*`;
+
+    const lines = entries.map((e) => {
+        const icon =
+            e.type === "time_changed"
+                ? "⏰"
+                : e.type === "rescheduled"
+                  ? "🔄"
+                  : e.type === "venue_changed"
+                    ? "🏟️"
+                    : e.type === "removed" || e.type === "needs_attention"
+                      ? "🚫"
+                      : "➕";
+        // Strip internal staff-only note suffix so squad WhatsApp copy stays clean
+        const squadClean = String(e.message || "")
+            .replace(/\s*—?\s*kept because.*$/i, "")
+            .replace(/\s*Kept because.*$/i, "")
+            .trim();
+        return `${icon} ${squadClean}`;
+    });
+
+    const footer = hasUrgent
+        ? "Please take note of the updated matchday schedule & confirm availability."
+        : "Check upcoming dates & confirm your availability.";
+
+    return [header, "", ...lines, "", footer].join("\n");
+}
 
 type IncomingFixture = {
     date?: string;
@@ -151,14 +204,33 @@ export async function reconcileClubFixtures(
         if (inc.date! >= todayIso && isUnplayed(e)) {
             const incTime = validTime(inc.time);
             const exTime = validTime(e.time);
+            const patch: Record<string, any> = {};
+
             // Only trust the league's time when it is not just the club default fallback
             if (incTime && incTime !== exTime && !DEFAULT_TIMES.includes(incTime)) {
-                await supabase.from("matches").update({ time: incTime }).eq("id", e.id);
+                patch.time = incTime;
                 changes.push({
                     type: "time_changed",
                     opponent: String(inc.opponent),
-                    message: `Kick-off vs ${inc.opponent} changed to ${incTime} (${formatShortDate(inc.date!)})`,
+                    message: exTime
+                        ? `vs ${inc.opponent} (${formatShortDate(inc.date!)}) moved from ${exTime} → ${incTime}`
+                        : `vs ${inc.opponent} (${formatShortDate(inc.date!)}) kick-off set to ${incTime}`,
                 });
+            }
+
+            if (typeof inc.is_home === "boolean" && typeof e.is_home === "boolean" && inc.is_home !== e.is_home) {
+                patch.is_home = inc.is_home;
+                changes.push({
+                    type: "venue_changed",
+                    opponent: String(inc.opponent),
+                    message: `vs ${inc.opponent} (${formatShortDate(inc.date!)}) venue switched to ${
+                        inc.is_home ? "Home" : "Away"
+                    }`,
+                });
+            }
+
+            if (Object.keys(patch).length > 0) {
+                await supabase.from("matches").update(patch).eq("id", e.id);
             }
         }
     }
@@ -203,7 +275,7 @@ export async function reconcileClubFixtures(
         changes.push({
             type: "rescheduled",
             opponent: String(e.opponent),
-            message: `${e.opponent} moved from ${formatShortDate(e.date)} to ${formatShortDate(inc.date!)}${
+            message: `vs ${e.opponent} moved from ${formatShortDate(e.date)} → ${formatShortDate(inc.date!)}${
                 patch.time ? ` (KO ${patch.time})` : ""
             }`,
         });
@@ -250,7 +322,7 @@ export async function reconcileClubFixtures(
                 changes.push({
                     type: "needs_attention",
                     opponent: String(e.opponent),
-                    message: `${when} is no longer on the league fixtures page (postponed or cancelled?). Kept because it has a lineup or availability replies — check it.`,
+                    message: `vs ${when} postponed or removed from league fixtures — kept because lineup/availability is saved`,
                 });
                 continue;
             }
@@ -259,7 +331,7 @@ export async function reconcileClubFixtures(
                 changes.push({
                     type: "removed",
                     opponent: String(e.opponent),
-                    message: `${when} removed — no longer on the league fixtures page (postponed or cancelled)`,
+                    message: `vs ${when} postponed / removed from league fixtures`,
                 });
             }
         }
@@ -268,15 +340,15 @@ export async function reconcileClubFixtures(
     return { changes };
 }
 
-/** Keeps the latest fixture changes so the Fixtures page can show "what changed" after a sync. */
+/** Keeps the latest fixture changes so Dashboard & Fixtures can show "what changed" after a sync. Returns newly logged entries. */
 export async function appendFixtureSyncLog(
     supabase: SupabaseClient,
     clubId: string,
     changes: FixtureChange[],
     nowIso: string
-): Promise<void> {
+): Promise<Array<FixtureChange & { at: string }>> {
     const fresh = changes.filter((c) => c.type !== "result");
-    if (fresh.length === 0) return;
+    if (fresh.length === 0) return [];
 
     const { data: rows } = await supabase
         .from("documents")
@@ -300,7 +372,7 @@ export async function appendFixtureSyncLog(
         entries.filter((e) => new Date(e.at).getTime() > cutoff).map((e) => e.message)
     );
     const toAdd = fresh.filter((c) => !recentMessages.has(c.message)).map((c) => ({ ...c, at: nowIso }));
-    if (toAdd.length === 0) return;
+    if (toAdd.length === 0) return [];
 
     const payload = JSON.stringify({ entries: [...toAdd, ...entries].slice(0, 40) });
     if (row?.id) {
@@ -314,4 +386,5 @@ export async function appendFixtureSyncLog(
             url: payload,
         });
     }
+    return toAdd;
 }

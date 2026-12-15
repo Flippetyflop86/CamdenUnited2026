@@ -1689,7 +1689,7 @@ export default function AdminPage() {
                                 <div className="flex items-center justify-between p-3 bg-slate-50 rounded border">
                                     <div>
                                         <p className="text-sm font-medium">Enable Email Reminders</p>
-                                        <p className="text-xs text-slate-500">Send notifications for matches, subs, and fines.</p>
+                                        <p className="text-xs text-slate-500">Send alerts for fixture changes (kick-off/postponements), matches, subs, and fines.</p>
                                     </div>
                                     <Switch checked={notificationsEnabled} onCheckedChange={setNotificationsEnabled} />
                                 </div>
