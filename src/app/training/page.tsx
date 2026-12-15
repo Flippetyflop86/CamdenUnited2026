@@ -26,6 +26,7 @@ import {
     findMatchingActiveSquad,
     isFormerPlayer,
     isPlayerInDeletedSquad,
+    isPlayerUnder18,
     parsePlayerDeparture,
     serializeDepartureToNotes,
 } from "@/lib/utils";
@@ -70,6 +71,11 @@ export default function TrainingPage() {
     const [trainingFeedback, setTrainingFeedback] = useState<string | null>(null);
 
     const handleQuickTrainingFine = async (player: any, reason: "late" | "noshow") => {
+        if (isPlayerUnder18(player, settings.clubMode)) {
+            setTrainingFeedback("Under-18 players are protected from fines.");
+            setTimeout(() => setTrainingFeedback(null), 4000);
+            return;
+        }
         const amount = reason === "late" ? 5 : 15;
         const label = reason === "late" ? "🕒 Late to Training" : "👻 No Show at Training";
         const key = `${player.id}_${reason}`;
@@ -255,6 +261,7 @@ export default function TrainingPage() {
                     position: p.position,
                     squadNumber: p.squad_number,
                     medicalStatus: p.medical_status,
+                    dateOfBirth: p.date_of_birth,
                     notes: p.notes,
                     ...parsedDep,
                     ...(shouldMarkFormer && !parsedDep.isFormer
@@ -2395,17 +2402,19 @@ export default function TrainingPage() {
                                                             <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/35">
                                                                 {player.stats.late} Late
                                                             </span>
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => handleQuickTrainingFine(player, "late")}
-                                                                className={`px-1.5 py-0.2 rounded text-[9px] font-extrabold border transition-colors ${
-                                                                    finedTrainingPlayerIds[`${player.id}_late`]
-                                                                        ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/40"
-                                                                        : "bg-rose-500/15 text-rose-400 border-rose-500/35 hover:bg-rose-500/25"
-                                                                }`}
-                                                            >
-                                                                {finedTrainingPlayerIds[`${player.id}_late`] ? "✓ Fined £5" : "+ Fine £5"}
-                                                            </button>
+                                                            {!isPlayerUnder18(player, settings.clubMode) && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => handleQuickTrainingFine(player, "late")}
+                                                                    className={`px-1.5 py-0.2 rounded text-[9px] font-extrabold border transition-colors ${
+                                                                        finedTrainingPlayerIds[`${player.id}_late`]
+                                                                            ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/40"
+                                                                            : "bg-rose-500/15 text-rose-400 border-rose-500/35 hover:bg-rose-500/25"
+                                                                    }`}
+                                                                >
+                                                                    {finedTrainingPlayerIds[`${player.id}_late`] ? "✓ Fined £5" : "+ Fine £5"}
+                                                                </button>
+                                                            )}
                                                         </span>
                                                     )}
 
@@ -2675,18 +2684,20 @@ export default function TrainingPage() {
                                                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/35">
                                                             {player.stats.late}
                                                         </span>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleQuickTrainingFine(player, "late")}
-                                                            title="Issue £5 Late to Training fine"
-                                                            className={`px-2 py-0.5 rounded text-[10px] font-extrabold border transition-colors ${
-                                                                finedTrainingPlayerIds[`${player.id}_late`]
-                                                                    ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/40"
-                                                                    : "bg-rose-500/15 text-rose-400 border-rose-500/35 hover:bg-rose-500/25"
-                                                            }`}
-                                                        >
-                                                            {finedTrainingPlayerIds[`${player.id}_late`] ? "✓ Fined £5" : "+ Fine £5"}
-                                                        </button>
+                                                        {!isPlayerUnder18(player, settings.clubMode) && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleQuickTrainingFine(player, "late")}
+                                                                title="Issue £5 Late to Training fine"
+                                                                className={`px-2 py-0.5 rounded text-[10px] font-extrabold border transition-colors ${
+                                                                    finedTrainingPlayerIds[`${player.id}_late`]
+                                                                        ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/40"
+                                                                        : "bg-rose-500/15 text-rose-400 border-rose-500/35 hover:bg-rose-500/25"
+                                                                }`}
+                                                            >
+                                                                {finedTrainingPlayerIds[`${player.id}_late`] ? "✓ Fined £5" : "+ Fine £5"}
+                                                            </button>
+                                                        )}
                                                     </div>
                                                 ) : (
                                                     <span className="text-xs text-muted-foreground font-medium">0</span>

@@ -18,6 +18,8 @@ import {
     formatPlayerNoteDate,
     getLoanExpiryStatus,
     evaluatePlayerAutoReturn,
+    parsePlayerU18Safeguarding,
+    isYouthU18CompetitionOrSquad,
 } from "@/lib/utils";
 import { useClub } from "@/context/club-context";
 import { useAuth } from "@/context/auth-context";
@@ -1022,6 +1024,15 @@ export default function SquadPage() {
                     departureReason: dep.departureReason,
                     departureDate: dep.departureDate,
                     departureNotes: dep.departureNotes,
+                    ...(() => {
+                        const u18 = parsePlayerU18Safeguarding(p, settings.clubMode);
+                        return {
+                            isUnder18: u18.isUnder18,
+                            guardianName: u18.guardianName,
+                            guardianEmail: u18.guardianEmail,
+                            guardianPhone: u18.guardianPhone,
+                        };
+                    })(),
                 };
             });
 
@@ -1690,6 +1701,21 @@ export default function SquadPage() {
         if (noteDateVal) finalNotes = `${finalNotes} [NOTE_DATE:${noteDateVal}]`.trim();
         if (pinVal) finalNotes = `${finalNotes} [PIN:${pinVal}]`.trim();
         if (phoneVal) finalNotes = `${finalNotes} [PHONE:${phoneVal}]`.trim();
+        if (typeof updatedPlayer.isUnder18 === "boolean") {
+            if (updatedPlayer.isUnder18) {
+                finalNotes = `${finalNotes} [U18:1]`.trim();
+            } else if (isYouthU18CompetitionOrSquad(updatedPlayer.squad) || settings.clubMode === "youth") {
+                finalNotes = `${finalNotes} [U18:0]`.trim();
+            }
+        }
+        if (updatedPlayer.isUnder18) {
+            const gName = (updatedPlayer.guardianName || "").replace(/[\[\]]/g, "").trim();
+            const gEmail = (updatedPlayer.guardianEmail || "").replace(/[\[\]]/g, "").trim();
+            const gPhone = (updatedPlayer.guardianPhone || "").replace(/[\[\]]/g, "").trim();
+            if (gName) finalNotes = `${finalNotes} [GUARDIAN_NAME:${gName}]`.trim();
+            if (gEmail) finalNotes = `${finalNotes} [GUARDIAN_EMAIL:${gEmail}]`.trim();
+            if (gPhone) finalNotes = `${finalNotes} [GUARDIAN_PHONE:${gPhone}]`.trim();
+        }
         if (updatedPlayer.preferredFoot) {
             finalNotes = `${finalNotes} [FOOT:${updatedPlayer.preferredFoot}]`.trim();
         }
@@ -1756,8 +1782,8 @@ export default function SquadPage() {
             is_in_training_squad: updatedPlayer.isInTrainingSquad,
             is_in_matchday_tracker: updatedPlayer.isInMatchdayTracker,
             secondary_position: updatedPlayer.secondaryPositions && updatedPlayer.secondaryPositions.length > 0 ? updatedPlayer.secondaryPositions.join(",") : null,
-            is_contracted: updatedPlayer.isContracted,
-            contract_amount: updatedPlayer.contractAmount,
+            is_contracted: updatedPlayer.isUnder18 ? false : updatedPlayer.isContracted,
+            contract_amount: updatedPlayer.isUnder18 ? 0 : updatedPlayer.contractAmount,
             contract_frequency: updatedPlayer.contractFrequency,
             contract_start_date: updatedPlayer.contractStartDate ? updatedPlayer.contractStartDate : null,
             contract_end_date: updatedPlayer.contractEndDate ? updatedPlayer.contractEndDate : null,
@@ -3298,6 +3324,18 @@ export default function SquadPage() {
                                                                 >
                                                                     {formatPlayerName(player)}
                                                                 </Link>
+                                                                {player.isUnder18 && (
+                                                                    <span
+                                                                        title={
+                                                                            player.guardianName
+                                                                                ? `Under-18 Safeguarding • Guardian: ${player.guardianName}`
+                                                                                : "Under-18 Safeguarding Active (Fines & wages disabled)"
+                                                                        }
+                                                                        className="text-[9px] font-extrabold px-1.5 py-0.2 bg-sky-500/12 text-sky-600 dark:text-sky-400 border border-sky-500/30 rounded uppercase"
+                                                                    >
+                                                                        U18
+                                                                    </span>
+                                                                )}
                                                                 {(player.registrationType === "Loan" ||
                                                                     player.registrationType === "Dual") && (
                                                                     <span className="text-[9px] font-bold px-1.5 py-0.2 bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20 rounded uppercase">
@@ -4161,7 +4199,13 @@ export default function SquadPage() {
                     }
                     computedAge = age;
                 }
-                setEditingPlayer({ ...editingPlayer, dateOfBirth: dob, age: computedAge });
+                setEditingPlayer({
+                    ...editingPlayer,
+                    dateOfBirth: dob,
+                    age: computedAge,
+                    isUnder18: dob ? computedAge < 18 : editingPlayer.isUnder18,
+                    isContracted: dob && computedAge < 18 ? false : editingPlayer.isContracted,
+                });
             }}
             className="w-full h-8 px-2 text-xs"
         />
@@ -4187,8 +4231,66 @@ export default function SquadPage() {
     />
 </div>
 
+                            {/* Under-18 FA Safeguarding & Parent/Guardian Contact */}
+                            <div className="pt-2 border-t mt-2 border-slate-100 space-y-2.5">
+                                <label className="flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={Boolean(editingPlayer.isUnder18)}
+                                        onChange={(e) =>
+                                            setEditingPlayer({
+                                                ...editingPlayer,
+                                                isUnder18: e.target.checked,
+                                                isContracted: e.target.checked ? false : editingPlayer.isContracted,
+                                            })
+                                        }
+                                        className="h-4 w-4 text-sky-600 focus:ring-sky-500 border-gray-300 rounded"
+                                    />
+                                    <span>Under-18 Player (FA Safeguarding)</span>
+                                </label>
+
+                                {editingPlayer.isUnder18 && (
+                                    <div className="p-3 rounded-lg bg-sky-50/70 border border-sky-200 space-y-2.5">
+                                        <p className="text-[11px] text-sky-900 font-medium leading-snug">
+                                            Safeguarding active: fines and wage contracts are disabled for Under-18s. Add a parent or guardian below to route match subs &amp; payment notifications.
+                                        </p>
+                                        <div className="space-y-1">
+                                            <label className="block text-xs font-medium text-slate-600">Parent / Guardian Name</label>
+                                            <Input
+                                                value={editingPlayer.guardianName || ""}
+                                                onChange={(e) => setEditingPlayer({ ...editingPlayer, guardianName: e.target.value })}
+                                                placeholder="e.g. Sarah Thompson"
+                                                className="h-8 text-xs bg-white"
+                                            />
+                                        </div>
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                            <div className="space-y-1">
+                                                <label className="block text-xs font-medium text-slate-600">Parent / Guardian Email</label>
+                                                <Input
+                                                    type="email"
+                                                    value={editingPlayer.guardianEmail || ""}
+                                                    onChange={(e) => setEditingPlayer({ ...editingPlayer, guardianEmail: e.target.value })}
+                                                    placeholder="parent@email.com"
+                                                    className="h-8 text-xs bg-white"
+                                                />
+                                            </div>
+                                            <div className="space-y-1">
+                                                <label className="block text-xs font-medium text-slate-600">Parent / Guardian Phone</label>
+                                                <Input
+                                                    type="tel"
+                                                    value={editingPlayer.guardianPhone || ""}
+                                                    onChange={(e) => setEditingPlayer({ ...editingPlayer, guardianPhone: e.target.value })}
+                                                    placeholder="07..."
+                                                    className="h-8 text-xs bg-white"
+                                                />
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+
                             {/* Player Contracts Section */}
-                            {settings.contractsEnabled && (
+                            {settings.contractsEnabled && !editingPlayer.isUnder18 && (
                                 <div className="pt-2 border-t mt-2 border-slate-100">
                                     <label className="flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer mb-3">
                                         <input

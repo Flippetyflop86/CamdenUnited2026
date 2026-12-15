@@ -514,7 +514,15 @@ export function VisualScoutingCard({
 
             ctx.fillStyle = "#fbbf24";
             ctx.font = "900 17px -apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif";
-            ctx.fillText("TOP GOALSCORERS", 80, curY + 34);
+            ctx.fillText(
+                report.dangerPlayers.length > 0
+                    ? "TOP GOALSCORERS"
+                    : report.isYouthSafeguarded
+                      ? "TEAM SCORING PROFILE (U18 SAFEGUARDING • NO INDIVIDUAL NAMES)"
+                      : "TEAM SCORING PROFILE",
+                80,
+                curY + 34
+            );
 
             if (report.topScorerAvailability) {
                 ctx.textAlign = "right";
@@ -828,6 +836,12 @@ export function VisualScoutingCard({
                                     <Trophy className="h-3 w-3" />
                                     {report.threatTier}
                                 </span>
+                                {report.isYouthSafeguarded && (
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-500/12 border border-sky-500/35 text-sky-700 dark:text-sky-300 text-[11px] font-extrabold uppercase tracking-wider">
+                                        <ShieldCheck className="h-3 w-3" />
+                                        U18 Safeguarding • Team Stats Only
+                                    </span>
+                                )}
                             </div>
 
                             <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-foreground break-words">

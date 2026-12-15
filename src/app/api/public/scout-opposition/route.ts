@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import * as cheerio from 'cheerio';
 import { checkRateLimit, getClientIdentifier } from '@/lib/rate-limit';
 import { validateExternalLeagueUrl } from '@/lib/safe-url';
+import { isYouthU18CompetitionOrSquad } from '@/lib/utils';
 import {
     parseUniversalStandings,
     extractUniversalClubFixtures,
@@ -175,6 +176,7 @@ export interface ScoutOppositionReportData {
         | 'LEAGUE RECORD';
     threatScore: number; // 1-99 rating
     isEarlySeasonSample?: boolean;
+    isYouthSafeguarded?: boolean;
     headlineVerdict: string;
     strengths: string[];
     weaknesses: string[];
@@ -3569,6 +3571,14 @@ export async function POST(request: Request) {
         // Compute streak across the FULL chronological season so unbeaten/winning runs are never capped at 5 games!
         const streakLabel = computeStreakLabel(fullSeasonForm);
 
+        // FA Safeguarding & ICO Children's Code: for U7-U18 / Youth divisions or teams, return team-level stats only (never expose named individual U18 players)
+        const isYouthSafeguarded =
+            isYouthU18CompetitionOrSquad(resolvedLeagueName) ||
+            isYouthU18CompetitionOrSquad(resolvedTeamName);
+        if (isYouthSafeguarded) {
+            playerStats = [];
+        }
+
         // Total team goals across All Competitions (so All-Comps player goals aren't divided by League-only team goals)
         const allCompsTeamGoals = Math.max(
             goalsFor,
@@ -3964,6 +3974,7 @@ export async function POST(request: Request) {
             recentMatches: leagueSample.slice(-5).reverse(),
             cupSummary,
             nextFixture,
+            isYouthSafeguarded,
             dangerPlayers,
             disciplineTarget,
             threatTier,

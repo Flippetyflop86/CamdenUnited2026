@@ -7,7 +7,7 @@ import { SUBS_PAYMENTS_COMING_SOON, canAccessSubsPayments } from "@/lib/feature-
 import { useClub } from "@/context/club-context";
 import { supabase, fetchScopedMatchPlayerStats } from "@/lib/supabase";
 import { extractLineupFromRawNotes, parseStatTextString } from "@/lib/match-stats-sync";
-import { isFormerPlayer } from "@/lib/utils";
+import { isFormerPlayer, isPlayerUnder18, parsePlayerU18Safeguarding } from "@/lib/utils";
 import {
     calculateClubFlowFee,
     encodePaymentDescription,
@@ -668,14 +668,35 @@ export default function PlayerPaymentsPage() {
         );
     }, [eligiblePlayers, playerPickerSearch]);
 
+    const isFineRequest = useMemo(() => {
+        return /\b(fine|yellow\s+card|red\s+card|sin\s+bin|late|no[\-\s]?show|dissent)\b/i.test(description);
+    }, [description]);
+
+    useEffect(() => {
+        if (!isFineRequest) return;
+        setSelectedPlayerIds(prev =>
+            prev.filter(pid => {
+                const pl = eligiblePlayers.find(p => p.id === pid);
+                return pl ? !isPlayerUnder18(pl, settings.clubMode) : true;
+            })
+        );
+    }, [isFineRequest, eligiblePlayers, settings.clubMode]);
+
     const togglePlayerSelection = (playerId: string) => {
+        const target = eligiblePlayers.find(p => p.id === playerId);
+        if (isFineRequest && target && isPlayerUnder18(target, settings.clubMode)) {
+            return;
+        }
         setSelectedPlayerIds(prev =>
             prev.includes(playerId) ? prev.filter(id => id !== playerId) : [...prev, playerId]
         );
     };
 
     const handleSelectAllFilteredPlayers = () => {
-        const ids = filteredPickerPlayers.map(p => p.id);
+        const selectable = isFineRequest
+            ? filteredPickerPlayers.filter(p => !isPlayerUnder18(p, settings.clubMode))
+            : filteredPickerPlayers;
+        const ids = selectable.map(p => p.id);
         const allSelected = ids.length > 0 && ids.every(id => selectedPlayerIds.includes(id));
         if (allSelected) {
             setSelectedPlayerIds(prev => prev.filter(id => !ids.includes(id)));
@@ -688,7 +709,11 @@ export default function PlayerPaymentsPage() {
         if (!eventOptionId) return;
         const opt = eventOptions.find(e => e.id === eventOptionId);
         if (!opt) return;
-        const validSet = new Set(eligiblePlayers.map(p => p.id));
+        const validSet = new Set(
+            eligiblePlayers
+                .filter(p => !isFineRequest || !isPlayerUnder18(p, settings.clubMode))
+                .map(p => p.id)
+        );
         const matched = opt.playerIds.filter(id => validSet.has(id));
         setSelectedPlayerIds(matched);
         if (!description.trim()) {
@@ -721,7 +746,20 @@ export default function PlayerPaymentsPage() {
                 batchId,
             });
 
-            const rowsToInsert = selectedPlayerIds.map(pid => ({
+            const safeRecipientIds = isFineRequest
+                ? selectedPlayerIds.filter(pid => {
+                      const pl = eligiblePlayers.find(p => p.id === pid);
+                      return pl ? !isPlayerUnder18(pl, settings.clubMode) : true;
+                  })
+                : selectedPlayerIds;
+
+            if (safeRecipientIds.length === 0) {
+                alert("Under-18 players are protected from fines. Select an adult player or switch to Match Subs.");
+                setCreating(false);
+                return;
+            }
+
+            const rowsToInsert = safeRecipientIds.map(pid => ({
                 club_id: clubId,
                 player_id: pid,
                 amount: parseFloat(basePrice),
@@ -2664,16 +2702,21 @@ export default function PlayerPaymentsPage() {
                                     <p className="p-4 text-center text-xs text-muted-foreground">No players found.</p>
                                 ) : (
                                     filteredPickerPlayers.map(p => {
-                                        const checked = selectedPlayerIds.includes(p.id);
+                                        const u18Info = parsePlayerU18Safeguarding(p, settings.clubMode);
+                                        const blockedForFine = isFineRequest && u18Info.isUnder18;
+                                        const checked = !blockedForFine && selectedPlayerIds.includes(p.id);
                                         return (
                                             <button
                                                 key={p.id}
                                                 type="button"
+                                                disabled={blockedForFine}
                                                 onClick={() => togglePlayerSelection(p.id)}
-                                                className={`w-full px-3 py-2 text-xs text-left transition-colors cursor-pointer flex items-center justify-between gap-2 ${
-                                                    checked
-                                                        ? "bg-brand/10 text-foreground font-bold"
-                                                        : "hover:bg-surface-1 text-foreground"
+                                                className={`w-full px-3 py-2 text-xs text-left transition-colors flex items-center justify-between gap-2 ${
+                                                    blockedForFine
+                                                        ? "opacity-50 cursor-not-allowed bg-surface-1/30 text-muted-foreground"
+                                                        : checked
+                                                          ? "bg-brand/10 text-foreground font-bold cursor-pointer"
+                                                          : "hover:bg-surface-1 text-foreground cursor-pointer"
                                                 }`}
                                             >
                                                 <div className="flex items-center gap-2 min-w-0">
@@ -2694,8 +2737,17 @@ export default function PlayerPaymentsPage() {
                                                             {p.position}
                                                         </span>
                                                     )}
+                                                    {u18Info.isUnder18 && (
+                                                        <span className="px-1.5 py-0.2 rounded bg-sky-500/12 border border-sky-500/30 text-sky-600 dark:text-sky-400 text-[9px] font-extrabold">
+                                                            {blockedForFine
+                                                                ? "U18 • No fines"
+                                                                : u18Info.guardianName
+                                                                  ? `U18 • Guardian: ${u18Info.guardianName}`
+                                                                  : "U18"}
+                                                        </span>
+                                                    )}
                                                 </div>
-                                                {(p.user_id || p.email) && (
+                                                {(p.user_id || p.email || u18Info.guardianEmail) && (
                                                     <Mail className="h-3 w-3 text-emerald-500 shrink-0" />
                                                 )}
                                             </button>

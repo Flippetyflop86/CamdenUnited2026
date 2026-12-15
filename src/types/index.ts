@@ -79,6 +79,12 @@ export interface Player {
     departureReason?: string;
     departureDate?: string; // YYYY-MM-DD
     departureNotes?: string;
+
+    // Under-18 / FA Safeguarding & Parent/Guardian Contact
+    isUnder18?: boolean;
+    guardianName?: string;
+    guardianEmail?: string;
+    guardianPhone?: string;
 }
 
 export interface Staff {

@@ -119,7 +119,7 @@ export async function POST(request: Request) {
 
         const [{ data: clubs }, { data: players }] = await Promise.all([
             supabase.from("clubs").select("id, name, primary_color").in("id", clubIds),
-            supabase.from("players").select("id, first_name, last_name, email").in("id", playerIds),
+            supabase.from("players").select("id, first_name, last_name, email, notes, date_of_birth, squad").in("id", playerIds),
         ]);
 
         const clubMap = new Map((clubs || []).map((c: any) => [c.id, c]));
@@ -138,7 +138,10 @@ export async function POST(request: Request) {
 
             const player: any = playerMap.get(pay.player_id);
             const club: any = clubMap.get(pay.club_id);
-            const email = (player?.email || "").trim();
+            const guardianEmailMatch = String(player?.notes || "").match(/\[GUARDIAN_EMAIL:([^\]]+)\]/);
+            const guardianEmail = (guardianEmailMatch?.[1] || "").trim();
+            const playerDirectEmail = (player?.email || "").trim();
+            const email = guardianEmail || playerDirectEmail;
 
             if (!email) {
                 skippedNoEmailCount += 1;
@@ -171,6 +174,15 @@ export async function POST(request: Request) {
                 text: emailContent.text,
                 html: emailContent.html,
             });
+            // If both guardianEmail and a distinct player email exist, copy the player too
+            if (guardianEmail && playerDirectEmail && guardianEmail.toLowerCase() !== playerDirectEmail.toLowerCase()) {
+                await sendEmail({
+                    to: playerDirectEmail,
+                    subject: emailContent.subject,
+                    text: emailContent.text,
+                    html: emailContent.html,
+                }).catch(() => {});
+            }
 
             if (sent) {
                 sentCount += 1;

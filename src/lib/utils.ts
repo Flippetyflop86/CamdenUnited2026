@@ -215,7 +215,94 @@ export function stripInternalPlayerNoteTags(notes?: string): string {
         .replace(/\[PENDING_REG:[^\]]*\]/g, "")
         .replace(/\[REG_NONCE:[^\]]*\]/g, "")
         .replace(/\[PHONE:[^\]]*\]/g, "")
+        .replace(/\[U18:[01]\]/g, "")
+        .replace(/\[GUARDIAN_NAME:[^\]]*\]/g, "")
+        .replace(/\[GUARDIAN_EMAIL:[^\]]*\]/g, "")
+        .replace(/\[GUARDIAN_PHONE:[^\]]*\]/g, "")
         .trim();
+}
+
+export function isYouthU18CompetitionOrSquad(label?: string | null): boolean {
+    if (!label) return false;
+    // Matches U7-U18, Under 7-Under 18, Youth, Junior, Colts, Minors, Schoolboys/girls (excludes U21/U23 adult dev squads)
+    return /\b(?:u[\-\s]?(?:7|8|9|10|11|12|13|14|15|16|17|18)s?|under[\-\s]?(?:7|8|9|10|11|12|13|14|15|16|17|18)s?|youth|juniors?|colts|minors|schoolboys|schoolgirls)\b/i.test(
+        label
+    );
+}
+
+export function computeAgeFromDob(dob?: string | null): number | null {
+    if (!dob) return null;
+    const birth = new Date(`${String(dob).slice(0, 10)}T00:00:00`);
+    if (isNaN(birth.getTime())) return null;
+    const today = new Date();
+    let age = today.getFullYear() - birth.getFullYear();
+    const m = today.getMonth() - birth.getMonth();
+    if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) {
+        age--;
+    }
+    return age >= 0 && age <= 100 ? age : null;
+}
+
+export function parsePlayerU18Safeguarding(
+    player: any,
+    clubMode?: "adult" | "youth" | null
+): {
+    isUnder18: boolean;
+    explicitFlag: boolean | null;
+    guardianName?: string;
+    guardianEmail?: string;
+    guardianPhone?: string;
+} {
+    if (!player) {
+        return { isUnder18: clubMode === "youth", explicitFlag: null };
+    }
+    const rawNotes: string = typeof player === "string" ? player : player.notes || "";
+    const tagMatch = rawNotes.match(/\[U18:([01])\]/);
+    const explicitFlag = tagMatch ? tagMatch[1] === "1" : null;
+    const guardianName =
+        (typeof player === "object" && player.guardianName) ||
+        rawNotes.match(/\[GUARDIAN_NAME:([^\]]+)\]/)?.[1]?.trim() ||
+        undefined;
+    const guardianEmail =
+        (typeof player === "object" && player.guardianEmail) ||
+        rawNotes.match(/\[GUARDIAN_EMAIL:([^\]]+)\]/)?.[1]?.trim() ||
+        undefined;
+    const guardianPhone =
+        (typeof player === "object" && player.guardianPhone) ||
+        rawNotes.match(/\[GUARDIAN_PHONE:([^\]]+)\]/)?.[1]?.trim() ||
+        undefined;
+
+    const dob = typeof player === "object" ? player.dateOfBirth || player.date_of_birth : null;
+    const dobAge = computeAgeFromDob(dob);
+    const squadStr = typeof player === "object" ? player.squad || "" : "";
+
+    let isUnder18 = false;
+    if (typeof player === "object" && typeof player.isUnder18 === "boolean") {
+        isUnder18 = player.isUnder18;
+    } else if (dobAge !== null && dobAge < 18) {
+        isUnder18 = true;
+    } else if (explicitFlag !== null) {
+        isUnder18 = explicitFlag;
+    } else if (dobAge !== null && dobAge >= 18) {
+        isUnder18 = false;
+    } else if (isYouthU18CompetitionOrSquad(squadStr) || clubMode === "youth") {
+        isUnder18 = true;
+    }
+
+    return {
+        isUnder18,
+        explicitFlag,
+        guardianName,
+        guardianEmail,
+        guardianPhone,
+    };
+}
+
+export function isPlayerUnder18(
+    player: any,
+    clubMode?: "adult" | "youth" | null
+): boolean {
+    return parsePlayerU18Safeguarding(player, clubMode).isUnder18;
 }
 
 export function evaluatePlayerAutoReturn(params: {

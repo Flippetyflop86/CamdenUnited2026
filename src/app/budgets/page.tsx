@@ -5,7 +5,7 @@ import { PageGuard } from "@/components/layout/page-guard";
 import { useAuth } from "@/context/auth-context";
 import { useClub } from "@/context/club-context";
 import { supabase } from "@/lib/supabase";
-import { isFormerPlayer } from "@/lib/utils";
+import { isFormerPlayer, isPlayerUnder18 } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -291,7 +291,7 @@ function BudgetsContent() {
                 supabase
                     .from("players")
                     .select(
-                        "id, first_name, last_name, position, squad, status, notes, is_contracted, contract_amount, contract_frequency"
+                        "id, first_name, last_name, position, squad, status, notes, date_of_birth, is_contracted, contract_amount, contract_frequency"
                     )
                     .eq("club_id", activeClubId)
                     .order("first_name", { ascending: true }),
@@ -315,7 +315,7 @@ function BudgetsContent() {
             ]);
 
             const loadedPlayers: SquadPlayerOption[] = (playersRes.data || [])
-                .filter((p: any) => !isFormerPlayer(p))
+                .filter((p: any) => !isFormerPlayer(p) && !isPlayerUnder18(p, settings.clubMode))
                 .map((p: any) => ({
                     id: p.id,
                     name: `${p.first_name || ""} ${p.last_name || ""}`.trim() || "Player",
