@@ -31,6 +31,15 @@ interface VisualScoutingCardProps {
     isPublicMode?: boolean;
 }
 
+function getStreakEmoji(streakLabel: string): string {
+    const s = String(streakLabel || "").trim().toLowerCase();
+    if (/win streak|\(\d+w streak\)/.test(s)) return "🔥";
+    if (/unbeaten/.test(s)) return "🛡️";
+    if (/winless|lost\s+\d+|^0w from last|^1w from last [45]/.test(s)) return "📉";
+    if (/^[345]w from last/.test(s)) return "📈";
+    return "📊";
+}
+
 function wrapCanvasText(
     ctx: CanvasRenderingContext2D,
     text: string,
@@ -334,7 +343,7 @@ export function VisualScoutingCard({
 
             // Streak Pill (dynamic width for full uncapped streaks like "14 GAMES UNBEATEN")
             ctx.font = "800 16px -apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif";
-            const streakCanvasText = `🔥 ${report.streakLabel.toUpperCase()}`;
+            const streakCanvasText = `${getStreakEmoji(report.streakLabel)} ${report.streakLabel.toUpperCase()}`;
             const streakPillW = Math.min(280, Math.max(220, ctx.measureText(streakCanvasText).width + 30));
             ctx.fillStyle = "rgba(30, 41, 59, 0.95)";
             ctx.beginPath();
@@ -810,7 +819,7 @@ export function VisualScoutingCard({
                                     </span>
                                 ))}
                                 <span className="ml-1 px-2.5 py-1 rounded-lg bg-surface-2 border border-border text-xs font-extrabold text-foreground">
-                                    🔥 {report.streakLabel}
+                                    {getStreakEmoji(report.streakLabel)} {report.streakLabel}
                                 </span>
 
                                 {report.restAlert && (
