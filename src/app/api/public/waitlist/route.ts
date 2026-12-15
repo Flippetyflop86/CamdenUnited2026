@@ -462,11 +462,30 @@ export async function GET(request: Request) {
 
         const emailStatus = await getPublicEmailStatus();
 
+        let replyTemplate: string | null = null;
+        try {
+            const { data: tplRow } = await supabase
+                .from("documents")
+                .select("url")
+                .eq("category", "CLUBFLOW_WAITLIST_TEMPLATE")
+                .eq("name", "default_opening_reply")
+                .order("created_at", { ascending: false })
+                .limit(1)
+                .maybeSingle();
+            if (tplRow?.url) {
+                const parsedTpl = JSON.parse(tplRow.url);
+                if (typeof parsedTpl?.openingTemplate === "string" && parsedTpl.openingTemplate.trim()) {
+                    replyTemplate = parsedTpl.openingTemplate;
+                }
+            }
+        } catch {}
+
         return NextResponse.json({
             success: true,
             entries,
             unreadCount,
             emailStatus,
+            replyTemplate,
         });
     } catch (err: any) {
         return NextResponse.json(
@@ -818,6 +837,54 @@ export async function PUT(request: Request) {
                 emailDelivered: true,
                 messages: nextMsgs,
             });
+        }
+
+        if (action === "save_reply_template") {
+            const openingTemplate = String(body?.openingTemplate || "").slice(0, 4000).trim();
+            if (!openingTemplate) {
+                return NextResponse.json({ error: "Template cannot be empty." }, { status: 400 });
+            }
+
+            const ownerClubId = await resolveOwnerClubId(supabase);
+            if (!ownerClubId) {
+                return NextResponse.json({ error: "Could not resolve owner workspace." }, { status: 500 });
+            }
+
+            const payloadStr = JSON.stringify({
+                openingTemplate,
+                updatedAt: new Date().toISOString(),
+            });
+
+            const { data: existingTpl } = await supabase
+                .from("documents")
+                .select("id")
+                .eq("category", "CLUBFLOW_WAITLIST_TEMPLATE")
+                .eq("name", "default_opening_reply")
+                .limit(1)
+                .maybeSingle();
+
+            if (existingTpl?.id) {
+                const { error: upErr } = await supabase
+                    .from("documents")
+                    .update({ url: payloadStr })
+                    .eq("id", existingTpl.id);
+                if (upErr) {
+                    return NextResponse.json({ error: upErr.message }, { status: 500 });
+                }
+            } else {
+                const { error: insErr } = await supabase.from("documents").insert({
+                    club_id: ownerClubId,
+                    name: "default_opening_reply",
+                    type: "JSON",
+                    category: "CLUBFLOW_WAITLIST_TEMPLATE",
+                    url: payloadStr,
+                });
+                if (insErr) {
+                    return NextResponse.json({ error: insErr.message }, { status: 500 });
+                }
+            }
+
+            return NextResponse.json({ success: true, replyTemplate: openingTemplate });
         }
 
         return NextResponse.json({ error: "Unknown action." }, { status: 400 });

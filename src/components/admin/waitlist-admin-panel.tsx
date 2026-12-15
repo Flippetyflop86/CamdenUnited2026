@@ -12,6 +12,7 @@ import {
     Copy,
     Download,
     ExternalLink,
+    FileText,
     Inbox,
     Loader2,
     Mail,
@@ -69,6 +70,30 @@ function notifySidebarBadgeRefresh() {
     }
 }
 
+const DEFAULT_OPENING_REPLY_TEMPLATE = `Hi {{firstName}},
+
+Thanks for putting {{clubName}} on the ClubFlow January early-access waitlist!
+
+We're pre-building custom club previews ahead of launch — including your live league table, fixtures, and next opponent's scouting card.
+
+If you haven't sent your FA Full-Time or Mitoo division link yet, reply with it here (along with your biggest weekly club admin headache) and we'll get {{clubName}}'s preview built and sent over first.`;
+
+const PREVIEW_READY_REPLY_TEMPLATE = `Hi {{firstName}},
+
+We've built {{clubName}}'s custom ClubFlow preview from your public division data — including your standings, upcoming fixtures, and next opponent's scouting card:
+[Paste preview link here]
+
+Take a look and let us know if you'd like priority early access unlocked for {{clubName}} ahead of our January launch!`;
+
+const EARLY_INVITE_REPLY_TEMPLATE = `Hi {{firstName}},
+
+Your priority early-access spot for {{clubName}} on ClubFlow is ready for the second half of the season!
+
+Use your private invite link below to set up {{clubName}}'s workspace:
+{{inviteLink}}
+
+If you have any questions connecting your league link or squad, just hit reply to this email.`;
+
 export function WaitlistAdminPanel() {
     const [entries, setEntries] = useState<WaitlistEntry[]>([]);
     const [emailStatus, setEmailStatus] = useState<EmailStatusInfo | null>(null);
@@ -81,6 +106,12 @@ export function WaitlistAdminPanel() {
     const [replyDraft, setReplyDraft] = useState("");
     const [quickMailboxPass, setQuickMailboxPass] = useState("");
     const [sendingReply, setSendingReply] = useState(false);
+
+    // Saved Default Opening Reply Template state
+    const [showTemplateEditor, setShowTemplateEditor] = useState(false);
+    const [openingTemplate, setOpeningTemplate] = useState(DEFAULT_OPENING_REPLY_TEMPLATE);
+    const [templateDraft, setTemplateDraft] = useState(DEFAULT_OPENING_REPLY_TEMPLATE);
+    const [savingTemplate, setSavingTemplate] = useState(false);
 
     // Optional email forwarding / outbound SMTP setup state (pre-filled for info@clubflow.org.uk)
     const [showConfigForm, setShowConfigForm] = useState(false);
@@ -128,6 +159,10 @@ export function WaitlistAdminPanel() {
                 }
                 if (data?.emailStatus) {
                     setEmailStatus(data.emailStatus);
+                }
+                if (typeof data?.replyTemplate === "string" && data.replyTemplate.trim()) {
+                    setOpeningTemplate(data.replyTemplate);
+                    setTemplateDraft(data.replyTemplate);
                 }
                 notifySidebarBadgeRefresh();
             }
@@ -195,16 +230,69 @@ export function WaitlistAdminPanel() {
         )}&founder_invite=${encodeURIComponent(entry.inviteToken || "")}`;
     };
 
+    const renderReplyTemplate = (tpl: string, entry: WaitlistEntry): string => {
+        const firstName = (entry.name || "").trim().split(" ")[0] || "there";
+        const inviteUrl = buildPrivateInviteUrl(entry);
+        return tpl
+            .replace(/\{\{\s*firstName\s*\}\}/gi, firstName)
+            .replace(/\{\{\s*name\s*\}\}/gi, (entry.name || "").trim() || firstName)
+            .replace(/\{\{\s*clubName\s*\}\}/gi, entry.clubName || "your club")
+            .replace(/\{\{\s*leagueUrl\s*\}\}/gi, entry.leagueUrl || "")
+            .replace(/\{\{\s*inviteLink\s*\}\}/gi, inviteUrl);
+    };
+
+    const handleSaveReplyTemplate = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!templateDraft.trim()) return;
+        setSavingTemplate(true);
+        setFeedbackMsg(null);
+        try {
+            const token = await getAuthToken();
+            if (!token) return;
+            const res = await fetch("/api/public/waitlist", {
+                method: "PUT",
+                headers: {
+                    Authorization: `Bearer ${token}`,
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                    action: "save_reply_template",
+                    openingTemplate: templateDraft.trim(),
+                }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                setFeedbackMsg({
+                    type: "err",
+                    text: data?.error || "Could not save reply template.",
+                });
+                return;
+            }
+            const saved = String(data?.replyTemplate || templateDraft.trim());
+            setOpeningTemplate(saved);
+            setTemplateDraft(saved);
+            setShowTemplateEditor(false);
+            setFeedbackMsg({
+                type: "ok",
+                text: "Default opening reply template saved! Clicking Reply on any club will now auto-fill it.",
+            });
+        } catch (err: any) {
+            setFeedbackMsg({
+                type: "err",
+                text: err?.message || "Failed to save reply template.",
+            });
+        } finally {
+            setSavingTemplate(false);
+        }
+    };
+
     const handleOpenReply = (entry: WaitlistEntry) => {
         if (activeReplyEmail === entry.email) {
             setActiveReplyEmail(null);
             return;
         }
         setActiveReplyEmail(entry.email);
-        const firstName = (entry.name || "").trim().split(" ")[0] || "mate";
-        setReplyDraft(
-            `Hi ${firstName},\n\nThanks for reaching out about ${entry.clubName} on ClubFlow! `
-        );
+        setReplyDraft(renderReplyTemplate(openingTemplate, entry));
         if (isEntryUnread(entry)) {
             handleMarkRead(entry, false);
         }
@@ -599,7 +687,22 @@ export function WaitlistAdminPanel() {
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => setShowConfigForm((v) => !v)}
+                        onClick={() => {
+                            setShowTemplateEditor((v) => !v);
+                            setShowConfigForm(false);
+                        }}
+                    >
+                        <FileText className="h-3.5 w-3.5 mr-1.5 text-red-600" />
+                        Reply Template
+                    </Button>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                            setShowConfigForm((v) => !v);
+                            setShowTemplateEditor(false);
+                        }}
                     >
                         <Settings2 className="h-3.5 w-3.5 mr-1.5" />
                         Email Sync {emailStatus?.configured ? "• Active" : "(Optional)"}
@@ -682,6 +785,90 @@ export function WaitlistAdminPanel() {
                     >
                         {feedbackMsg.text}
                     </div>
+                )}
+
+                {/* Editable Default Opening Reply Template Drawer */}
+                {showTemplateEditor && (
+                    <form
+                        onSubmit={handleSaveReplyTemplate}
+                        className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3"
+                    >
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <div>
+                                <h4 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                                    <FileText className="h-4 w-4 text-red-600" />
+                                    Default Opening Reply Template
+                                </h4>
+                                <p className="text-xs text-slate-500">
+                                    Pre-fills automatically whenever you click <strong>Reply</strong> on any waitlist club. Placeholders replace with each club&apos;s real details.
+                                </p>
+                            </div>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                                {[
+                                    { label: "+ {{firstName}}", token: "{{firstName}}" },
+                                    { label: "+ {{clubName}}", token: "{{clubName}}" },
+                                    { label: "+ {{inviteLink}}", token: "{{inviteLink}}" },
+                                ].map((ph) => (
+                                    <button
+                                        key={ph.token}
+                                        type="button"
+                                        onClick={() =>
+                                            setTemplateDraft((prev) => `${prev}${prev.endsWith(" ") || !prev ? "" : " "}${ph.token}`)
+                                        }
+                                        className="px-2 py-1 rounded-md bg-white border border-slate-200 hover:border-red-400 text-[11px] font-mono font-bold text-slate-700 cursor-pointer"
+                                    >
+                                        {ph.label}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+
+                        <textarea
+                            rows={6}
+                            value={templateDraft}
+                            onChange={(e) => setTemplateDraft(e.target.value)}
+                            className="w-full p-3 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-red-500 leading-relaxed"
+                            placeholder="Write your default opening reply..."
+                        />
+
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <button
+                                type="button"
+                                onClick={() => setTemplateDraft(DEFAULT_OPENING_REPLY_TEMPLATE)}
+                                className="text-xs font-semibold text-slate-500 hover:text-slate-800 underline cursor-pointer"
+                            >
+                                Reset to recommended template
+                            </button>
+                            <div className="flex items-center gap-2">
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => {
+                                        setTemplateDraft(openingTemplate);
+                                        setShowTemplateEditor(false);
+                                    }}
+                                >
+                                    Cancel
+                                </Button>
+                                <Button
+                                    type="submit"
+                                    size="sm"
+                                    disabled={savingTemplate}
+                                    className="bg-red-600 hover:bg-red-700 text-white font-bold text-xs"
+                                >
+                                    {savingTemplate ? (
+                                        <>
+                                            <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                                            Saving...
+                                        </>
+                                    ) : (
+                                        "Save Default Template"
+                                    )}
+                                </Button>
+                            </div>
+                        </div>
+                    </form>
                 )}
 
                 {/* Optional Outbound Email Forwarding Drawer */}
@@ -1145,12 +1332,67 @@ export function WaitlistAdminPanel() {
                                                     </button>
                                                 </div>
 
+                                                {/* 1-Click Reply Preset Pills */}
+                                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                                        <span className="text-[11px] font-bold text-slate-500 mr-0.5">
+                                                            Template:
+                                                        </span>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setReplyDraft(
+                                                                    renderReplyTemplate(openingTemplate, entry)
+                                                                )
+                                                            }
+                                                            className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-800 cursor-pointer"
+                                                        >
+                                                            👋 Opening Reply
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setReplyDraft(
+                                                                    renderReplyTemplate(
+                                                                        PREVIEW_READY_REPLY_TEMPLATE,
+                                                                        entry
+                                                                    )
+                                                                )
+                                                            }
+                                                            className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-800 cursor-pointer"
+                                                        >
+                                                            🔍 Preview Ready
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setReplyDraft(
+                                                                    renderReplyTemplate(
+                                                                        EARLY_INVITE_REPLY_TEMPLATE,
+                                                                        entry
+                                                                    )
+                                                                )
+                                                            }
+                                                            className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-800 cursor-pointer"
+                                                        >
+                                                            🎟️ Early-Access Invite
+                                                        </button>
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setShowTemplateEditor(true)}
+                                                        className="text-[11px] font-semibold text-slate-500 hover:text-red-600 underline cursor-pointer"
+                                                    >
+                                                        Edit default template
+                                                    </button>
+                                                </div>
+
                                                 <textarea
-                                                    rows={4}
+                                                    rows={6}
                                                     value={replyDraft}
                                                     onChange={(e) => setReplyDraft(e.target.value)}
                                                     placeholder="Write your reply..."
-                                                    className="w-full p-3 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-red-500"
+                                                    className="w-full p-3 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-red-500 leading-relaxed"
                                                 />
 
                                                 {!emailStatus?.configured && (
