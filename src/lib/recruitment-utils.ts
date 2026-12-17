@@ -652,7 +652,7 @@ export function downloadBlankRecruitTemplateCSV() {
             "Phone / WhatsApp": " 07700900123",
             Instagram: "@marcus9",
             Email: "",
-            "Club Connection": "Played with Kieran Ali",
+            "Club Connection": "Recommended by current squad player",
             "Scouting Notes": "Rapid in behind, clinical finisher, looking for 1st team minutes",
         },
         {

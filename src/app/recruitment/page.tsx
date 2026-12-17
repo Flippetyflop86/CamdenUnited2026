@@ -2912,7 +2912,7 @@ export default function RecruitmentPage() {
                                 <div className="space-y-1">
                                     <Label className="text-xs font-bold">Club Connection / Referral</Label>
                                     <Input
-                                        placeholder="e.g. Friend of Kieran Ali, scouted vs Stonewall..."
+                                        placeholder="e.g. Recommended by current player, scouted in league game..."
                                         value={formData.clubConnection}
                                         onChange={(e) =>
                                             setFormData({ ...formData, clubConnection: e.target.value })
